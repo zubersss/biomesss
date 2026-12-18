@@ -16,7 +16,10 @@ import {
   E_RELEASE,
   E_THING,
   FIRE,
+  FX_ARC,
   FX_RING,
+  FX_SLASH,
+  FX_SPARKS,
   F_FOLDED,
   F_INFINITE,
   F_JOIN_A,
@@ -71,6 +74,7 @@ import {
   STRIDE,
   SWORD,
   SWORD_HINTS,
+  TAU,
   TRAVELLER_FLOATS,
   TravellerMotion,
   Triangle,
@@ -97,6 +101,7 @@ import {
   WeatherBudget,
   WindWake,
   afterglow,
+  arcana,
   benchArea,
   bendAtPoint,
   bendMost,
@@ -149,6 +154,7 @@ import {
   invert,
   joinery,
   lantern,
+  lerp,
   lightModes,
   lightPower,
   localForces,
@@ -222,7 +228,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.K6D6JH6Z.js";
+} from "./chunk.TBQY5NPX.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -503,6 +509,76 @@ var Shell = class {
   }
 };
 
+// src/ui/spellbook.js
+var glyph = (paths) => `<svg viewBox="0 0 32 32" width="100%" height="100%" aria-hidden="true" fill="none"
+  stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
+var SPELLS = [
+  [
+    "guard",
+    "Riposte",
+    "Reflect a hit within 1.5 seconds",
+    "#91ebce",
+    '<path d="M16 3 27 7v6q0 10-11 16Q5 23 5 13V7Z"/><path d="m10 18 6-9 6 9-6-3Z" fill="currentColor"/><path d="M16 15v7"/>'
+  ],
+  [
+    "door",
+    "Rift",
+    "Tap two places to link them",
+    "#bdabff",
+    '<ellipse cx="9" cy="14" rx="5.5" ry="10.5"/><ellipse cx="23" cy="18" rx="5.5" ry="10.5"/><path d="M9 16h14m-3-3 3 3-3 3"/>'
+  ],
+  [
+    "loop",
+    "Freefall",
+    "Stack two vertical portals",
+    "#89d9ff",
+    '<ellipse cx="16" cy="6.5" rx="12" ry="3.8"/><ellipse cx="16" cy="25.5" rx="12" ry="3.8"/><path d="M16 7v11m-4-4 4 4 4-4M6 13v4m20-4v4"/>'
+  ],
+  [
+    "shear",
+    "Sever",
+    "Slice through structures",
+    "#ffd591",
+    '<path d="M5 22 26 4l-8 11z" fill="currentColor"/><path d="M6 27Q17 24 28 12M4 15l2-4 4-2-4-1-2-4"/>'
+  ],
+  [
+    "sun",
+    "Sunfall",
+    "Hold to charge a molten star",
+    "#ffac72",
+    '<path d="M5 14 16 3m-5 13L24 3m-8 18L29 7M10 29l7-7"/><circle cx="10" cy="22" r="7" fill="currentColor"/><path d="m21 24 4-1 1-4 1 4 3 1-3 1-1 4-1-4Z" stroke-width="1.3"/>'
+  ],
+  [
+    "bolt",
+    "Skystrike",
+    "Hold to charge a lightning strike",
+    "#ffe988",
+    '<path d="m19 3-4 10h8L11 29l4-12H8Z" fill="currentColor"/><path d="m6 6-3 5m23-1-3 5m-1 6-4 6M8 24l-3 4"/>'
+  ],
+  [
+    "lance",
+    "Star Lance",
+    "Hold to repeat a piercing ray",
+    "#ffd2f6",
+    '<path d="m3 29 15-19 2-7 2 7 7 2-7 2-2 7-1-6Z" fill="currentColor" stroke-width="1.3"/><path d="M4 20 12 12m0 16 4-4M26 3l3 3m0-3-3 3"/>'
+  ],
+  [
+    "wave",
+    "Firebreak",
+    "Send a wave of flame",
+    "#ff9580",
+    '<path d="M7 24c-7-5 2-10 0-15 3 1 4 5 4 6 5-6 0-9 6-13-1 6 6 8 5 14 2-1 3-3 3-5 6 8 1 12-1 13"/><path d="m4 28 12-7 12 7-12-3Z" fill="currentColor"/>'
+  ],
+  [
+    "keep",
+    "Raise Keep",
+    "Summon a stone watchtower",
+    "#bcdaca",
+    '<path d="M6 4h4v4h4V4h4v4h4V4h4v8l-3 3 2 13H7l2-13-3-3ZM9 15h14"/><path d="M13 28v-5a3 3 0 0 1 6 0v5" fill="currentColor"/>'
+  ]
+].map(([key2, name, tip, tint2, paths]) => ({ key: key2, name, tip, tint: tint2, icon: glyph(paths) }));
+var spellByKey = new Map(SPELLS.map((spell) => [spell.key, spell]));
+
 // src/ui/touch.js
 var SWORD2 = 10;
 var FULL = 1.35;
@@ -565,6 +641,7 @@ var TouchControls = class {
   constructor(root) {
     this.root = root;
     this.lightMode = 0;
+    this.spell = "";
     this.enabled = true;
     this.moveX = 0;
     this.moveY = 0;
@@ -669,6 +746,7 @@ var TouchControls = class {
     this.elDepthKnob = this.elDepth.children[1];
     this.elDepthLabel = this.elDepth.children[2];
     this._icons = POWERS.map((p) => svg(p));
+    this._icons[SWORD2] = svg("sword");
     if (lightPower) {
       this._icons[LIGHT] = svg("sun");
       this.elLight = mk("tc-btn tc-sun", this._icons[LIGHT]);
@@ -682,22 +760,22 @@ var TouchControls = class {
   }
   // Places the buttons for the current page size (CSS pixels).
   layout() {
-    const W = this.root.clientWidth || innerWidth, H = this.root.clientHeight || innerHeight;
+    const W = this.root.clientWidth || innerWidth, H2 = this.root.clientHeight || innerHeight;
     this.W = W;
-    this.H = H;
+    this.H = H2;
     let iL = 0, iT = 0, iR = 0, iB = 0;
     try {
       const c = getComputedStyle(document.getElementById("safe")), px0 = (v, most) => Math.min(most, Math.max(0, parseFloat(v) || 0));
       iL = px0(c.paddingLeft, W * 0.2);
-      iT = px0(c.paddingTop, H * 0.2);
+      iT = px0(c.paddingTop, H2 * 0.2);
       iR = px0(c.paddingRight, W * 0.2);
-      iB = px0(c.paddingBottom, H * 0.2);
+      iB = px0(c.paddingBottom, H2 * 0.2);
     } catch (e2) {
     }
     this.safe = { l: iL, t: iT, r: iR, b: iB };
-    const s = Math.min(1.25, Math.max(0.8, (H - iB) / 330));
+    const s = Math.min(1.25, Math.max(0.8, (H2 - iB) / 330));
     const rPad = 46 * s, rJ = 29 * s, rS = 19 * s, rF = 26 * s;
-    const px = W - iR - 20 * s - rPad, py = H - iB - 16 * s - rPad;
+    const px = W - iR - 20 * s - rPad, py = H2 - iB - 16 * s - rPad;
     this.buttons.length = 0;
     const place = (el, cx, cy, r, kind) => {
       el.style.width = el.style.height = r * 2 + "px";
@@ -705,10 +783,10 @@ var TouchControls = class {
       el.style.top = cy - r + "px";
       this.buttons.push({ el, cx, cy, r, kind });
     };
-    const arc2 = 100 * s, angles = [200, 224, 248, 272, 296];
+    const arc3 = 100 * s, angles = [200, 224, 248, 272, 296];
     for (let i = 0; i < PER_PAGE; i++) {
       const a = angles[i] * Math.PI / 180;
-      place(this.elSel[i], px + Math.cos(a) * arc2, py + Math.sin(a) * arc2, rS, i);
+      place(this.elSel[i], px + Math.cos(a) * arc3, py + Math.sin(a) * arc3, rS, i);
     }
     {
       const a = 236 * Math.PI / 180, rr2 = 138 * s;
@@ -723,13 +801,13 @@ var TouchControls = class {
     if (this.elMore.style) this.elMore.style.display = "none";
     if (this.root.style && this.root.style.setProperty) this.root.style.setProperty("--subfont", (5.8 * s).toFixed(1) + "px");
     const jx = px - rPad - 16 * s - rJ;
-    place(this.elJump, jx, H - iB - 16 * s - rJ, rJ, "jump");
-    place(this.elFly, jx - rJ - 12 * s - rF, H - iB - 16 * s - rF, rF, "fly");
+    place(this.elJump, jx, H2 - iB - 16 * s - rJ, rJ, "jump");
+    place(this.elFly, jx - rJ - 12 * s - rF, H2 - iB - 16 * s - rF, rF, "fly");
     place(this.elPad, px, py, rPad, "pad");
     this.elMeter.style.left = px - 30 + "px";
     this.elMeter.style.top = py - rPad - 24 * s + "px";
     this.padR = rPad;
-    const sw = 30 * s, top = iT + 14 * s, bottom = py + Math.sin(296 * Math.PI / 180) * arc2 - rS - 12 * s;
+    const sw = 30 * s, top = iT + 14 * s, bottom = py + Math.sin(296 * Math.PI / 180) * arc3 - rS - 12 * s;
     this.size = { x: W - iR - 14 * s - sw, y: top, w: sw, h: Math.max(60 * s, bottom - top) };
     const e = this.elSize.style;
     e.left = this.size.x + "px";
@@ -758,7 +836,7 @@ var TouchControls = class {
   // (a power chosen is its plain self, always, with the power buttons shown)
   selectLight() {
     if (this.cast.down) return;
-    if (!lantern || this.sel !== LIGHT) {
+    if (this.spell || !lantern || this.sel !== LIGHT) {
       this.setSel(LIGHT);
       return;
     }
@@ -767,8 +845,10 @@ var TouchControls = class {
     this._showSel();
   }
   setSel(i) {
+    if (this.spell && this.cast.down) return;
     if (this.sword) this.setSword(false);
-    if (i === this.sel && !this.sub) return;
+    if (i === this.sel && !this.sub && !this.spell) return;
+    this.spell = "";
     this.lightMode = 0;
     if (this.sub) this._swapped();
     this.sel = i;
@@ -777,6 +857,21 @@ var TouchControls = class {
     this._showSel();
     this.elSize._q = -1;
     this._showSize();
+  }
+  setSpell(key2) {
+    if (this.cast.down) return false;
+    if (!key2) {
+      if (this.spell) this.setSel(this.sel);
+      return true;
+    }
+    if (!spellByKey.has(key2)) return false;
+    if (this.sword) this.setSword(false);
+    this.spell = key2;
+    this.lightMode = this.sub = 0;
+    this.elSize._q = -1;
+    this._showSel();
+    this._showSize();
+    return true;
   }
   // Arms ability k of what is chosen (a power, or the Sword): its place in ABILITIES[sel]. From 1 on, the power
   // buttons give their places to that power's sub-abilities; 0 is "Regular": the power buttons come back, the same
@@ -815,6 +910,7 @@ var TouchControls = class {
   setSword(on) {
     on = !!on;
     if (on === this.sword || this.cast.down) return false;
+    this.spell = "";
     if (on) {
       this._lastSel = this.sel;
       this._lastPage = this.page;
@@ -865,14 +961,15 @@ var TouchControls = class {
     return true;
   }
   _showSel() {
+    const spell = spellByKey.get(this.spell);
     this.elPadKnob.classList.toggle("tc-sky-mode", this.sel === LIGHT && !!this.lightMode);
     if (this.elLight) {
       this._hide(this.elLight, this.sword || this.sub > 0);
-      this.elLight.className = "tc-btn tc-sun" + (this.sel === LIGHT ? " sel" : "");
+      this.elLight.className = "tc-btn tc-sun" + (!spell && this.sel === LIGHT ? " sel" : "");
       if (lantern) {
         const label = lightModes[this.lightMode];
         this.elLight.title = "Light (L) \xB7 " + label + " \xB7 tap to switch";
-        if (this.sel === LIGHT) this.elLight.textContent = label;
+        if (!spell && this.sel === LIGHT) this.elLight.textContent = label;
         else this.elLight.innerHTML = this._icons[LIGHT];
       }
     }
@@ -902,12 +999,13 @@ var TouchControls = class {
         el.className = "tc-btn tc-sel tc-" + POWERS[p] + sw;
         el.innerHTML = this._icons[p];
       }
-      el.classList.toggle("sel", p === this.sel);
+      el.classList.toggle("sel", !spell && p === this.sel);
     }
     const dots = this.elPage.firstChild.children;
     for (let i = 0; i < dots.length; i++) dots[i].className = i === this.page ? "on" : "";
     this.elPad.className = "tc-pad" + this._tint() + (this.cast.down ? " on" : "");
-    this.elPadKnob.innerHTML = this._icons[this.sel];
+    if (spell) this.elPad.style.setProperty("--spell-color", spell.tint);
+    this.elPadKnob.innerHTML = spell ? spell.icon : this._icons[this.sel];
     if (this.sel === LIGHT && this.lightMode) this.elPadKnob.textContent = lightModes[this.lightMode];
     this._showMore();
   }
@@ -951,7 +1049,7 @@ var TouchControls = class {
   }
   // the colour of what is chosen (a power's own; the Sword's realm's)
   _tint() {
-    return this.sword ? " tc-r" + this.realm : this.sel === LIGHT ? " tc-sun" : " tc-" + POWERS[this.sel];
+    return this.spell ? " tc-spell" : this.sword ? " tc-r" + this.realm : this.sel === LIGHT ? " tc-sun" : " tc-" + POWERS[this.sel];
   }
   // An ability's picture: its own (`icon` in its entry of ABILITIES: what goes inside an svg of 24 x 24), or the
   // one drawn here under its key (ICONS); with neither, the plus
@@ -968,7 +1066,7 @@ var TouchControls = class {
   // While the Sword is chosen: the first buttons are the kept abilities (SWORD_KEPT), each in its realm's colour; the rest
   // and the page button are hidden
   _showSword() {
-    const R = this.realm, rc = " tc-r" + R;
+    const R2 = this.realm, rc = " tc-r" + R2;
     for (let i = 0; i < PER_PAGE; i++) {
       const el = this.elSel[i], k = SWORD_KEPT[i];
       if (!k) {
@@ -982,7 +1080,7 @@ var TouchControls = class {
         el.innerHTML = this._abIcons[k[0] - 1][k[1]];
         if (el.dataset) el.dataset.ability = String(i);
       }
-      el.className = "tc-btn tc-sel tc-ab tc-r" + k[0] + (k[0] === 2 && k[1] < 3 ? " tc-super" : "") + (k[0] === R && k[1] === this.ability ? " sel" : "");
+      el.className = "tc-btn tc-sel tc-ab tc-r" + k[0] + (k[0] === 2 && k[1] < 3 ? " tc-super" : "") + (k[0] === R2 && k[1] === this.ability ? " sel" : "");
     }
     this.elPage._sw = true;
     this._hide(this.elPage, true);
@@ -990,9 +1088,9 @@ var TouchControls = class {
     this._showMore();
     this.elSword.className = "tc-btn tc-sword on-sword" + rc + (this._cancelArmed ? " cancel" : "");
     this.elPad.className = "tc-pad tc-swordpad" + rc + (this.cast.down ? " on" : "");
-    this.elPadKnob.innerHTML = this._abIcons[R - 1][this.ability];
-    this.elSize.classList.toggle("tc-r1", R === 1);
-    this.elSize.classList.toggle("tc-r2", R === 2);
+    this.elPadKnob.innerHTML = this._abIcons[R2 - 1][this.ability];
+    this.elSize.classList.toggle("tc-r1", R2 === 1);
+    this.elSize.classList.toggle("tc-r2", R2 === 2);
   }
   // the depth slider: shown only while the Heaven Splitter is chosen
   _depthShown() {
@@ -1036,7 +1134,7 @@ var TouchControls = class {
     this.elSize._q = q;
     this.elSizeFill.style.height = 4 + a * 96 + "%";
     this.elSizeKnob.style.bottom = `calc(${(a * 100).toFixed(1)}% - ${(a * this.size.w).toFixed(1)}px)`;
-    const label = this.sword ? swordSlider(this.realm, this.ability, a).label : sizeLabel(a, this.sel);
+    const label = this.spell ? Math.round(a * 100) + "%" : this.sword ? swordSlider(this.realm, this.ability, a).label : sizeLabel(a, this.sel);
     if (this.elSizeLabel.textContent !== label) this.elSizeLabel.textContent = label;
     this.elSize.classList.toggle("whole", label === "whole map");
   }
@@ -1092,9 +1190,9 @@ var TouchControls = class {
     const c = this.cast, k = dt / 52e-4;
     if (this._castSlot >= 0 && c.moved) {
       const x = this._castPX, y = this._castPY, z = 32 * (this.s || 1), q = this.safe;
-      const L3 = q.l, T = q.t, R = this.W - q.r, B2 = this.H - q.b;
-      const right = Math.max(R - z, this._castX), bottom = Math.max(B2 - z, this._castY), left = Math.min(L3 + z, this._castX), top = Math.min(T + z, this._castY);
-      if (x > right) this.lookDX += Math.min(1, (x - right) / Math.max(1, R - right)) * EDGE_TURN * k;
+      const L3 = q.l, T = q.t, R2 = this.W - q.r, B2 = this.H - q.b;
+      const right = Math.max(R2 - z, this._castX), bottom = Math.max(B2 - z, this._castY), left = Math.min(L3 + z, this._castX), top = Math.min(T + z, this._castY);
+      if (x > right) this.lookDX += Math.min(1, (x - right) / Math.max(1, R2 - right)) * EDGE_TURN * k;
       if (x < left) this.lookDX -= Math.min(1, (left - x) / Math.max(1, left - L3)) * EDGE_TURN * k;
       if (y > bottom) this.lookDY += Math.min(1, (y - bottom) / Math.max(1, B2 - bottom)) * EDGE_TURN * k;
       if (y < top) this.lookDY -= Math.min(1, (top - y) / Math.max(1, top - T)) * EDGE_TURN * k;
@@ -1161,7 +1259,7 @@ var TouchControls = class {
     this._showPad(0, 0);
   }
   _castMove(x, y) {
-    const c = this.cast, R = this.padR, ox = x - this._castX, oy = y - this._castY, d = Math.hypot(ox, oy);
+    const c = this.cast, R2 = this.padR, ox = x - this._castX, oy = y - this._castY, d = Math.hypot(ox, oy);
     if (this.sword) {
       const now = performance.now(), mx = x - this._castPX, my = y - this._castPY, dtm = Math.max(1, now - this._castT);
       const sp = Math.hypot(mx, my) / dtm * 1e3, t = Math.max(0, Math.min(1, (sp - 150) / 750)), gain = 0.3 + 0.7 * t * t * (3 - 2 * t);
@@ -1170,7 +1268,7 @@ var TouchControls = class {
       this._castPX = x;
       this._castPY = y;
       this._castT = now;
-      if (d > R * 0.32) c.moved = true;
+      if (d > R2 * 0.32) c.moved = true;
       c.hasDir = false;
       c.mag = 0;
       const b = this._swordBtn || (this._swordBtn = this.buttons.find((q) => q.kind === "sword")), over = b && (x - b.cx) ** 2 + (y - b.cy) ** 2 < b.r * b.r * 1.3;
@@ -1185,17 +1283,17 @@ var TouchControls = class {
       this._showPad(0, 0);
       return;
     }
-    if (d > R * (c.hasDir ? 0.16 : 0.32)) {
+    if (d > R2 * (c.hasDir ? 0.16 : 0.32)) {
       c.hasDir = true;
       c.dx = ox / d;
       c.dy = -oy / d;
-      c.mag = Math.max(0, Math.min(1, (d / R - 0.32) / (FULL - 0.32)));
+      c.mag = Math.max(0, Math.min(1, (d / R2 - 0.32) / (FULL - 0.32)));
       c.peak = Math.max(c.peak, c.mag);
     } else {
       c.hasDir = false;
       c.mag = 0;
     }
-    const k = (d > R * FULL ? R * FULL / d : 1) / FULL;
+    const k = (d > R2 * FULL ? R2 * FULL / d : 1) / FULL;
     this._showPad(ox * k, oy * k);
   }
   _castEnd(now) {
@@ -1294,18 +1392,18 @@ var TouchControls = class {
     const role = this._role[s];
     if (role === ROLE_STICK) {
       let ox = x - this._stickX, oy = y - this._stickY;
-      const d = Math.hypot(ox, oy), R = this.stickR;
-      if (d > R) {
-        this._stickX += ox * (1 - R / d);
-        this._stickY += oy * (1 - R / d);
+      const d = Math.hypot(ox, oy), R2 = this.stickR;
+      if (d > R2) {
+        this._stickX += ox * (1 - R2 / d);
+        this._stickY += oy * (1 - R2 / d);
         ox = x - this._stickX;
         oy = y - this._stickY;
       }
       const dead = 0.12;
-      let m = Math.min(1, Math.hypot(ox, oy) / R);
+      let m = Math.min(1, Math.hypot(ox, oy) / R2);
       const k = m > dead ? (m - dead) / (1 - dead) / (m || 1) : 0;
-      this.moveX = ox / R * k;
-      this.moveY = -(oy / R) * k;
+      this.moveX = ox / R2 * k;
+      this.moveY = -(oy / R2) * k;
       this.sprint = m > 0.93;
       this._showStick(this._stickX, this._stickY, ox, oy);
     } else if (role === ROLE_LOOK) {
@@ -1345,9 +1443,9 @@ var TouchControls = class {
     this._btn[s] = -1;
   }
   _showStick(bx, by, ox, oy) {
-    const R = this.stickR;
+    const R2 = this.stickR;
     this.elStick.style.opacity = "1";
-    this.elStick.style.transform = `translate(${(bx - R).toFixed(1)}px, ${(by - R).toFixed(1)}px)`;
+    this.elStick.style.transform = `translate(${(bx - R2).toFixed(1)}px, ${(by - R2).toFixed(1)}px)`;
     this.elKnob.style.transform = `translate(${ox.toFixed(1)}px, ${oy.toFixed(1)}px)`;
     this.elStick.classList.toggle("sprint", this.sprint);
   }
@@ -1365,7 +1463,7 @@ var TouchControls = class {
   // draws in, not in a longer ring)
   setCharge(v) {
     const el = this.elPad.firstChild;
-    if (lantern && this.sel === LIGHT && this.cast.down && this.lightMode !== 3) {
+    if (!this.spell && lantern && this.sel === LIGHT && this.cast.down && this.lightMode !== 3) {
       const r = Math.round(reach(radiusOf(this.area, LIGHT), v));
       if (el._q !== -r) {
         el._q = -r;
@@ -1375,7 +1473,7 @@ var TouchControls = class {
       }
       return;
     }
-    const q = this.cast.down ? Math.max(1, Math.round(Math.min(1, v) * 40)) : 0;
+    const q = this.cast.down && (!this.spell || v > 0) ? Math.max(1, Math.round(Math.min(1, v) * 40)) : 0;
     if (el._q !== q) {
       el._q = q;
       el.style.setProperty("--c", q * 9 + "deg");
@@ -1383,7 +1481,7 @@ var TouchControls = class {
       this.elMeter.textContent = q ? Math.round(q * 2.5) + "%" : "";
     }
   }
-  // Keyboard stand-ins: WASD and shift to move, space to jump, 1-5 choose a power, Q is the sub-abilities button (then 1-5 arm one; Q again: regular), [ and ] change the size,
+  // Keyboard stand-ins: WASD and shift to move, space to jump, 1-5 choose a power, Q opens the spellbook, B opens bosses, [ and ] change the size,
   // E casts, and the arrow keys held with E send it that way. F takes off or stops flying; in flight space rises and
   // shift or C sinks.
   _key(e, down2) {
@@ -5565,13 +5663,13 @@ var TerrainCollision = class {
     for (let i = 0; i < ring.length; i += 2) {
       const x = this.cx + ring[i], z = this.cz + ring[i + 1];
       if (x < 0 || z < 0 || x * SIDE >= n || z * SIDE >= n || this.tiles.has(key(x, z))) continue;
-      const heights2 = new Float32Array((SIDE + 1) ** 2);
+      const heights3 = new Float32Array((SIDE + 1) ** 2);
       for (let j = 0; j <= SIDE; j++) {
         const offset = Math.min(n - 1, z * SIDE + j) * n;
-        for (let k = 0; k <= SIDE; k++) heights2[j * (SIDE + 1) + k] = ground[offset + Math.min(n - 1, x * SIDE + k)];
+        for (let k = 0; k <= SIDE; k++) heights3[j * (SIDE + 1) + k] = ground[offset + Math.min(n - 1, x * SIDE + k)];
       }
       this.busy = true;
-      this.worker.postMessage({ x, z, cell, heights: heights2, side: SIDE, generation: this.generation }, [heights2.buffer]);
+      this.worker.postMessage({ x, z, cell, heights: heights3, side: SIDE, generation: this.generation }, [heights3.buffer]);
       break;
     }
   }
@@ -6017,9 +6115,9 @@ var Governor = class {
   // A hold starts only on a rise of more than HOLD_FLOOR ms too: on a stage of 2-3 timer steps, a quarter is one step of
   // noise. Once started it lasts while the rise is more than an eighth and HOLD_FLOOR / 2 (hysteresis).
   _reading(refMs, busy) {
-    const P = this._raw, R = this._rest;
+    const P = this._raw, R2 = this._rest;
     P.push(refMs);
-    R.push(Math.max(0, busy - refMs));
+    R2.push(Math.max(0, busy - refMs));
     if (this.held >= HOLD_MAX) {
       this.held = 0;
       this.refs.clear();
@@ -6030,8 +6128,8 @@ var Governor = class {
       for (let j = 0; j < 4; j++) {
         ref += P.last(j);
         refBefore += P.last(j + 4);
-        now += R.last(j);
-        before += R.last(j + 4);
+        now += R2.last(j);
+        before += R2.last(j + 4);
       }
       let hold = false;
       if (this.held) {
@@ -6155,13 +6253,13 @@ var Governor = class {
   }
   // A knob changed: work readings are fresh from `settle` frames on; kind 'up' (more work), 'down' (less) or 'jump'.
   _changed(kind, settle2 = SETTLE) {
-    const R = this._rest;
+    const R2 = this._rest;
     this._freshFrom = this.frame + settle2;
     this._snapKind = kind;
     this._snapRef = this.lastRef;
     let r = 0;
-    const n = Math.min(4, R.count);
-    for (let j = 0; j < n; j++) r += R.last(j);
+    const n = Math.min(4, R2.count);
+    for (let j = 0; j < n; j++) r += R2.last(j);
     this._snapRest = n ? r / n : 0;
   }
   // Whether the scene changed too much during the trial to learn anything from it.
@@ -6421,10 +6519,10 @@ var Governor = class {
       if (!late) return;
     }
     if (this.total.count < 12) return;
-    const budget = Math.min(this.target - 2, Math.max(this.budget, this.plateau + 2)), limit = Math.min(this.target - 1, Math.max(this.limit, this.plateau + 4));
+    const budget = Math.min(this.target - 2, Math.max(this.budget, this.plateau + 2)), limit2 = Math.min(this.target - 1, Math.max(this.limit, this.plateau + 4));
     const busy = this.total.quantile(0.9, 24), peak = this.total.max(6);
-    if (late || peak > limit || busy > budget) {
-      this._stepDown(late ? "late frame" : peak > limit ? "near the limit" : "over budget", busy);
+    if (late || peak > limit2 || busy > budget) {
+      this._stepDown(late ? "late frame" : peak > limit2 ? "near the limit" : "over budget", busy);
       return;
     }
     if (this.frame - this.lastTrouble > 150 && this.total.count >= 90) {
@@ -6449,8 +6547,8 @@ var Governor = class {
     const v = this.total.last();
     if (v > t.peak) t.peak = v;
     if (late) t.lateDuring++;
-    const limit = Math.min(this.target - 1, Math.max(this.limit, this.plateau + 4));
-    if (t.dir > 0 && (t.lateDuring > 0 || t.peak > limit)) {
+    const limit2 = Math.min(this.target - 1, Math.max(this.limit, this.plateau + 4));
+    if (t.dir > 0 && (t.lateDuring > 0 || t.peak > limit2)) {
       k.level = t.from;
       k.apply(t.from);
       k.blockedUntil = this.frame + k.backoff;
@@ -6641,7 +6739,7 @@ function memoryAllowed(params2, software) {
 }
 function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(), resSteps }) {
   const pixels = resSteps.map((s) => s * s);
-  const limit = clarity && !params2.has("res") ? params2.get("clarity") === "1" ? 1 : phonePace ? 5 : 3 : resSteps.length;
+  const limit2 = clarity && !params2.has("res") ? params2.get("clarity") === "1" ? 1 : phonePace ? 5 : 3 : resSteps.length;
   const forestStart = canopyFit && phonePace && engine2.map?.meta?.id === "jungle" && !params2.has("res") && !params2.has("nogov") && params2.get("clarity") !== "1";
   const responsive = phonePace && params2.get("startfit") !== "0";
   const poolFit = responsive && params2.get("poolfit") !== "0";
@@ -6649,8 +6747,8 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
   const resolution = governor2.addKnob({
     name: "resolution",
     kind: "pixels",
-    levels: Math.min(limit, resSteps.length),
-    level: Math.min(limit - 1, start),
+    levels: Math.min(limit2, resSteps.length),
+    level: Math.min(limit2 - 1, start),
     loss: cappedDisplay ? [2, 3, 4, 6, 8, 11] : [1, 1.5, 2.5, 4, 6, 9],
     gain: 0.5,
     pixels,
@@ -7662,16 +7760,16 @@ var Player = class {
     this.vy = clamp(this.vy, -55, 40);
     this._move(around2, dt);
     this.landed = 0;
-    const floor = around2.movement ? around2.floorAt(this.x, this.z) : around2.solid;
-    if (this.y <= floor) {
+    const floor2 = around2.movement ? around2.floorAt(this.x, this.z) : around2.solid;
+    if (this.y <= floor2) {
       if (!this.onGround && this.vy < -2) this.landed = -this.vy;
-      this.y = floor;
+      this.y = floor2;
       if (this.vy < 0) this.vy = 0;
       this.onGround = true;
       this.airTime = 0;
-    } else if (this.y > floor + 0.08 || this.vy > 0.5) {
-      if (this.onGround && this.vy <= 0 && this.y - floor < 0.45 && g > 2) {
-        this.y = floor;
+    } else if (this.y > floor2 + 0.08 || this.vy > 0.5) {
+      if (this.onGround && this.vy <= 0 && this.y - floor2 < 0.45 && g > 2) {
+        this.y = floor2;
         this.vy = 0;
       } else {
         this.onGround = false;
@@ -7684,7 +7782,7 @@ var Player = class {
       this.yaw += wrapAngle(want - this.yaw) * Math.min(1, dt * 10);
     }
     if (this.onGround) this.stride += this.speed * dt;
-    this.altitude = Math.max(0, this.y - floor - Math.max(0, around2.water));
+    this.altitude = Math.max(0, this.y - floor2 - Math.max(0, around2.water));
     this.airSpeed = Math.hypot(this.vx, this.vy, this.vz);
   }
   // Flying: no gravity. Forward on the stick flies the way the camera looks, up or down with it (look down and push
@@ -7737,10 +7835,10 @@ var Player = class {
     const x0 = this.x, y0 = this.y, z0 = this.z;
     this._move(around2, dt);
     const solid = around2.heightAt ? around2.heightAt(this.x, this.z) : around2.solid;
-    let floor = solid + FLY.low;
-    if (around2.collision) floor = Math.max(floor, around2.collision.skim(x0, y0, z0, this.x, this.y, this.z, FLY.low));
-    if (this.y < floor) {
-      this.y = floor;
+    let floor2 = solid + FLY.low;
+    if (around2.collision) floor2 = Math.max(floor2, around2.collision.skim(x0, y0, z0, this.x, this.y, this.z, FLY.low));
+    if (this.y < floor2) {
+      this.y = floor2;
       let gx = around2.slopeX || 0, gz = around2.slopeZ || 0;
       if (around2.heightAt) {
         gx = (around2.heightAt(this.x + 0.7, this.z) - around2.heightAt(this.x - 0.7, this.z)) / 1.4;
@@ -7985,8 +8083,8 @@ var FollowCamera = class {
     this.x = this.tx - fx2 * this._d;
     this.y = this.ty - fy * this._d;
     this.z = this.tz - fz * this._d;
-    const ground = heightAt2(this.x, this.z), floor = ground + 0.3 + 0.4 * this.fly;
-    if (this.y < floor) this.y = floor;
+    const ground = heightAt2(this.x, this.z), floor2 = ground + 0.3 + 0.4 * this.fly;
+    if (this.y < floor2) this.y = floor2;
     this.altitude = this.y - ground;
     lookAt(this.view, this.x, this.y, this.z, this.x + fx2, this.y + fy, this.z + fz, sy * sp, cp, -cy * sp);
     const fov = this.fov * (this.fovScale || 1);
@@ -8019,10 +8117,10 @@ var FollowCamera = class {
   // further (high: the eye's height over the ground): from a few hundred metres up the ground below is still found.
   _findAim(heightAt2, high = 0) {
     const a = this.aim, ox = this.x, oy = this.y, oz = this.z, dx = this.dx, dy = this.dy, dz = this.dz, far = this.farAim;
-    const reach2 = far ? FAR_AIM : high > 0 ? Math.min(4e3, high * 3 + 420) : 420, tries = far ? 150 : high > 0 ? 110 : 72, halve = far ? 11 : high > 0 ? 9 : 6;
+    const reach3 = far ? FAR_AIM : high > 0 ? Math.min(4e3, high * 3 + 420) : 420, tries = far ? 150 : high > 0 ? 110 : 72, halve = far ? 11 : high > 0 ? 9 : 6;
     let t = this._d + 0.5, prev = t, step2 = 0.75;
     a.hit = false;
-    for (let i = 0; i < tries && t < reach2; i++) {
+    for (let i = 0; i < tries && t < reach3; i++) {
       const h = heightAt2(ox + dx * t, oz + dz * t);
       if (oy + dy * t < h) {
         let lo = prev, hi = t;
@@ -8039,7 +8137,7 @@ var FollowCamera = class {
       t += step2;
       step2 *= 1.07;
     }
-    if (!a.hit) t = far ? Math.min(t, reach2) : Math.min(t, 160);
+    if (!a.hit) t = far ? Math.min(t, reach3) : Math.min(t, 160);
     a.dist = t;
     a.x = ox + dx * t;
     a.y = oy + dy * t;
@@ -8163,11 +8261,11 @@ var CloudSeeds = class {
   }
   // How far inside a mass a spot lies: metres from the nearest lane's edge, under 0 in the lane itself (the same
   // field as breaks(), read as a distance across the streets; add: what the spot's weather system adds to the field).
-  edgeAt(x, z, add3) {
+  edgeAt(x, z, add4) {
     const n1 = this._slow(x, z, this.slowL[0], 21), n2 = this._slow(x, z, this.slowL[1], 22);
     const ph = 6.2832 * (this.street[0] * x + this.street[1] * z) / SEED_PERIOD + this.bend * (n1 - 0.5), c = Math.cos(ph);
     this._side = Math.sin(ph) > 0 ? -1 : 1;
-    const c0 = 2 * (this.breakAt - this.laneVar * (n2 - 0.5) - add3) - 1;
+    const c0 = 2 * (this.breakAt - this.laneVar * (n2 - 0.5) - add4) - 1;
     return (Math.acos(clamp2(-c, -1, 1)) - Math.acos(clamp2(-c0, -1, 1))) / 6.2832 * SEED_PERIOD / Math.hypot(this.street[0], this.street[1]);
   }
   // The lanes laid along the sun's own bearing (its direction on the map: x, z). With the sun low (23 degrees in the
@@ -8228,12 +8326,12 @@ var CloudSeeds = class {
       let dx = st[k * STORM_FLOATS] - this.drift[0] - cx, dz = st[k * STORM_FLOATS + 1] - this.drift[1] - cz;
       dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD);
       dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
-      const R = Math.max(st[k * STORM_FLOATS + 2], 1);
+      const R2 = Math.max(st[k * STORM_FLOATS + 2], 1);
       if (st[k * STORM_FLOATS + 4] > 0) {
-        wetNow = Math.max(wetNow, s2 * (1 - ss(R, R + SOAK.edge, Math.hypot(dx, dz))));
+        wetNow = Math.max(wetNow, s2 * (1 - ss(R2, R2 + SOAK.edge, Math.hypot(dx, dz))));
         continue;
       }
-      const f = s2 * (1 - ss(0.45, 1.25, Math.hypot(dx, dz) / R));
+      const f = s2 * (1 - ss(0.45, 1.25, Math.hypot(dx, dz) / R2));
       if (f > storm) {
         storm = f;
         const pull = 0.3 * f / Math.max(Math.hypot(dx, dz), C2);
@@ -8377,10 +8475,10 @@ var CloudSeeds = class {
   // the whole sky's band is as deep as the world's relief; the near one is not.) And the most water any of them asks
   // for into this.heavyNear (over 1: heavy cloud stands near; the march reads heavy columns only then, see heavyCol in
   // wgsl/clouds.js).
-  bandNear(x, z, R, out) {
+  bandNear(x, z, R2, out) {
     const d = this.data, G5 = SEED_GRID, C2 = SEED_CELL;
     let lo = 0, hi = 0, hv = 0;
-    const i0 = Math.floor((x - R) / C2), i1 = Math.floor((x + R) / C2), j0 = Math.floor((z - R) / C2), j1 = Math.floor((z + R) / C2);
+    const i0 = Math.floor((x - R2) / C2), i1 = Math.floor((x + R2) / C2), j0 = Math.floor((z - R2) / C2), j1 = Math.floor((z + R2) / C2);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const o = (mod(j, G5) * G5 + mod(i, G5)) * SEED_FLOATS;
       if (d[o + 4] > 4e-3) {
@@ -8394,7 +8492,7 @@ var CloudSeeds = class {
       let dx = d[o] - x, dz = d[o + 1] - z;
       dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD);
       dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
-      if (Math.max(Math.abs(dx), Math.abs(dz)) < R + d[o + 2]) {
+      if (Math.max(Math.abs(dx), Math.abs(dz)) < R2 + d[o + 2]) {
         lo = Math.min(lo, d[o + 5]);
         hi = Math.max(hi, d[o + 5] + d[o + 3]);
         if (d[o + 4] > hv) hv = d[o + 4];
@@ -8409,21 +8507,21 @@ var CloudSeeds = class {
   // (a fair heap 1 at most; a storm's, a soaked or charged cloud's, the Gather's thunderhead up to 2), counted out to
   // `reach` m past its rim; and that cloud's top against the layer's base into this.overTop (m). For the gloom under a
   // storm (engine.js _stormGloom): the seed map's own sum (wgsl/cloudbody.js CLOUD_SEEDS) for one spot, on the CPU.
-  heavyOver(x, z, reach2) {
+  heavyOver(x, z, reach3) {
     const G5 = SEED_GRID, C2 = SEED_CELL, i0 = Math.floor(x / C2) - 2, j0 = Math.floor(z / C2) - 2;
     this._hvBest = 0;
     this.overTop = 0;
-    for (let j = j0; j <= j0 + 4; j++) for (let i = i0; i <= i0 + 4; i++) this._heavyOne((mod(j, G5) * G5 + mod(i, G5)) * SEED_FLOATS, x, z, reach2);
-    for (let k = 0, o = SEED_COUNT * SEED_FLOATS; k < this.nFree; k++, o += SEED_FLOATS) this._heavyOne(o, x, z, reach2);
+    for (let j = j0; j <= j0 + 4; j++) for (let i = i0; i <= i0 + 4; i++) this._heavyOne((mod(j, G5) * G5 + mod(i, G5)) * SEED_FLOATS, x, z, reach3);
+    for (let k = 0, o = SEED_COUNT * SEED_FLOATS; k < this.nFree; k++, o += SEED_FLOATS) this._heavyOne(o, x, z, reach3);
     return this._hvBest;
   }
-  _heavyOne(o, x, z, reach2) {
+  _heavyOne(o, x, z, reach3) {
     const d = this.data;
     if (!(d[o + 4] > 1)) return;
     let dx = d[o] - x, dz = d[o + 1] - z;
     dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD);
     dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
-    const r = d[o + 2], w = d[o + 4] * (1 - ss(0.7 * r, r + reach2, Math.sqrt(dx * dx + dz * dz)));
+    const r = d[o + 2], w = d[o + 4] * (1 - ss(0.7 * r, r + reach3, Math.sqrt(dx * dx + dz * dz)));
     if (w > this._hvBest) {
       this._hvBest = w;
       this.overTop = d[o + 5] + d[o + 3];
@@ -8460,21 +8558,21 @@ var CloudSeeds = class {
   // gale, ice: the cloud goes), gather (a lift, rain called, a whirl's rising air: cloud grows), heal (time turned
   // back: the marks go), each a rate per second at the middle. The seeds whose middles it reaches are marked, and
   // worked out afresh at once. Gathering fills a burnt seed first, and burning takes gathered cloud first.
-  stamp(x, z, R, burn, gather, heal, dt) {
+  stamp(x, z, R2, burn, gather, heal, dt) {
     if (burn + gather + heal <= 0) return;
     const G5 = SEED_GRID, C2 = SEED_CELL, d = this.data;
-    const fx2 = mod(x - this.drift[0], SEED_PERIOD), fz = mod(z - this.drift[1], SEED_PERIOD), reach2 = R + C2;
-    if (reach2 * 2 >= SEED_PERIOD) {
+    const fx2 = mod(x - this.drift[0], SEED_PERIOD), fz = mod(z - this.drift[1], SEED_PERIOD), reach3 = R2 + C2;
+    if (reach3 * 2 >= SEED_PERIOD) {
       for (let q = 0; q < SEED_COUNT; q++) this._mark(q, 1, burn, gather, heal, dt);
       return;
     }
-    const i0 = Math.floor((fx2 - reach2) / C2), i1 = Math.floor((fx2 + reach2) / C2), j0 = Math.floor((fz - reach2) / C2), j1 = Math.floor((fz + reach2) / C2);
+    const i0 = Math.floor((fx2 - reach3) / C2), i1 = Math.floor((fx2 + reach3) / C2), j0 = Math.floor((fz - reach3) / C2), j1 = Math.floor((fz + reach3) / C2);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const q = mod(j, G5) * G5 + mod(i, G5), o = q * SEED_FLOATS;
       let dx = d[o] - fx2, dz = d[o + 1] - fz;
       dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD);
       dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
-      const f = 1 - ss(0.35, 1, Math.hypot(dx, dz) / (R + 0.6 * d[o + 2]));
+      const f = 1 - ss(0.35, 1, Math.hypot(dx, dz) / (R2 + 0.6 * d[o + 2]));
       if (f > 0) this._mark(q, f, burn, gather, heal, dt);
     }
   }
@@ -8530,7 +8628,7 @@ var F_HEAT = 13;
 var F_BODY = 14;
 var REACH = { margin: 30, least: 40 };
 var HEAD = { r: [80, 18, 180], h: [150, 30, 420], heavy: 3, dark: 2.5, least: 1, idle: 2.5, full: 12, brew: 8, wait: 11, squeeze: 4 };
-var headK = (H) => Math.max(clamp3((H.n - 0.5) / HEAD.heavy, 0, 1), ss2(0, HEAD.dark, H.age || 0));
+var headK = (H2) => Math.max(clamp3((H2.n - 0.5) / HEAD.heavy, 0, 1), ss2(0, HEAD.dark, H2.age || 0));
 var EXPAND = { most: 8, speed: 42 };
 var TEAR = { least: 80, every: 1.1, push: 22 };
 var PUFF = { speed: 22, every: 1, size: 0.32, least: 32, loss: 0.02, drag: 0.45, life: 6, most: 14, room: 10, thin: 2.5 };
@@ -8580,9 +8678,9 @@ var CloudBodies = class {
   constructor(seeds) {
     this.seeds = seeds;
     seeds.bodies = this;
-    const N3 = FREE_MAX, f = () => new Float32Array(N3);
+    const N4 = FREE_MAX, f = () => new Float32Array(N4);
     this.n = 0;
-    this.home = new Int32Array(N3);
+    this.home = new Int32Array(N4);
     this.vx = f();
     this.vz = f();
     this.y = f();
@@ -8604,13 +8702,13 @@ var CloudBodies = class {
     this.ice = f();
     this.iceT = f();
     this.fl0 = f();
-    this.onlyF = new Uint8Array(N3);
-    this.splitF = new Uint8Array(N3);
+    this.onlyF = new Uint8Array(N4);
+    this.splitF = new Uint8Array(N4);
     this.hot = new Float32Array(8);
     this.hotP = new Float32Array(2);
     this.life = f();
     this.shedT = f();
-    this.isP = new Uint8Array(N3);
+    this.isP = new Uint8Array(N4);
     this.formed = [];
     this.ballHeld = false;
     this.fed = 0;
@@ -8633,13 +8731,13 @@ var CloudBodies = class {
     this.moved = true;
     this.hot.fill(0);
     this.hotP.fill(0);
-    const H = this.head;
-    H.on = false;
-    H.k = -1;
-    H.n = 0;
-    H.held = false;
-    H.left = 0;
-    H.sq = 0;
+    const H2 = this.head;
+    H2.on = false;
+    H2.k = -1;
+    H2.n = 0;
+    H2.held = false;
+    H2.left = 0;
+    H2.sq = 0;
     this.formed.length = 0;
     this.fed = 0;
   }
@@ -8699,19 +8797,19 @@ var CloudBodies = class {
   // A body goes: the cell it left stands empty for some minutes (as a burnt one does), then the weather's own cloud
   // grows there. The last body takes its slot.
   _remove(k, heat = true) {
-    const sd = this.seeds, d = sd.data, q = this.home[k], last = this.n - 1, H = this.head, f0 = (SEED_COUNT + k) * SEED_FLOATS;
+    const sd = this.seeds, d = sd.data, q = this.home[k], last = this.n - 1, H2 = this.head, f0 = (SEED_COUNT + k) * SEED_FLOATS;
     if (heat) this._heat(d[f0], d[f0 + 1], d[f0 + 2] + HOT.margin, this.y[k] < -2);
     if (q >= 0) {
       sd.freed[q] = 0;
       sd.emptied(q);
     }
-    if (H.k === k) {
-      H.on = false;
-      H.k = -1;
-      H.n = 0;
-      H.held = false;
-      H.left = 0;
-      H.sq = 0;
+    if (H2.k === k) {
+      H2.on = false;
+      H2.k = -1;
+      H2.n = 0;
+      H2.held = false;
+      H2.left = 0;
+      H2.sq = 0;
     }
     if (k !== last) {
       const a = (SEED_COUNT + k) * SEED_FLOATS, b = (SEED_COUNT + last) * SEED_FLOATS;
@@ -8744,7 +8842,7 @@ var CloudBodies = class {
       this.rest[k] = this.rest[last];
       this.out[k] = this.out[last];
       if (this.home[k] >= 0) sd.freed[this.home[k]] = k + 1;
-      if (H.k === last) H.k = k;
+      if (H2.k === last) H2.k = k;
     }
     d.fill(0, (SEED_COUNT + last) * SEED_FLOATS, (SEED_COUNT + last + 1) * SEED_FLOATS);
     this.n = last;
@@ -8754,7 +8852,7 @@ var CloudBodies = class {
   // One step. F: nF forces (see FORCE_FLOATS; world metres). The seeds' drift is the sky's own motion: the bodies'
   // places are kept in the drifting frame, as the seeds' are, so a body left alone drifts with the rest of the sky.
   step(dt, F, nF) {
-    const sd = this.seeds, d = sd.data, G5 = SEED_GRID, C2 = SEED_CELL, H = this.head;
+    const sd = this.seeds, d = sd.data, G5 = SEED_GRID, C2 = SEED_CELL, H2 = this.head;
     this.moved = false;
     this._cool(Math.abs(dt));
     if (!nF && !this.n) {
@@ -8778,8 +8876,8 @@ var CloudBodies = class {
         if (sd.freed[q] || d[s + 4] < 0.3) continue;
         const bx = wrap(d[s] - fx2), bz = wrap(d[s + 1] - fz);
         const t = L3 > 0 ? clamp3(bx * F[o + 5] + bz * F[o + 6], 0, L3) : 0;
-        const reach2 = kind === F_BODY ? flyReach(this.flyY, d[s + 5], d[s + 3], d[s + 2], rc, 0.5) : rc + 0.5 * d[s + 2];
-        if (Math.hypot(bx - F[o + 5] * t, bz - F[o + 6] * t) < reach2) {
+        const reach3 = kind === F_BODY ? flyReach(this.flyY, d[s + 5], d[s + 3], d[s + 2], rc, 0.5) : rc + 0.5 * d[s + 2];
+        if (Math.hypot(bx - F[o + 5] * t, bz - F[o + 6] * t) < reach3) {
           const k = this.wake(q);
           if (k >= 0) this.onlyF[k] = kind === F_BODY ? 1 : 0;
         }
@@ -8787,22 +8885,22 @@ var CloudBodies = class {
     }
     if (gather >= 0) {
       const gx = this._fx[gather], gz = this._fz[gather];
-      if (H.on) {
+      if (H2.on) {
         const a = 1 - Math.exp(-dt * 2);
-        H.x = mod2(H.x + wrap(gx - H.x) * a, SEED_PERIOD);
-        H.z = mod2(H.z + wrap(gz - H.z) * a, SEED_PERIOD);
-        H.held = true;
-        H.left = 0;
+        H2.x = mod2(H2.x + wrap(gx - H2.x) * a, SEED_PERIOD);
+        H2.z = mod2(H2.z + wrap(gz - H2.z) * a, SEED_PERIOD);
+        H2.held = true;
+        H2.left = 0;
       }
-    } else if (H.on && H.held) {
-      H.held = false;
-      H.T = H.left = clamp3(25 + 3 * H.n, 30, 110);
+    } else if (H2.on && H2.held) {
+      H2.held = false;
+      H2.T = H2.left = clamp3(25 + 3 * H2.n, 30, 110);
     }
     let any = false, glide = false;
     this._puffs = 0;
     for (let k = 0; k < this.n; k++) this._puffs += this.isP[k];
     for (let k = this.n - 1; k >= 0; k--) {
-      if (k === H.k) continue;
+      if (k === H2.k) continue;
       const f = (SEED_COUNT + k) * SEED_FLOATS, r0 = this.r0[k];
       let x = d[f], z = d[f + 1], vx = this.vx[k], vz = this.vz[k], tx = 0, tz = 0, w = 0, wB = 0, yT = 0, yw = 0, tallT = 0, boilT = 0, eat = 0, gone = false, chg = 0, tearG = 0, tux = 0, tuz = 0, wt = 0, ic = 0, tf = 1, back = false, cut = false, cutB = false, cux = 0, cuz = 0;
       for (let i = 0; i < nF; i++) {
@@ -8845,7 +8943,7 @@ var CloudBodies = class {
             w += g;
             yT -= 28 * kk * g;
             yw += g;
-            if (dist < 60 + 0.3 * (H.on ? d[(SEED_COUNT + H.k) * SEED_FLOATS + 2] : 0) && kk > 0.25) eat = 1;
+            if (dist < 60 + 0.3 * (H2.on ? d[(SEED_COUNT + H2.k) * SEED_FLOATS + 2] : 0) && kk > 0.25) eat = 1;
           }
         } else if (kind === F_HOLE) {
           const g = 1 - ss2(0.7, 1, dist / (rc + 0.5 * r0));
@@ -8951,22 +9049,22 @@ var CloudBodies = class {
       }
       if (eat && this.out[k] <= 0) {
         const mass = clamp3(r0 / 125 * (r0 / 125) * (this.h0[k] / 90), 0.4, 2.5);
-        if (this.ballHeld && !H.on) {
+        if (this.ballHeld && !H2.on) {
           this.fed += mass;
           this._remove(k);
-        } else if (!H.on) {
+        } else if (!H2.on) {
           this._remove(k);
           this._headNew(mass, this._fx[gather], this._fz[gather]);
         } else {
-          H.n += mass;
-          H.took++;
-          H.idle = 0;
+          H2.n += mass;
+          H2.took++;
+          H2.idle = 0;
           this._remove(k);
         }
         any = true;
         continue;
       }
-      if (back && this.home[k] >= 0 && k !== H.k) {
+      if (back && this.home[k] >= 0 && k !== H2.k) {
         this._home(k);
         any = true;
         continue;
@@ -9060,8 +9158,8 @@ var CloudBodies = class {
       }
       let y = this.y[k];
       y += ((yw > 0 ? yT / yw : 0) - y) * (1 - Math.exp(-dk * (yw > 0 ? 1.6 : 0.2)));
-      const floor = sd.floorAt ? sd.floorAt(x, z) - this.b0[k] : -1e9;
-      if (y < floor) y = floor;
+      const floor2 = sd.floorAt ? sd.floorAt(x, z) - this.b0[k] : -1e9;
+      if (y < floor2) y = floor2;
       this.y[k] = y;
       this.tall[k] += (tallT - this.tall[k]) * (1 - Math.exp(-dk * 1.5));
       this.boil[k] += (boilT - this.boil[k]) * (1 - Math.exp(-Math.abs(dk) / (boilT > this.boil[k] ? BOIL.grow : BOIL.fall)));
@@ -9087,9 +9185,9 @@ var CloudBodies = class {
       if (mv) this._heat(x, z, d[f + 2] + HOT.margin + HOT.ahead * Math.hypot(vx, vz), yw > 0 && yT < 0 || y < -2);
     }
     this._headStep(dt);
-    if (H.on && (H.held || H.left > 0)) {
+    if (H2.on && (H2.held || H2.left > 0)) {
       any = true;
-      this._heat(H.x, H.z, d[(SEED_COUNT + H.k) * SEED_FLOATS + 2] + HOT.margin);
+      this._heat(H2.x, H2.z, d[(SEED_COUNT + H2.k) * SEED_FLOATS + 2] + HOT.margin);
     }
     if (any || glide) this.moved = true;
     this.quick = this._hotLeft();
@@ -9101,7 +9199,7 @@ var CloudBodies = class {
   // wgsl/cloudbody.js FLOOR_PULLED); not for one the wind, heat or the flyer (FLYER) moves, which keeps the floor: a
   // cloud flown through over a dune's crest had its base drop to 20 m over the crest for the few seconds the circle
   // held, and rise to 80 m again after, its shape changing as he flew through it.
-  _heat(x, z, R, pull = true) {
+  _heat(x, z, R2, pull = true) {
     const c = this.hot;
     let best = -1, bd = 1e9, free = -1;
     for (let i = 0; i < 2; i++) {
@@ -9110,7 +9208,7 @@ var CloudBodies = class {
         if (free < 0) free = i;
         continue;
       }
-      const dd2 = Math.hypot(wrap(x - c[o2]), wrap(z - c[o2 + 1])) - c[o2 + 2] - R;
+      const dd2 = Math.hypot(wrap(x - c[o2]), wrap(z - c[o2 + 1])) - c[o2 + 2] - R2;
       if (dd2 < bd) {
         bd = dd2;
         best = i;
@@ -9120,7 +9218,7 @@ var CloudBodies = class {
       const o2 = free * 4;
       c[o2] = x;
       c[o2 + 1] = z;
-      c[o2 + 2] = Math.min(R, HOT.most);
+      c[o2 + 2] = Math.min(R2, HOT.most);
       c[o2 + 3] = QUICK;
       this.hotP[free] = pull ? QUICK : 0;
       return;
@@ -9128,14 +9226,14 @@ var CloudBodies = class {
     const o = best * 4, ex = wrap(x - c[o]), ez = wrap(z - c[o + 1]), dd = Math.hypot(ex, ez), r1 = c[o + 2];
     c[o + 3] = QUICK;
     if (pull) this.hotP[best] = QUICK;
-    if (dd + R <= r1) return;
-    if (dd + r1 <= R) {
+    if (dd + R2 <= r1) return;
+    if (dd + r1 <= R2) {
       c[o] = x;
       c[o + 1] = z;
-      c[o + 2] = Math.min(R, HOT.most);
+      c[o + 2] = Math.min(R2, HOT.most);
       return;
     }
-    const Rn = 0.5 * (dd + r1 + R), m = (Rn - r1) / Math.max(dd, 1e-3);
+    const Rn = 0.5 * (dd + r1 + R2), m = (Rn - r1) / Math.max(dd, 1e-3);
     c[o] = mod2(c[o] + ex * m, SEED_PERIOD);
     c[o + 1] = mod2(c[o + 1] + ez * m, SEED_PERIOD);
     c[o + 2] = Math.min(Rn, HOT.most);
@@ -9267,7 +9365,7 @@ var CloudBodies = class {
   }
   // ---- the thunderhead
   _headNew(mass, x, z) {
-    const H = this.head;
+    const H2 = this.head;
     if (this.n >= FREE_MAX) return;
     const k = this.n++;
     this.home[k] = -1;
@@ -9284,18 +9382,18 @@ var CloudBodies = class {
     this.h0[k] = 0;
     this.s0[k] = 1;
     this.b0[k] = 0;
-    H.on = true;
-    H.k = k;
-    H.n = mass;
-    H.x = x;
-    H.z = z;
-    H.held = true;
-    H.left = 0;
-    H.T = 0;
-    H.took = 1;
-    H.idle = 0;
-    H.sq = 0;
-    H.age = 0;
+    H2.on = true;
+    H2.k = k;
+    H2.n = mass;
+    H2.x = x;
+    H2.z = z;
+    H2.held = true;
+    H2.left = 0;
+    H2.T = 0;
+    H2.took = 1;
+    H2.idle = 0;
+    H2.sq = 0;
+    H2.age = 0;
     this.ch[k] = 0;
     this.chT[k] = 0;
     this.torn[k] = 0;
@@ -9314,13 +9412,13 @@ var CloudBodies = class {
   // Its size by what it holds: wider, taller, heavier (darker: the march shades heavy cloud as a far deeper one),
   // lower. Let go, it lives on for half a minute to two, then thins out as any body does.
   _headStep(dt) {
-    const H = this.head;
-    if (!H.on) return;
-    const sd = this.seeds, d = sd.data, k = H.k, f = (SEED_COUNT + k) * SEED_FLOATS;
-    if (!H.held) {
-      H.left -= dt;
-      H.sq = Math.max(0, H.sq - dt / 3);
-      if (H.left <= 0 && this.out[k] <= 0) this.out[k] = 1e-3;
+    const H2 = this.head;
+    if (!H2.on) return;
+    const sd = this.seeds, d = sd.data, k = H2.k, f = (SEED_COUNT + k) * SEED_FLOATS;
+    if (!H2.held) {
+      H2.left -= dt;
+      H2.sq = Math.max(0, H2.sq - dt / 3);
+      if (H2.left <= 0 && this.out[k] <= 0) this.out[k] = 1e-3;
       if (this.out[k] > 0) {
         this.out[k] += dt / 14;
         if (this.out[k] >= 1) {
@@ -9330,30 +9428,30 @@ var CloudBodies = class {
       }
     } else {
       this.out[k] = 0;
-      H.idle += dt;
-      H.age = (H.age || 0) + dt;
-      if (H.n >= HEAD.least && (H.age > HEAD.brew && (H.idle > HEAD.idle || H.n >= HEAD.full) || H.age > HEAD.wait)) H.sq = Math.min(1, H.sq + dt / HEAD.squeeze);
+      H2.idle += dt;
+      H2.age = (H2.age || 0) + dt;
+      if (H2.n >= HEAD.least && (H2.age > HEAD.brew && (H2.idle > HEAD.idle || H2.n >= HEAD.full) || H2.age > HEAD.wait)) H2.sq = Math.min(1, H2.sq + dt / HEAD.squeeze);
     }
-    this.fw[k] = H.held ? 1 : 0;
-    const n = H.n, keep = 1 - ss2(0, 1, this.out[k]), sq = H.sq;
-    const rN = Math.min(HEAD.r[0] + HEAD.r[1] * Math.sqrt(n), HEAD.r[2]), hN = Math.min(HEAD.h[0] + HEAD.h[1] * n, HEAD.h[2]), heavy = headK(H);
+    this.fw[k] = H2.held ? 1 : 0;
+    const n = H2.n, keep = 1 - ss2(0, 1, this.out[k]), sq = H2.sq;
+    const rN = Math.min(HEAD.r[0] + HEAD.r[1] * Math.sqrt(n), HEAD.r[2]), hN = Math.min(HEAD.h[0] + HEAD.h[1] * n, HEAD.h[2]), heavy = headK(H2);
     const r = rN * (1 - 0.66 * sq), h = hN + (1.7 * r - hN) * sq;
     const a = 1 - Math.exp(-dt * (1.2 + 2 * sq));
     this.r0[k] += (r - this.r0[k]) * a;
     this.h0[k] += (h - this.h0[k]) * a;
     this.s0[k] += (Math.min(2, 1.2 + 0.8 * heavy + sq) - this.s0[k]) * a;
-    const lift = sd.liftAt ? sd.liftAt(H.x, H.z) : 0, low2 = -22 * clamp3(n / 10, 0, 1);
+    const lift = sd.liftAt ? sd.liftAt(H2.x, H2.z) : 0, low2 = -22 * clamp3(n / 10, 0, 1);
     this.b0[k] = lift + low2 + 0.3 * (hN - h) * sq;
-    d[f] = H.x;
-    d[f + 1] = H.z;
+    d[f] = H2.x;
+    d[f + 1] = H2.z;
     d[f + 2] = this.r0[k] * (0.5 + 0.5 * keep);
     d[f + 3] = this.h0[k] * (0.5 + 0.5 * keep);
     d[f + 4] = this.s0[k] * ss2(0, 0.2, keep);
     d[f + 5] = this.b0[k];
     d[f + 6] = 0;
     d[f + 7] = 0.37;
-    if (sq >= 1 && H.held) {
-      this.formed.push({ x: mod2(H.x + sd.drift[0], SEED_PERIOD), z: mod2(H.z + sd.drift[1], SEED_PERIOD), n: H.n });
+    if (sq >= 1 && H2.held) {
+      this.formed.push({ x: mod2(H2.x + sd.drift[0], SEED_PERIOD), z: mod2(H2.z + sd.drift[1], SEED_PERIOD), n: H2.n });
       this._remove(k);
     }
   }
@@ -9411,24 +9509,24 @@ var CloudBodies = class {
   }
   // How dark and loaded the thunderhead is, 0..1 (rain and lightning follow it), and where (WORLD metres into out).
   headAt(out) {
-    const H = this.head, sd = this.seeds;
-    if (!H.on) {
+    const H2 = this.head, sd = this.seeds;
+    if (!H2.on) {
       out.on = false;
       out.k = 0;
       return out;
     }
     out.on = true;
-    out.x = mod2(H.x + sd.drift[0], SEED_PERIOD);
-    out.z = mod2(H.z + sd.drift[1], SEED_PERIOD);
-    out.r = sd.data[(SEED_COUNT + H.k) * SEED_FLOATS + 2];
-    out.h = sd.data[(SEED_COUNT + H.k) * SEED_FLOATS + 3];
-    out.k = headK(H) * (1 - ss2(0, 1, this.out[H.k]));
-    out.n = H.n;
-    out.held = H.held;
-    out.left = H.left;
-    out.T = H.T;
-    out.sq = H.sq;
-    out.base = sd.data[(SEED_COUNT + H.k) * SEED_FLOATS + 5];
+    out.x = mod2(H2.x + sd.drift[0], SEED_PERIOD);
+    out.z = mod2(H2.z + sd.drift[1], SEED_PERIOD);
+    out.r = sd.data[(SEED_COUNT + H2.k) * SEED_FLOATS + 2];
+    out.h = sd.data[(SEED_COUNT + H2.k) * SEED_FLOATS + 3];
+    out.k = headK(H2) * (1 - ss2(0, 1, this.out[H2.k]));
+    out.n = H2.n;
+    out.held = H2.held;
+    out.left = H2.left;
+    out.T = H2.T;
+    out.sq = H2.sq;
+    out.base = sd.data[(SEED_COUNT + H2.k) * SEED_FLOATS + 5];
     return out;
   }
 };
@@ -9590,9 +9688,9 @@ var CloudPush = class {
       }
     }
     engine2.cloudForceN = n;
-    const sd = engine2.cloudSeeds, bd = sd && sd.bodies, H = this.head;
+    const sd = engine2.cloudSeeds, bd = sd && sd.bodies, H2 = this.head;
     if (!bd) {
-      H.on = false;
+      H2.on = false;
       return;
     }
     const cx = camera2 ? camera2.x : 0, cz = camera2 ? camera2.z : 0;
@@ -9632,7 +9730,7 @@ var CloudPush = class {
       this._lk[i] = lk;
       nl++;
     }
-    const R = this._rain;
+    const R2 = this._rain;
     let m = 0;
     for (let pass = 0; pass < RC.most && nl > 0; pass++) {
       let best = -1, bs = 0;
@@ -9640,7 +9738,7 @@ var CloudPush = class {
         const lk = this._lk[i];
         if (lk <= 0 || bd.isP[i] || bd.head.on && i === bd.head.k) continue;
         let near = false;
-        for (let q2 = 0; q2 < m; q2++) if (Math.hypot(this._lx[i] - R[q2 * 4], this._lz[i] - R[q2 * 4 + 1]) < R[q2 * 4 + 2] + 0.5 * this._lr[i]) {
+        for (let q2 = 0; q2 < m; q2++) if (Math.hypot(this._lx[i] - R2[q2 * 4], this._lz[i] - R2[q2 * 4 + 1]) < R2[q2 * 4 + 2] + 0.5 * this._lr[i]) {
           near = true;
           break;
         }
@@ -9653,32 +9751,32 @@ var CloudPush = class {
       }
       if (best < 0) break;
       const q = m++ * 4;
-      R[q] = this._lx[best];
-      R[q + 1] = this._lz[best];
-      R[q + 2] = Math.max(RC.width * this._lr[best], 60);
-      R[q + 3] = this._lk[best];
+      R2[q] = this._lx[best];
+      R2[q + 1] = this._lz[best];
+      R2[q + 2] = Math.max(RC.width * this._lr[best], 60);
+      R2[q + 3] = this._lk[best];
     }
     for (let i = 0; i < bd.n && m > 0; i++) {
       const lk = this._lk[i];
       if (lk <= 0 || bd.isP[i] || bd.head.on && i === bd.head.k) continue;
       for (let q = 0; q < m * 4; q += 4) {
-        const dd = Math.hypot(this._lx[i] - R[q], this._lz[i] - R[q + 1]);
-        if (dd < R[q + 2] + 0.5 * this._lr[i]) {
-          R[q + 2] = Math.min(Math.max(R[q + 2], dd + RC.width * this._lr[i]), RC.wide);
-          R[q + 3] = Math.max(R[q + 3], lk);
+        const dd = Math.hypot(this._lx[i] - R2[q], this._lz[i] - R2[q + 1]);
+        if (dd < R2[q + 2] + 0.5 * this._lr[i]) {
+          R2[q + 2] = Math.min(Math.max(R2[q + 2], dd + RC.width * this._lr[i]), RC.wide);
+          R2[q + 3] = Math.max(R2[q + 3], lk);
           break;
         }
       }
     }
-    bd.headAt(H);
-    const T = HEAD_SKY, headOn = H.on && H.k >= T.least && P && P.storms;
+    bd.headAt(H2);
+    const T = HEAD_SKY, headOn = H2.on && H2.k >= T.least && P && P.storms;
     let headSlot = -1;
     if (headOn) {
       headSlot = this._free(P, 3);
       if (headSlot < 0) headSlot = this._free(P, 0);
       if (headSlot >= 0) {
         this._fallAge += dt;
-        this._rainIn(P, headSlot, nearWin(H.x, wx, cx), nearWin(H.z, wz, cz), Math.max(0.8 * H.r, 60), T.call[0] + T.call[1] * H.k, T.fall * H.k * (1 - 0.5 * (H.sq || 0)), this._fallAge, false);
+        this._rainIn(P, headSlot, nearWin(H2.x, wx, cx), nearWin(H2.z, wz, cz), Math.max(0.8 * H2.r, 60), T.call[0] + T.call[1] * H2.k, T.fall * H2.k * (1 - 0.5 * (H2.sq || 0)), this._fallAge, false);
       }
     } else this._fallAge = 0;
     if (m > 0 && P && P.storms) {
@@ -9686,7 +9784,7 @@ var CloudPush = class {
       for (let q = 0; q < m * 4; q += 4) {
         const i = this._free(P, 0);
         if (i < 0) break;
-        this._rainIn(P, i, R[q], R[q + 1], R[q + 2], RC.call[0] + (RC.call[1] - RC.call[0]) * R[q + 3], RC.fall * R[q + 3], this._rainAge, false);
+        this._rainIn(P, i, R2[q], R2[q + 1], R2[q + 2], RC.call[0] + (RC.call[1] - RC.call[0]) * R2[q + 3], RC.fall * R2[q + 3], this._rainAge, false);
       }
     } else this._rainAge = 0;
     if (!P || typeof P._strike !== "function") return;
@@ -9716,12 +9814,12 @@ var CloudPush = class {
     }
     this._bolt -= dt;
     this._sheet -= dt;
-    if ((this._bolt <= 0 || this._sheet <= 0) && H.k > T.bolt) {
-      const a = this._rnd() * 6.2832, dd = Math.sqrt(this._rnd()) * 0.7 * H.r, x = nearWin(H.x, wx, cx) + Math.cos(a) * dd, z = nearWin(H.z, wz, cz) + Math.sin(a) * dd;
+    if ((this._bolt <= 0 || this._sheet <= 0) && H2.k > T.bolt) {
+      const a = this._rnd() * 6.2832, dd = Math.sqrt(this._rnd()) * 0.7 * H2.r, x = nearWin(H2.x, wx, cx) + Math.cos(a) * dd, z = nearWin(H2.z, wz, cz) + Math.sin(a) * dd;
       if (this._bolt <= 0) {
-        P._strike(x, z, 0.45 + 0.55 * H.k, 6, 1, null, P.cloudTop(x, z, base ? base + (H.base || 0) : null));
-        this._bolt = (T.every[0] - T.every[1] * H.k) * (0.6 + 0.8 * this._rnd()) * (H.sq > 0 ? 0.6 : 1);
-      } else P._sheet(x, z, 0.4 + 0.6 * H.k, 1);
+        P._strike(x, z, 0.45 + 0.55 * H2.k, 6, 1, null, P.cloudTop(x, z, base ? base + (H2.base || 0) : null));
+        this._bolt = (T.every[0] - T.every[1] * H2.k) * (0.6 + 0.8 * this._rnd()) * (H2.sq > 0 ? 0.6 : 1);
+      } else P._sheet(x, z, 0.4 + 0.6 * H2.k, 1);
     }
     if (this._sheet <= 0) this._sheet = T.sheet[0] + (T.sheet[1] - T.sheet[0]) * this._rnd();
   }
@@ -15142,7 +15240,7 @@ fn villageAt(q : vec2f) -> vec3f {
 }
 `
 );
-var flowersNear = (giant) => (
+var flowersNear = (giant2) => (
   /* wgsl */
   `
 ${SIM_COMMON}
@@ -15162,10 +15260,10 @@ struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
 @group(1) @binding(10) var tGr : texture_2d<f32>;        // grass: how tall it stands now (the grass stage's)
 @group(1) @binding(11) var sLin : sampler;
 @group(1) @binding(12) var<storage, read_write> flowers : array<Flower>;
-${giant ? "" : VILLAGE_ROWS(13)}
-const GRID = ${giant ? GIANT_GRID : FLORA_GRID};
-const TILE = ${giant ? GIANT_TILE : FLORA_TILE};
-const SEED = ${giant ? 20 : 0}u;
+${giant2 ? "" : VILLAGE_ROWS(13)}
+const GRID = ${giant2 ? GIANT_GRID : FLORA_GRID};
+const TILE = ${giant2 ? GIANT_TILE : FLORA_TILE};
+const SEED = ${giant2 ? 20 : 0}u;
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
   let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
@@ -15178,7 +15276,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   if (c.x >= GRID || c.y >= GRID) { return; }
   let slot = ((c.y / TILE) * (GRID / TILE) + c.x / TILE) * TILE * TILE + (c.y % TILE) * TILE + (c.x % TILE);
   var o : Flower; o.a = vec4f(0.0); o.b = vec4f(0.0); o.c = vec4f(0.0); o.d = vec4f(0.0);
-  let sq = ${giant ? "U.flora2" : "U.flora"};
+  let sq = ${giant2 ? "U.flora2" : "U.flora"};
   let g = vec2i(i32(sq.x), i32(sq.y)) + c;                  // which cell of the whole map's lattice of flower cells
   let cs = sq.z; let size = U.a.z * U.a.w;
   let gw = g + vec2i(round(U.world.xy / cs));               // (the same cell of the world wherever the window is)
@@ -15189,19 +15287,19 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   ${sward ? `// The buffer scrolls in whole cells. Its live edge follows
   // the eye continuously, independent of yaw and tile ownership.
   let room=sq.w-distance(q,U.cam.xz);
-  if(room<=.3){flowers[slot]=o;return;}` : wild && !giant ? `// Skip the unused corners before looking up villages or soil.
+  if(room<=.3){flowers[slot]=o;return;}` : wild && !giant2 ? `// Skip the unused corners before looking up villages or soil.
   let middle=(sq.xy+vec2f(f32(GRID)*.5))*cs;
   let room=sq.w-distance(q,middle);
   if(room<=.25+6.*r2){flowers[slot]=o; return;}` : ""}
   // (the small flowers keep off a village's yards, paths and crops; they grow on in its pastures)
-  ${giant ? "" : "let vil = villageAt(q); let bare = max(vil.x, vil.y); if (bare >= 0.999) { flowers[slot] = o; return; }"}
+  ${giant2 ? "" : "let vil = villageAt(q); let bare = max(vil.x, vil.y); if (bare >= 0.999) { flowers[slot] = o; return; }"}
   // this square is for the small flowers, or for the giants: the other kind is left to the other square
   let kind = i32(textureLoad(tKind, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0).r * 255.0 + 0.5);
-  if (${giant ? "kind == 0" : "kind != 0"}) { flowers[slot] = o; return; }
+  if (${giant2 ? "kind == 0" : "kind != 0"}) { flowers[slot] = o; return; }
   let b = textureSampleLevel(tB, sLin, uv, 0.0);
   // the thicker they grow here, the likelier this cell has one (the giants: from about half thickness up, every cell;
   // the small flowers stay sparse even where they grow thickest, the grass between them shows)
-  if (${giant ? "smoothstep(0.0, 0.45, b.x)" : "b.x * " + blossomDensity} <= 0.01 + 0.98 * r3) { flowers[slot] = o; return; }
+  if (${giant2 ? "smoothstep(0.0, 0.45, b.x)" : "b.x * " + blossomDensity} <= 0.01 + 0.98 * r3) { flowers[slot] = o; return; }
   let s = textureSampleLevel(tS, sLin, uv, 0.0);
   let e = textureSampleLevel(tE, sLin, uv, 0.0);
   let v = textureSampleLevel(tV, sLin, uv, 0.0);
@@ -15213,16 +15311,16 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let sh = textureSampleLevel(tSh, sLin, uv, 0.0);
   let h = bil(tH, q).r;
   // they fade out toward the rim of the square (beyond it the picture paints them on the ground)
-  ${sward ? `let fade=smoothstep(.3,${giant ? "20." : "24."},room-3.*r2);` : wild && !giant ? `let fade=smoothstep(.25,14.,room-6.*r2);` : `let mid = (sq.xy + vec2f(f32(GRID) * 0.5)) * cs;
+  ${sward ? `let fade=smoothstep(.3,${giant2 ? "20." : "24."},room-3.*r2);` : wild && !giant2 ? `let fade=smoothstep(.25,14.,room-6.*r2);` : `let mid = (sq.xy + vec2f(f32(GRID) * 0.5)) * cs;
   let rim = sq.w - distance(q, mid);
-  let fade=smoothstep(${giant ? "0.5, 14.0" : "0.3, 7.0"}, rim);`}
-  var scale = (${giant ? "0.82 + 0.36" : "0.72 + 0.6"} * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * ${sward ? "sqrt(fade)" : "fade"};
+  let fade=smoothstep(${giant2 ? "0.5, 14.0" : "0.3, 7.0"}, rim);`}
+  var scale = (${giant2 ? "0.82 + 0.36" : "0.72 + 0.6"} * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * ${sward ? "sqrt(fade)" : "fade"};
   // (nothing stands on the face of a rock wall the earth power drew up, or down in a chasm it opened)
   scale *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
-  scale *= (1.0 - e.w) * (1.0 - smoothstep(${giant ? "0.7, 1.8" : "0.08, 0.4"}, v.w + v.z * smoothstep(0.5, 0.9, b.w)));    // torn out; under water, or ice that has frost-bitten them
-  ${giant ? "" : "scale *= 1.0 - bare;"}
-  ${swath && !giant ? "scale*=smoothstep(.18,1.5,distance(q,U.cam.xz)+max(0.,U.cam.y-h-1.3));" : ""}
-  ${sward && giant ? `// Fade only stems that would stand directly in the
+  scale *= (1.0 - e.w) * (1.0 - smoothstep(${giant2 ? "0.7, 1.8" : "0.08, 0.4"}, v.w + v.z * smoothstep(0.5, 0.9, b.w)));    // torn out; under water, or ice that has frost-bitten them
+  ${giant2 ? "" : "scale *= 1.0 - bare;"}
+  ${swath && !giant2 ? "scale*=smoothstep(.18,1.5,distance(q,U.cam.xz)+max(0.,U.cam.y-h-1.3));" : ""}
+  ${sward && giant2 ? `// Fade only stems that would stand directly in the
   // sightline. The plant's simulated state is untouched.
   let lane=U.probes[0].xy-U.cam.xz;
   let u=clamp(dot(q-U.cam.xz,lane)/max(.01,dot(lane,lane)),0.,1.);
@@ -15238,13 +15336,13 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   var stiff = 1.0; if (kind == 1) { stiff = 0.62; } else if (kind == 2) { stiff = 0.55; } else if (kind == 3) { stiff = 0.34; }
   // (a sideways pull of gravity lays them over toward it: at 34 m/s2 well over, past 60 flat along the ground)
   let windLean = floraLeanNear(q + U.world.xy, wnd, U.drift.xy) * stiff;
-  ${rooted && wild && !giant ? `// A stripped stalk comes back with the surrounding grass.
+  ${rooted && wild && !giant2 ? `// A stripped stalk comes back with the surrounding grass.
   // Tall species have woody stems and keep their own stiffness.
   let rest=textureSampleLevel(tGr,sLin,uv,0.).zw;
   let sway=windLean*(1.-.86*length(rest))+rest*(.82+.19*r1);` : "let sway=windLean;"}
   let lean = sway + pullLean(gr)${skim ? " + flightBrush(q).xy*(.85*stiff)" : ""};
   let y = h + hang;
-  let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + ${giant ? "1.2" : "0.3"}))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
+  let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + ${giant2 ? "1.2" : "0.3"}))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
   let tone = floraTone(q + U.world.xy);
   o.a = vec4f(q.x, y, q.y, scale);
   o.b = vec4f(lean, flat, lit);
@@ -15260,7 +15358,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
 var FLOWERS_NEAR = flowersNear(false);
 var GIANTS_NEAR = flowersNear(true);
 function grassStage(far) {
-  const near = far === void 0, R = near ? null : GRASS_FAR[far];
+  const near = far === void 0, R2 = near ? null : GRASS_FAR[far];
   return (
     /* wgsl */
     `
@@ -15283,8 +15381,8 @@ ${near ? "@group(1) @binding(11) var tFi : texture_2d<f32>;        // the fine w
 @group(1) @binding(${near ? 12 : 11}) var sLin : sampler;
 @group(1) @binding(${near ? 13 : 12}) var<storage, read_write> grass : array<Flower>;
 ${VILLAGE_ROWS(near ? 14 : 13, !near)}
-const GRID = ${near ? GRASS_GRID : R.grid};
-const TILE = ${near ? GRASS_TILE : R.tile};
+const GRID = ${near ? GRASS_GRID : R2.grid};
+const TILE = ${near ? GRASS_TILE : R2.tile};
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
   let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
@@ -15297,7 +15395,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   if (c.x >= GRID || c.y >= GRID) { return; }
   let slot = ((c.y / TILE) * (GRID / TILE) + c.x / TILE) * TILE * TILE + (c.y % TILE) * TILE + (c.x % TILE);
   var o : Flower; o.a = vec4f(0.0); o.b = vec4f(0.0); o.c = vec4f(0.0); o.d = vec4f(0.0);
-  let sq = ${near ? "U.flora3" : `vec4f(U.flora4[${far * 2}].xy, ${R.cell}, U.flora4[${far * 2 + 1}].w)`};
+  let sq = ${near ? "U.flora3" : `vec4f(U.flora4[${far * 2}].xy, ${R2.cell}, U.flora4[${far * 2 + 1}].w)`};
   let g = vec2i(i32(sq.x), i32(sq.y)) + c;
   let cs = sq.z; let size = U.a.z * U.a.w;
   let gw = g + vec2i(round(U.world.xy / cs));
@@ -15340,7 +15438,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let grow=smoothstep(.25,${far ? "44." : "18."},rim)*(1.-smoothstep(.02,.72,rimIn/band-.27*r1));` : near ? "let grow = smoothstep(0.3, 9.0, rim);" : `// (a ring: its tufts grow in where the finer grass inside it shrinks away, and shrink away at its own rim, so that
   // nowhere is there a line where one gives way to the other)
   let rimIn = hole.z - distance(q, hole.xy);
-  let grow = smoothstep(0.5, ${far ? "50.0" : "22.0"}, rim) * (1.0 - smoothstep(${far ? "4.0, 22.0" : "2.0, 9.0"}, rimIn)) * ${R.lift};`}
+  let grow = smoothstep(0.5, ${far ? "50.0" : "22.0"}, rim) * (1.0 - smoothstep(${far ? "4.0, 22.0" : "2.0, 9.0"}, rimIn)) * ${R2.lift};`}
   // what the fire has left of it: burnt, it is stubble
   let alive = smoothstep(0.012, 0.10, s.z);
   var tall = mix(0.20 + 1.45 * tallHere + 2.6 * over, 0.8 * (0.94 + 0.12 * r1) / (0.72 + 0.56 * r4), vil.y) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * grow;
@@ -16955,15 +17053,15 @@ async function particlePipelines(path, single, compile, warn = console.warn) {
 // src/core/whirl-motion.js
 function whirlMotion(u, prev, next, out) {
   for (let s = 0; s <= 12; s += 12) {
-    let x = 0, z = 0, limit = 16;
+    let x = 0, z = 0, limit2 = 16;
     if (next[s + 3] > 0) {
       for (let p = prev; p <= prev + 12; p += 12) {
         if (u[p + 3] <= 0) continue;
         const dx = next[s] - u[p], dz = next[s + 1] - u[p + 1], d = dx * dx + dz * dz;
-        if (d < limit) {
+        if (d < limit2) {
           x = dx;
           z = dz;
-          limit = d;
+          limit2 = d;
         }
       }
     }
@@ -17257,7 +17355,7 @@ var Sim = class _Sim {
     this.sLin = device.createSampler({ magFilter: "linear", minFilter: "linear" });
     this.sRepLin = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat" });
     this.tGround = texture2D(device, "ground", n, n, "r32float", USE.still);
-    const Lf = this.field("L", n, F16), D = this.field("D", n, R32), H = this.field("H", n, R32), V = this.field("V", n, F16), F = this.field("F", n, F16);
+    const Lf = this.field("L", n, F16), D = this.field("D", n, R32), H2 = this.field("H", n, R32), V = this.field("V", n, F16), F = this.field("F", n, F16);
     const S = this.field("S", n, F16), X = this.field("X", n, F16), A = this.field("A", n, F16), M = this.field("M", n, F16);
     const nw = Math.max(64, n >> 2);
     const Wind = this.field("wind", nw, F16), Grav = this.field("grav", nw, F16);
@@ -17387,36 +17485,36 @@ var Sim = class _Sim {
     const wS = this.words.ground = new Words(device, "tiles: ground", tiles, "ground state");
     this.censusRead = { buf: device.createBuffer({ label: "tiles read", size: wW.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false, at: -1e9 };
     this.declare("gravity", GRAVITY2, [{ f: Grav, type: UNF }], [Grav]);
-    this.declare("wind", WIND2, [{ f: Wind }, { f: H }, { f: S }, { f: X }], [Wind], { samplers: 1, buffers: [{ buf: this.windCfdBuf, ro: true }] });
-    this.declare("water flux", WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1, words: [{ w: wW }, { w: wF }, { w: wF, out: true }] });
-    this.declare("water depth", WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wS }] });
+    this.declare("wind", WIND2, [{ f: Wind }, { f: H2 }, { f: S }, { f: X }], [Wind], { samplers: 1, buffers: [{ buf: this.windCfdBuf, ro: true }] });
+    this.declare("water flux", WATER_FLUX, [{ f: H2 }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1, words: [{ w: wW }, { w: wF }, { w: wF, out: true }] });
+    this.declare("water depth", WATER_DEPTH, [{ f: H2 }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wS }] });
     const alt = (code, loops) => this.altForce === "a" ? null : unrollAll(code, loops);
-    this.declare("sand and snow", GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], {
+    this.declare("sand and snow", GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H2 }], [Lf, A, M, H2], {
       samplers: 1,
       alt: alt(GRANULAR, [["for (var j = 0; j < 5; j++) {", "fn main("], ["for (var i = 1; i < 5; i++) {", "fn main("]])
     });
-    this.declare("ground state", GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G5, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], {
+    this.declare("ground state", GROUND, [{ f: H2 }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G5, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], {
       samplers: 1,
       words: [{ w: wS, out: true }],
       alt: alt(GROUND, [["for (var i = 0; i < 4; i++) {", "var heatIn = 0.0; var lap = 0.0;"]])
     });
-    this.declare("clouds", CLOUDS, [{ f: C2 }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C2], { samplers: 1 });
+    this.declare("clouds", CLOUDS, [{ f: C2 }, { f: H2 }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C2], { samplers: 1 });
     this.declare("rain and shadow", SKY2D, [{ f: C2 }], [K], { samplers: 1 });
     this.declare("cloud seeds", CLOUD_SEEDS, [], [CM], { buffers: [this.cloudSeedBuf, this.cloudParamBuf] });
-    this.declare("cloud body", CLOUD_BODY, [{ f: CV, type: "float" }, { f: CM }, { f: C2 }, { f: H }, { f: Wind }, { f: Grav }, { f: this.cloudEditTex, type: "float" }, { f: this.cloudShapeTex, type: "float", dim: "3d" }, { f: this.cloudAtlasTex, type: "float", dim: "3d" }], [CV], { samplers: 1, reps: 1, buffers: [this.cloudParamBuf, this.cloudSeedBuf, { buf: this.windCfdBuf, ro: true }] });
+    this.declare("cloud body", CLOUD_BODY, [{ f: CV, type: "float" }, { f: CM }, { f: C2 }, { f: H2 }, { f: Wind }, { f: Grav }, { f: this.cloudEditTex, type: "float" }, { f: this.cloudShapeTex, type: "float", dim: "3d" }, { f: this.cloudAtlasTex, type: "float", dim: "3d" }], [CV], { samplers: 1, reps: 1, buffers: [this.cloudParamBuf, this.cloudSeedBuf, { buf: this.windCfdBuf, ro: true }] });
     this.declare("cloud columns", CLOUD_COLS, [fresh(CV)], [CC]);
     this.declare("cloud blocks", CLOUD_BLOCKS, [fresh(CC)], [CK]);
     this.declare("fine detail", FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare("cover", COVER, [fresh(Lf), fresh(V), fresh(E), fresh(Wind)], [Cover]);
-    this.declare("light", LIGHT2, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
-    this.declare("flowers", FLOWERS, [{ f: B2 }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H }, Kind, Orig, { f: Gr }], [B2, Gr], { samplers: 1 });
-    this.declare("flowers near", FLOWERS_NEAR, [fresh(H), fresh(B2), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.flowerBuf, this.villageRows] });
-    this.declare("giants near", GIANTS_NEAR, [fresh(H), fresh(B2), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.giantBuf] });
-    this.declare("grass near", GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr), fresh(Fi)], [], { samplers: 1, buffers: [this.grassBuf, this.villageRows] });
-    for (let k = 0; k < GRASS_FAR.length; k++) this.declare("grass ring " + k, GRASS_RING[k], [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.farBuf[k], this.villageRows] });
-    this.declare("particles", PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B2), Kind, fresh(Gr), ...dense ? [fresh(Lf)] : []], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
-    this.declare("probe", PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
-    this.declare("folk probe", FOLK_PROBE, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(Lf)], [], { samplers: 1, buffers: [this.folkIn, this.folkOut] });
+    this.declare("light", LIGHT2, [fresh(H2), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
+    this.declare("flowers", FLOWERS, [{ f: B2 }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H2 }, Kind, Orig, { f: Gr }], [B2, Gr], { samplers: 1 });
+    this.declare("flowers near", FLOWERS_NEAR, [fresh(H2), fresh(B2), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.flowerBuf, this.villageRows] });
+    this.declare("giants near", GIANTS_NEAR, [fresh(H2), fresh(B2), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.giantBuf] });
+    this.declare("grass near", GRASS_NEAR, [fresh(H2), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr), fresh(Fi)], [], { samplers: 1, buffers: [this.grassBuf, this.villageRows] });
+    for (let k = 0; k < GRASS_FAR.length; k++) this.declare("grass ring " + k, GRASS_RING[k], [fresh(H2), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.farBuf[k], this.villageRows] });
+    this.declare("particles", PARTICLES, [fresh(H2), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B2), Kind, fresh(Gr), ...dense ? [fresh(Lf)] : []], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
+    this.declare("probe", PROBE, [fresh(H2), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
+    this.declare("folk probe", FOLK_PROBE, [fresh(H2), fresh(D), fresh(V), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(Lf)], [], { samplers: 1, buffers: [this.folkIn, this.folkOut] });
     const CF = this.field("CF", FAR_MAP_N, F16);
     CF.wraps = true;
     this.declare("cloud far map", CLOUD_FAR_MAP, [fresh(CM)], [CF]);
@@ -18033,15 +18131,15 @@ var Sim = class _Sim {
         o.destroy();
       }
     };
-    const sweep = (d) => {
+    const sweep2 = (d) => {
       if (d) for (const v of Object.values(d)) {
         kill(v);
         if (v && typeof v === "object" && !Array.isArray(v) && v.buf) kill(v.buf);
       }
     };
-    sweep(this);
-    sweep(this.scratch);
-    sweep(this._moveRes);
+    sweep2(this);
+    sweep2(this.scratch);
+    sweep2(this._moveRes);
     for (const f of Object.values(this.fields)) for (const t of f.tex) kill(t);
     for (const w of Object.values(this.words)) for (const b of w.buf) kill(b);
     for (const list of [this.probeRead, this.folkRead]) for (const r of list || []) kill(r.buf);
@@ -18806,21 +18904,21 @@ function cone(out, idx, cx, cz, y0, y1, r0, r1, part, seg, rows, fr = () => 1) {
   }
 }
 function hood(out, idx) {
-  const rows = 16, seg = 32, cy = 1.655, R = 0.2, P = [];
+  const rows = 16, seg = 32, cy = 1.655, R2 = 0.2, P = [];
   for (let j = 0; j <= rows; j++) {
     const v = j / rows;
     for (let i = 0; i <= seg; i++) {
       const a = i / seg * Math.PI * 2, sx = Math.sin(a), sz = -Math.cos(a), back = 0.5 - 0.5 * Math.cos(a);
       let x, y, z;
       if (v <= 0.6) {
-        const ph = v / 0.6 * Math.PI * 0.56, rr2 = R * Math.sin(ph);
+        const ph = v / 0.6 * Math.PI * 0.56, rr2 = R2 * Math.sin(ph);
         x = sx * rr2 * 0.97;
         z = sz * rr2 * 1.06;
-        y = cy + R * 1.04 * Math.cos(ph);
+        y = cy + R2 * 1.04 * Math.cos(ph);
         z += 0.08 * Math.max(0, 1 - v / 0.32) ** 2 * (0.4 + 0.6 * back);
         z -= 0.045 * (1 - back) * Math.max(0, Math.sin(ph));
       } else {
-        const u = (v - 0.6) / 0.4, y0 = cy + R * 1.04 * Math.cos(Math.PI * 0.56), rr0 = R * Math.sin(Math.PI * 0.56);
+        const u = (v - 0.6) / 0.4, y0 = cy + R2 * 1.04 * Math.cos(Math.PI * 0.56), rr0 = R2 * Math.sin(Math.PI * 0.56);
         const rr2 = rr0 + (0.27 - rr0) * u * u;
         x = sx * rr2 * (0.97 + 0.25 * u);
         z = sz * rr2 * 1.06 - 0.045 * (1 - back) * (1 - u) + 0.02 * u * back;
@@ -19958,8 +20056,8 @@ var TerrainLOD = class {
       if (wx >= 0 && wz >= 0 && wx <= W && wz <= W) {
         this._query(wx, wz, wx, wz);
         this._above = cy - this._qLo;
-        const R = Math.max(1e3, 3 * this._above);
-        this._query(wx - R, wz - R, wx + R, wz + R);
+        const R2 = Math.max(1e3, 3 * this._above);
+        this._query(wx - R2, wz - R2, wx + R2, wz + R2);
         ref = this._qHi + 60;
       }
     }
@@ -20181,14 +20279,14 @@ function resampleHalf3D(srcBytes, sU, sV, sW, dU, dV, dW) {
   if (sU === dU && sV === dV && sW === dW) return srcBytes;
   const src = new Uint16Array(srcBytes.buffer, srcBytes.byteOffset, srcBytes.byteLength >> 1);
   const dst = new Uint16Array(dU * dV * dW * 4);
-  const clamp11 = (x, hi) => x < 0 ? 0 : x > hi ? hi : x;
+  const clamp14 = (x, hi) => x < 0 ? 0 : x > hi ? hi : x;
   const at = (x, y, z, c) => fromHalf(src[((z * sV + y) * sU + x) * 4 + c]);
   for (let z = 0; z < dW; z++) {
-    const fz = (z + 0.5) / dW * sW - 0.5, z0 = clamp11(Math.floor(fz), sW - 1), z1 = clamp11(z0 + 1, sW - 1), tz = Math.max(0, Math.min(1, fz - z0));
+    const fz = (z + 0.5) / dW * sW - 0.5, z0 = clamp14(Math.floor(fz), sW - 1), z1 = clamp14(z0 + 1, sW - 1), tz = Math.max(0, Math.min(1, fz - z0));
     for (let y = 0; y < dV; y++) {
-      const fy = (y + 0.5) / dV * sV - 0.5, y0 = clamp11(Math.floor(fy), sV - 1), y1 = clamp11(y0 + 1, sV - 1), ty = Math.max(0, Math.min(1, fy - y0));
+      const fy = (y + 0.5) / dV * sV - 0.5, y0 = clamp14(Math.floor(fy), sV - 1), y1 = clamp14(y0 + 1, sV - 1), ty = Math.max(0, Math.min(1, fy - y0));
       for (let x = 0; x < dU; x++) {
-        const fx2 = (x + 0.5) / dU * sU - 0.5, x0 = clamp11(Math.floor(fx2), sU - 1), x1 = clamp11(x0 + 1, sU - 1), tx = Math.max(0, Math.min(1, fx2 - x0));
+        const fx2 = (x + 0.5) / dU * sU - 0.5, x0 = clamp14(Math.floor(fx2), sU - 1), x1 = clamp14(x0 + 1, sU - 1), tx = Math.max(0, Math.min(1, fx2 - x0));
         const di = ((z * dV + y) * dU + x) * 4;
         for (let c = 0; c < 4; c++) {
           const c00 = at(x0, y0, z0, c) * (1 - tx) + at(x1, y0, z0, c) * tx;
@@ -22806,7 +22904,7 @@ var PortalView = class {
     this._eye = new Float32Array(3);
     this.noSlant = typeof location !== "undefined" && new URLSearchParams(location.search).has("noslant");
   }
-  async load(map2, W, heights2) {
+  async load(map2, W, heights3) {
     const e = this.e, device = e.device;
     this.texW = e.halfW;
     this.texH = e.halfH;
@@ -22818,7 +22916,7 @@ var PortalView = class {
     this.lod.yMin = e.lod.yMin;
     this.lod.yMax = e.lod.yMax;
     this.lod.use3d = e.lod.use3d;
-    this.lod.setHeights(map2, W, heights2[0], heights2[1]);
+    this.lod.setHeights(map2, W, heights3[0], heights3[1]);
     this.instVB = device.createBuffer({ label: "portal terrain instances", size: this.lod.inst.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     this.pSky = await renderPipeline(device, "portal sky", [e.lFrame], PORTAL_SKY, {
       targets: [{ format: e.hdrFormat }],
@@ -22897,12 +22995,12 @@ var PortalView = class {
   // The doorway k's box on the picture (ndc x0, y0, x1, y1 into this.box), padded a little and kept on the picture;
   // the whole picture when it reaches round behind the eye. Returns its area (ndc squared).
   _boxOf(pt, k, cam) {
-    const r = pt[2] * (0.25 + 0.75 * Math.min(1, pt[3])), H = PORTAL_TALL * r, ya = pt[8 + k];
-    const cx = Math.cos(ya), cz = Math.sin(ya), fx2 = pt[k * 4], fz = pt[k * 4 + 1], my = pt[10 + k] + (0.5 - PORTAL_SINK) * H;
+    const r = pt[2] * (0.25 + 0.75 * Math.min(1, pt[3])), H2 = PORTAL_TALL * r, ya = pt[8 + k];
+    const cx = Math.cos(ya), cz = Math.sin(ya), fx2 = pt[k * 4], fz = pt[k * 4 + 1], my = pt[10 + k] + (0.5 - PORTAL_SINK) * H2;
     const m = cam.viewProj;
     let x0 = 9, y0 = 9, x1 = -9, y1 = -9, behind = false;
     for (let i = 0; i < RIM; i++) {
-      const a = i / RIM * 6.2831853, px2 = fx2 + cx * Math.cos(a) * r, py2 = my + Math.sin(a) * 0.5 * H, pz = fz + cz * Math.cos(a) * r;
+      const a = i / RIM * 6.2831853, px2 = fx2 + cx * Math.cos(a) * r, py2 = my + Math.sin(a) * 0.5 * H2, pz = fz + cz * Math.cos(a) * r;
       const X = m[0] * px2 + m[4] * py2 + m[8] * pz + m[12], Y = m[1] * px2 + m[5] * py2 + m[9] * pz + m[13], Wc = m[3] * px2 + m[7] * py2 + m[11] * pz + m[15];
       if (Wc < 0.3) {
         behind = true;
@@ -23637,7 +23735,7 @@ var FarLight = class {
         if (v > hi) hi = v;
       }
       this.relief = Math.max(hi - lo, 1);
-      const H = (i, j) => {
+      const H2 = (i, j) => {
         i = Math.max(0, Math.min(n - 1, i));
         j = Math.max(0, Math.min(n - 1, j));
         const k = (j * n + i) * 4;
@@ -23648,9 +23746,9 @@ var FarLight = class {
         let ring2 = 0;
         for (let k = 0; k < 8; k++) {
           const an = k * 0.785398 + 0.39, c = Math.cos(an), sn = Math.sin(an);
-          ring2 += H(i + Math.round(c * 2), j + Math.round(sn * 2)) + H(i + Math.round(c * 8), j + Math.round(sn * 8));
+          ring2 += H2(i + Math.round(c * 2), j + Math.round(sn * 2)) + H2(i + Math.round(c * 8), j + Math.round(sn * 8));
         }
-        const d = H(i, j) - ring2 / 16;
+        const d = H2(i, j) - ring2 / 16;
         s2 += d * d;
         cnt++;
       }
@@ -23704,7 +23802,7 @@ var FarLight = class {
     this.device.queue.writeBuffer(this.buf, 0, new Uint32Array(this.n * this.n).fill(2164260863));
     this.sun = null;
   }
-  _params(reach2) {
+  _params(reach3) {
     const u = this._row ??= new Float32Array(12), s = this.sun || [0, 1, 0], hl = Math.max(Math.hypot(s[0], s[2]), 1e-3);
     u[0] = this.n;
     u[1] = this.cell;
@@ -23712,7 +23810,7 @@ var FarLight = class {
     u[3] = Math.max(s[1], 0) / hl;
     u[4] = s[0] / hl;
     u[5] = s[2] / hl;
-    u[6] = reach2;
+    u[6] = reach3;
     u[7] = this.ridgeScale || 1;
     const wp = this.engine.worldPos;
     u[8] = wp[0];
@@ -26000,7 +26098,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
 var TERRAIN_PAINTED = terrainPainted(true);
 
 // src/gpu/noisetex.js
-function makeNoise(N3 = 256) {
+function makeNoise(N4 = 256) {
   let seed = 12345;
   const rnd3 = () => {
     seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
@@ -26008,17 +26106,17 @@ function makeNoise(N3 = 256) {
   };
   const fade = (t) => t * t * (3 - 2 * t);
   const channel = (periods) => {
-    const out = new Float32Array(N3 * N3);
+    const out = new Float32Array(N4 * N4);
     let amp = 1, total = 0;
     for (const P of periods) {
       const g = new Float32Array(P * P);
       for (let i = 0; i < g.length; i++) g[i] = rnd3();
-      for (let y = 0; y < N3; y++) {
-        const fy = y * P / N3, y0 = Math.floor(fy), v = fade(fy - y0), ya = y0 % P * P, yb = (y0 + 1) % P * P;
-        for (let x = 0; x < N3; x++) {
-          const fx2 = x * P / N3, x0 = Math.floor(fx2), u = fade(fx2 - x0), xa = x0 % P, xb = (x0 + 1) % P;
+      for (let y = 0; y < N4; y++) {
+        const fy = y * P / N4, y0 = Math.floor(fy), v = fade(fy - y0), ya = y0 % P * P, yb = (y0 + 1) % P * P;
+        for (let x = 0; x < N4; x++) {
+          const fx2 = x * P / N4, x0 = Math.floor(fx2), u = fade(fx2 - x0), xa = x0 % P, xb = (x0 + 1) % P;
           const a = g[ya + xa] + (g[ya + xb] - g[ya + xa]) * u, b = g[yb + xa] + (g[yb + xb] - g[yb + xa]) * u;
-          out[y * N3 + x] += (a + (b - a) * v) * amp;
+          out[y * N4 + x] += (a + (b - a) * v) * amp;
         }
       }
       total += amp;
@@ -26033,10 +26131,10 @@ function makeNoise(N3 = 256) {
     return out;
   };
   const ch = [channel([4, 8, 16, 32, 64]), channel([4, 8, 16, 32, 64]), channel([32, 64, 128]), channel([8, 16, 32, 64])];
-  const top = new Uint8Array(N3 * N3 * 4);
-  for (let i = 0; i < N3 * N3; i++) for (let c = 0; c < 4; c++) top[i * 4 + c] = Math.round(ch[c][i] * 255);
+  const top = new Uint8Array(N4 * N4 * 4);
+  for (let i = 0; i < N4 * N4; i++) for (let c = 0; c < 4; c++) top[i * 4 + c] = Math.round(ch[c][i] * 255);
   const levels = [top];
-  for (let n = N3 >> 1; n >= 1; n >>= 1) {
+  for (let n = N4 >> 1; n >= 1; n >>= 1) {
     const src = levels[levels.length - 1], w = n * 2, dst = new Uint8Array(n * n * 4);
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) for (let c = 0; c < 4; c++)
       dst[(y * n + x) * 4 + c] = src[(y * 2 * w + x * 2) * 4 + c] + src[(y * 2 * w + x * 2 + 1) * 4 + c] + src[((y * 2 + 1) * w + x * 2) * 4 + c] + src[((y * 2 + 1) * w + x * 2 + 1) * 4 + c] + 2 >> 2;
@@ -26061,7 +26159,7 @@ var CrownBatch = class {
     this.front = 0;
     this.back = CROWN_CAP;
   }
-  add(first, count, cam, rise, limit, width, seen) {
+  add(first, count, cam, rise, limit2, width, seen) {
     const src = this.data, dst = this.buffer;
     for (let i = first; i < first + count; i++) {
       const j = i * 4, scale = src[j + 2];
@@ -26070,7 +26168,7 @@ var CrownBatch = class {
       if (!seen(x - r, z - r, 2 * r)) continue;
       const own = src[j + 3], dx = cam.x - x, dz = cam.z - z;
       const previous = this.last[i];
-      const edge = limit * (0.93 + 0.14 * own) + (previous === 1 ? 3 : previous === 2 ? -3 : 0);
+      const edge = limit2 * (0.93 + 0.14 * own) + (previous === 1 ? 3 : previous === 2 ? -3 : 0);
       const near = dx * dx + dz * dz + rise * rise < edge * edge;
       this.last[i] = near ? 1 : 2;
       const o = 4 * (near ? this.front++ : --this.back);
@@ -26260,7 +26358,7 @@ function unpackPine(bytes) {
     if (!v.every(Number.isFinite) || idx.some((i) => i >= n)) throw Error("Bad pine vertex");
     return { v, idx, trunk };
   };
-  const close = mesh2(1), mid = mesh2(4), images = [];
+  const close2 = mesh2(1), mid = mesh2(4), images = [];
   for (let i = 7; i < end; i++) {
     const length = get(i);
     if (length < 16 || at + length > bytes.length) throw Error("Missing pine texture");
@@ -26268,7 +26366,7 @@ function unpackPine(bytes) {
     at += length;
   }
   if (at !== bytes.length) throw Error("Extra pine data");
-  return { close, mid, images, canopy };
+  return { close: close2, mid, images, canopy };
 }
 async function readPine(fetchBin2, decode2, folSize, impSize, canopy = false, lazyFar = false) {
   try {
@@ -26280,13 +26378,13 @@ async function readPine(fetchBin2, decode2, folSize, impSize, canopy = false, la
     if (!bytes) return null;
     const pack = unpackPine(bytes);
     if (pack.canopy !== canopy) throw Error("Unexpected pine version");
-    const { close, mid, images } = pack;
+    const { close: close2, mid, images } = pack;
     const maps = await Promise.all(images.map((b, i) => i < 6 || i >= 9 && i < 12 ? decode2(b, folSize) : lazyFar ? null : decode2(b, impSize)));
     const foliage = { 5: maps.slice(0, 3), 2: maps.slice(3, 6) }, far = {};
     if (canopy) foliage[4] = maps.slice(9, 12);
     const slots = canopy ? { 1: 6, 5: 12, 6: 15 } : { 1: 6 };
     if (!lazyFar) for (const k in slots) far[k] = maps.slice(slots[k], slots[k] + 3);
-    return { close, mid, canopy, foliage, far, fallback };
+    return { close: close2, mid, canopy, foliage, far, fallback };
   } catch (error) {
     console.warn("Using original pine", error.message);
     return null;
@@ -26601,7 +26699,7 @@ function buildPalm(cfg, far = false) {
   const m = meshBuilder();
   const { crown, partT, partF, rBase, rTop, curve: curve2, lenScale = 1, deadCount = PALM_DEAD, coconuts = 5 } = cfg;
   const ts = far ? [0, 0.33, 0.67, 1] : [0, 0.05, 0.14, 0.27, 0.42, 0.58, 0.74, 0.88, 1];
-  const sides = far ? 5 : 8;
+  const sides2 = far ? 5 : 8;
   ts.forEach((t, j) => {
     const c = curve2(t);
     const flare = (rBase - rTop) * Math.pow(Math.max(0, 1 - t * 5.2), 2.1);
@@ -26609,14 +26707,14 @@ function buildPalm(cfg, far = false) {
     const ring2 = far ? 0 : (j & 1 ? 0.012 : -8e-3) * (1 - Math.max(0, 1 - t * 6));
     const r = rTop + (rBase * 0.48 - rTop) * (1 - t) + flare + collar + ring2;
     const w = t * t * 0.3;
-    for (let i = 0; i < sides; i++) {
-      const a = (i + 0.5 * (j & 1)) / sides * Math.PI * 2;
+    for (let i = 0; i < sides2; i++) {
+      const a = (i + 0.5 * (j & 1)) / sides2 * Math.PI * 2;
       m.vert(c[0] + Math.cos(a) * r, c[1], c[2] + Math.sin(a) * r, Math.cos(a), 0.14, Math.sin(a), w, partT + (j & 1 ? 0.68 : 0.34));
     }
   });
-  for (let j = 0; j < ts.length - 1; j++) for (let i = 0; i < sides; i++) {
-    const a = j * sides + i, b = j * sides + (i + 1) % sides;
-    m.quad(a, a + sides, b + sides, b);
+  for (let j = 0; j < ts.length - 1; j++) for (let i = 0; i < sides2; i++) {
+    const a = j * sides2 + i, b = j * sides2 + (i + 1) % sides2;
+    m.quad(a, a + sides2, b + sides2, b);
   }
   const csRings = far ? [[-0.3, rTop * 1.15], [0.1, rTop * 1.4], [0.42, 0.06]] : [[-0.45, rTop * 1.1], [-0.15, rTop * 1.48], [0.15, rTop * 1.42], [0.42, rTop * 0.65], [0.58, 0.04]];
   const csFirst = m.v.length / 10, csSides = far ? 5 : 8;
@@ -26728,21 +26826,21 @@ function junglepalm(far = false) {
     curve: (t) => [JUNGLE_CROWN[0] * Math.sin(t * Math.PI * 0.55), JUNGLE_CROWN[1] * t, 0.18 * Math.sin(t * Math.PI)]
   }, far);
 }
-function tube(m, pts, sides, part, wind) {
+function tube(m, pts, sides2, part, wind) {
   const first = m.v.length / 10;
   pts.forEach((p, j) => {
-    for (let i = 0; i < sides; i++) {
-      const a = i / sides * Math.PI * 2 + j * 0.4;
+    for (let i = 0; i < sides2; i++) {
+      const a = i / sides2 * Math.PI * 2 + j * 0.4;
       m.vert(p[0] + Math.cos(a) * p[3], p[1], p[2] + Math.sin(a) * p[3], Math.cos(a), 0.12, Math.sin(a), wind(j / Math.max(pts.length - 1, 1)), part + (j & 1 ? 0.68 : 0.32));
     }
   });
-  for (let j = 0; j < pts.length - 1; j++) for (let i = 0; i < sides; i++) {
-    const a = first + j * sides + i, b = first + j * sides + (i + 1) % sides;
-    m.quad(a, a + sides, b + sides, b);
+  for (let j = 0; j < pts.length - 1; j++) for (let i = 0; i < sides2; i++) {
+    const a = first + j * sides2 + i, b = first + j * sides2 + (i + 1) % sides2;
+    m.quad(a, a + sides2, b + sides2, b);
   }
   return first;
 }
-function limb(m, from, to, r, part, w0, w1, sides = 4) {
+function limb(m, from, to, r, part, w0, w1, sides2 = 4) {
   const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2], l = Math.hypot(dx, dy, dz) || 1;
   let ax = -dz, az = dx;
   const al = Math.hypot(ax, az) || 1;
@@ -26750,12 +26848,12 @@ function limb(m, from, to, r, part, w0, w1, sides = 4) {
   az /= al;
   const bx = dy * az / l, by = (dz * ax - dx * az) / l, bz = -dy * ax / l;
   const first = m.v.length / 10;
-  for (let i = 0; i < sides; i++) {
-    const a = i / sides * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a);
+  for (let i = 0; i < sides2; i++) {
+    const a = i / sides2 * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a);
     m.vert(from[0] + (ax * c + bx * sn) * r, from[1] + by * sn * r, from[2] + (az * c + bz * sn) * r, ax * c + bx * sn, by * sn + 0.2, az * c + bz * sn, w0, part + 0.55);
   }
   const tip = m.vert(to[0], to[1], to[2], dx / l, dy / l, dz / l, w1, part + 0.78);
-  for (let i = 0; i < sides; i++) m.tri(first + i, tip, first + (i + 1) % sides);
+  for (let i = 0; i < sides2; i++) m.tri(first + i, tip, first + (i + 1) % sides2);
 }
 function bough(m, c, rx, ry, part, wind, salt, crown, radii, segments) {
   if (boughs) {
@@ -26796,18 +26894,18 @@ var roots5 = (m, part, spread = 1) => {
   }
 };
 function pine(far = false) {
-  const m = meshBuilder(), H = 11.4, sides = far ? 4 : 8;
+  const m = meshBuilder(), H2 = 11.4, sides2 = far ? 4 : 8;
   const rings = far ? [[0, 0.26, 0], [0.5, 0.14, 0.24], [0.92, 0.03, 0.58]] : [[0, 0.34, 0], [0.08, 0.26, 0.03], [0.22, 0.21, 0.11], [0.44, 0.16, 0.24], [0.68, 0.1, 0.44], [0.88, 0.048, 0.64], [0.98, 0.018, 0.78]];
   rings.forEach(([fr, r, w], j) => {
     const cx = Math.sin(fr * 2.5) * 0.05, cz = Math.cos(fr * 2.1) * 0.04;
-    for (let i = 0; i < sides; i++) {
-      const a = (i + 0.5 * (j & 1)) / sides * Math.PI * 2;
-      m.vert(cx + Math.cos(a) * r, fr * H, cz + Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), w, 4 + (j & 1 ? 0.55 : 0.25));
+    for (let i = 0; i < sides2; i++) {
+      const a = (i + 0.5 * (j & 1)) / sides2 * Math.PI * 2;
+      m.vert(cx + Math.cos(a) * r, fr * H2, cz + Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), w, 4 + (j & 1 ? 0.55 : 0.25));
     }
   });
-  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides; i++) {
-    const a = j * sides + i, b = j * sides + (i + 1) % sides;
-    m.quad(a, a + sides, b + sides, b);
+  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides2; i++) {
+    const a = j * sides2 + i, b = j * sides2 + (i + 1) % sides2;
+    m.quad(a, a + sides2, b + sides2, b);
   }
   if (!far) roots5(m, 4, 1);
   m.trunk = m.idx.length;
@@ -26865,19 +26963,19 @@ function pine(far = false) {
   return m;
 }
 function douglas(far = false) {
-  const m = meshBuilder(), H = 19.4, sides = far ? 5 : 9;
+  const m = meshBuilder(), H2 = 19.4, sides2 = far ? 5 : 9;
   const rings = far ? [[0, 0.65, 0], [0.45, 0.38, 0.12], [0.92, 0.06, 0.42]] : [[0, 0.8, 0], [0.05, 0.58, 0.01], [0.14, 0.46, 0.04], [0.3, 0.38, 0.1], [0.5, 0.3, 0.18], [0.7, 0.2, 0.3], [0.86, 0.1, 0.44], [0.97, 0.03, 0.58]];
   rings.forEach(([fr, r, w], j) => {
     const cx = Math.sin(fr * 1.9) * 0.08, cz = Math.cos(fr * 1.7) * 0.06;
-    for (let i = 0; i < sides; i++) {
-      const a = (i + 0.5 * (j & 1)) / sides * Math.PI * 2;
+    for (let i = 0; i < sides2; i++) {
+      const a = (i + 0.5 * (j & 1)) / sides2 * Math.PI * 2;
       const flute = fr < 0.15 ? 1 + 0.18 * Math.cos(a * 5) * (1 - fr / 0.15) : 1;
-      m.vert(cx + Math.cos(a) * r * flute, fr * H, cz + Math.sin(a) * r * flute, Math.cos(a), 0.08, Math.sin(a), w, 18 + (j & 1 ? 0.62 : 0.28));
+      m.vert(cx + Math.cos(a) * r * flute, fr * H2, cz + Math.sin(a) * r * flute, Math.cos(a), 0.08, Math.sin(a), w, 18 + (j & 1 ? 0.62 : 0.28));
     }
   });
-  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides; i++) {
-    const a = j * sides + i, b = j * sides + (i + 1) % sides;
-    m.quad(a, a + sides, b + sides, b);
+  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides2; i++) {
+    const a = j * sides2 + i, b = j * sides2 + (i + 1) % sides2;
+    m.quad(a, a + sides2, b + sides2, b);
   }
   if (!far) roots5(m, 18, 1.55);
   m.trunk = m.idx.length;
@@ -26936,18 +27034,18 @@ function douglas(far = false) {
   return m;
 }
 function larch(far = false) {
-  const m = meshBuilder(), H = 13, sides = far ? 4 : 7;
+  const m = meshBuilder(), H2 = 13, sides2 = far ? 4 : 7;
   const rings = far ? [[0, 0.22, 0], [0.5, 0.12, 0.25], [0.92, 0.03, 0.62]] : [[0, 0.27, 0], [0.1, 0.2, 0.04], [0.3, 0.15, 0.16], [0.55, 0.1, 0.34], [0.78, 0.06, 0.55], [0.97, 0.018, 0.8]];
   rings.forEach(([fr, r, w], j) => {
     const cx = Math.sin(fr * 2.8) * 0.07, cz = Math.cos(fr * 2.2) * 0.05;
-    for (let i = 0; i < sides; i++) {
-      const a = (i + 0.5 * (j & 1)) / sides * Math.PI * 2;
-      m.vert(cx + Math.cos(a) * r, fr * H, cz + Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), w, 20 + (j & 1 ? 0.6 : 0.3));
+    for (let i = 0; i < sides2; i++) {
+      const a = (i + 0.5 * (j & 1)) / sides2 * Math.PI * 2;
+      m.vert(cx + Math.cos(a) * r, fr * H2, cz + Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), w, 20 + (j & 1 ? 0.6 : 0.3));
     }
   });
-  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides; i++) {
-    const a = j * sides + i, b = j * sides + (i + 1) % sides;
-    m.quad(a, a + sides, b + sides, b);
+  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides2; i++) {
+    const a = j * sides2 + i, b = j * sides2 + (i + 1) % sides2;
+    m.quad(a, a + sides2, b + sides2, b);
   }
   if (!far) roots5(m, 20, 0.85);
   m.trunk = m.idx.length;
@@ -27004,7 +27102,7 @@ function larch(far = false) {
   return m;
 }
 function birch(far = false) {
-  const m = meshBuilder(), sides = far ? 4 : 7;
+  const m = meshBuilder(), sides2 = far ? 4 : 7;
   tube(m, [
     [0, 0, 0, 0.28],
     [0.06, 1.8, 0.02, 0.2],
@@ -27012,7 +27110,7 @@ function birch(far = false) {
     [0.1, 7.2, 0.06, 0.12],
     [0.18, 9.8, 0.02, 0.075],
     [0.12, 12.2, -0.02, 0.03]
-  ], sides, 22, (t) => 0.32 * t * t);
+  ], sides2, 22, (t) => 0.32 * t * t);
   if (!far) roots5(m, 22, 0.85);
   m.trunk = m.idx.length;
   const limbs = [
@@ -27058,13 +27156,13 @@ function birch(far = false) {
   return m;
 }
 function oak(far = false) {
-  const m = meshBuilder(), sides = far ? 5 : 8;
+  const m = meshBuilder(), sides2 = far ? 5 : 8;
   tube(m, [
     [0, 0, 0, 0.62],
     [0.08, 0.9, 0.03, 0.46],
     [0.22, 2.4, 0.08, 0.39],
     [0.16, 4.1, 0.04, 0.34]
-  ], sides, 24, (t) => 0.12 * t * t);
+  ], sides2, 24, (t) => 0.12 * t * t);
   if (!far) roots5(m, 24, 1.25);
   m.trunk = m.idx.length;
   const fork = [0.16, 4, 0.04];
@@ -27111,18 +27209,18 @@ function oak(far = false) {
   return m;
 }
 function ponderosa(far = false) {
-  const m = meshBuilder(), H = 15, sides = far ? 4 : 8;
+  const m = meshBuilder(), H2 = 15, sides2 = far ? 4 : 8;
   const rings = far ? [[0, 0.4, 0], [0.5, 0.24, 0.18], [0.92, 0.06, 0.48]] : [[0, 0.48, 0], [0.08, 0.36, 0.02], [0.24, 0.3, 0.08], [0.46, 0.24, 0.18], [0.68, 0.16, 0.32], [0.86, 0.08, 0.48], [0.96, 0.03, 0.6]];
   rings.forEach(([fr, r, w], j) => {
     const cx = Math.sin(fr * 2.4) * 0.14, cz = Math.cos(fr * 1.9) * 0.1;
-    for (let i = 0; i < sides; i++) {
-      const a = (i + 0.5 * (j & 1)) / sides * Math.PI * 2;
-      m.vert(cx + Math.cos(a) * r, fr * H, cz + Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), w, 26 + (j & 1 ? 0.6 : 0.3));
+    for (let i = 0; i < sides2; i++) {
+      const a = (i + 0.5 * (j & 1)) / sides2 * Math.PI * 2;
+      m.vert(cx + Math.cos(a) * r, fr * H2, cz + Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), w, 26 + (j & 1 ? 0.6 : 0.3));
     }
   });
-  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides; i++) {
-    const a = j * sides + i, b = j * sides + (i + 1) % sides;
-    m.quad(a, a + sides, b + sides, b);
+  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides2; i++) {
+    const a = j * sides2 + i, b = j * sides2 + (i + 1) % sides2;
+    m.quad(a, a + sides2, b + sides2, b);
   }
   if (!far) roots5(m, 26, 1.15);
   m.trunk = m.idx.length;
@@ -27256,8 +27354,8 @@ function thorn(far = false) {
   return m;
 }
 function broadleaf(far = false) {
-  const m = meshBuilder(), sides = far ? 4 : 8;
-  tube(m, [[0, 0, 0, 0.66], [0.05, 1.4, 0.02, 0.46], [0.14, 4.4, 0.06, 0.37], [0.22, 7.6, 0.09, 0.3]], sides, 10, (t) => 0.14 * t * t);
+  const m = meshBuilder(), sides2 = far ? 4 : 8;
+  tube(m, [[0, 0, 0, 0.66], [0.05, 1.4, 0.02, 0.46], [0.14, 4.4, 0.06, 0.37], [0.22, 7.6, 0.09, 0.3]], sides2, 10, (t) => 0.14 * t * t);
   if (!far) roots5(m, 10, 1.25);
   m.trunk = m.idx.length;
   const fork = [0.22, 7.2, 0.09];
@@ -27298,8 +27396,8 @@ function broadleaf(far = false) {
   return m;
 }
 function kapok(far = false) {
-  const m = meshBuilder(), sides = far ? 5 : 8;
-  tube(m, [[0, 0, 0, 0.96], [0, 3, 0, 0.68], [0.1, 10.5, 0.05, 0.56], [0.22, 18, 0.1, 0.48], [0.32, 23, 0.12, 0.4]], sides, 12, (t) => 0.08 * t * t);
+  const m = meshBuilder(), sides2 = far ? 5 : 8;
+  tube(m, [[0, 0, 0, 0.96], [0, 3, 0, 0.68], [0.1, 10.5, 0.05, 0.56], [0.22, 18, 0.1, 0.48], [0.32, 23, 0.12, 0.4]], sides2, 12, (t) => 0.08 * t * t);
   for (let b = 0; b < (far ? 0 : 6); b++) {
     const az = b / 6 * Math.PI * 2 + 0.4, ca = Math.cos(az), sa = Math.sin(az), sx = -sa * 0.11, sz = ca * 0.11;
     const top = [ca * 0.56, 5.2 + 0.6 * (b % 2), sa * 0.56], out = [ca * (3.1 + 0.45 * (b % 3)), -0.25, sa * (3.1 + 0.45 * (b % 3))], foot = [ca * 0.44, -0.35, sa * 0.44];
@@ -29057,7 +29155,7 @@ var IMP_BAKED_SPHERES = {
   leanpalm: [3.393, 5.06, -0.167, 6.587],
   junglepalm: [0.515, 7.042, -0.19, 7.673]
 };
-function treeFarShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, useImp = false, flat = FARFLAT_ON, canopy = false, understorey = false, fit = false) {
+function treeFarShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, useImp = false, flat2 = FARFLAT_ON, canopy = false, understorey = false, fit = false) {
   const veil = canopyMist && useImp;
   const viewCell = `let dL = normalize(vec3f(ax.x * D.x + ax.y * D.z, max(D.y, 0.001), -ax.y * D.x + ax.x * D.z));
     let oct = clamp(hemiOctEncode(dL), vec2f(0.0), vec2f(0.999));
@@ -29069,11 +29167,11 @@ function treeFarShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, useImp = false, fla
     layer3[1] = layer3[7] = -1;
   }
   const minPx = canopy || boughs && useImp ? CANOPY_PX.min : FAR_PX.min;
-  const stop = flat ? "if (cr == 3u) { return o; }" : "";
-  const lateS = flat ? "" : "let S = textureSampleLevel(tS, sLin, uv, 0.0);";
-  const earlySh = flat ? "" : "let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);";
-  const readS = flat ? "let S = textureSampleLevel(tS, sLin, uv, 0.0);" : "";
-  const readSh = flat ? "let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);" : "";
+  const stop = flat2 ? "if (cr == 3u) { return o; }" : "";
+  const lateS = flat2 ? "" : "let S = textureSampleLevel(tS, sLin, uv, 0.0);";
+  const earlySh = flat2 ? "" : "let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);";
+  const readS = flat2 ? "let S = textureSampleLevel(tS, sLin, uv, 0.0);" : "";
+  const readSh = flat2 ? "let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);" : "";
   return (
     /* wgsl */
     `
@@ -29752,9 +29850,9 @@ var Plants = class {
   // the engine into the frame's uniforms (F.camUp.w, F.fine.w), and by drawGroves for which chunks to draw.
   // target: plantReach x groveReach (each 1 or less); letGo: the trees' let-go scale.
   glide(target, letGo, dt) {
-    const R = 16e3 * Math.min(1, target * 1.2), k = this.groveR ? Math.min(1, dt * 3) : 1;
-    this.groveR = (this.groveR || R) + (R - (this.groveR || R)) * k;
-    if (Math.abs(R - this.groveR) < 1) this.groveR = R;
+    const R2 = 16e3 * Math.min(1, target * 1.2), k = this.groveR ? Math.min(1, dt * 3) : 1;
+    this.groveR = (this.groveR || R2) + (R2 - (this.groveR || R2)) * k;
+    if (Math.abs(R2 - this.groveR) < 1) this.groveR = R2;
     this.letGo = (this.letGo || letGo) + (letGo - (this.letGo || letGo)) * k;
     if (Math.abs(letGo - this.letGo) < 2e-3) this.letGo = letGo;
     if (steadyTrees && this.engine.renderH) {
@@ -30671,7 +30769,7 @@ var Plants = class {
   // goes on with the search S from where it stopped; returns the budget left (S.on false once done)
   _findHits(S, map2, budget) {
     const ev = S.ev, k = 0, o = 0, type = ev[V_TYPE], kind = ev[V_KIND], half = ev[V_HALF], level = type === E_CUT && kind === K_LEVEL;
-    const bushes = type === E_CUT && !level && half >= 0.6, D = this._data, reach2 = this.half * 1.42 + 12, Qu = this._queue;
+    const bushes = type === E_CUT && !level && half >= 0.6, D = this._data, reach3 = this.half * 1.42 + 12, Qu = this._queue;
     for (let ki = S.ki; ki < this.kinds.length; ki++, S.c = 0) {
       S.ki = ki;
       const K = this.kinds[ki], tree = K.reach > 1e3;
@@ -30682,7 +30780,7 @@ var Plants = class {
           S.c = c;
           return 0;
         }
-        if (this._away(ev, k, ch[c * 4 + 2], ch[c * 4 + 3]) > reach2) continue;
+        if (this._away(ev, k, ch[c * 4 + 2], ch[c * 4 + 3]) > reach3) continue;
         const a = ch[c * 4], e = a + ch[c * 4 + 1];
         if (S.i < a || S.i > e) S.i = a;
         for (let i = S.i; i < e; i++) {
@@ -30885,31 +30983,31 @@ var Plants = class {
     this._stumpsDirty = true;
   }
   // a piece's row (window x, z as given)
-  _rowOf(T, p, R, o, x, z) {
-    R[o] = x;
-    R[o + 1] = z;
-    R[o + 2] = T.size;
-    R[o + 3] = T.own;
+  _rowOf(T, p, R2, o, x, z) {
+    R2[o] = x;
+    R2[o + 1] = z;
+    R2[o + 2] = T.size;
+    R2[o + 3] = T.own;
     const sg = p === 0 ? 1 : -1;
-    R[o + 4] = T.pl[0] * sg;
-    R[o + 5] = T.pl[1] * sg;
-    R[o + 6] = T.pl[2] * sg;
-    R[o + 7] = T.pl[3] * sg;
+    R2[o + 4] = T.pl[0] * sg;
+    R2[o + 5] = T.pl[1] * sg;
+    R2[o + 6] = T.pl[2] * sg;
+    R2[o + 7] = T.pl[3] * sg;
     const th = T.falls[p] ? FALL * Math.min(1, Math.pow(Math.max(0, T.t - T.delay) / FALL_T, 2)) : 0;
-    R[o + 8] = T.fa[p];
-    R[o + 9] = th;
-    R[o + 10] = T.yp[p];
-    R[o + 11] = T.drop[p];
+    R2[o + 8] = T.fa[p];
+    R2[o + 9] = th;
+    R2[o + 10] = T.yp[p];
+    R2[o + 11] = T.drop[p];
     const P2 = T.pl2[p];
-    R[o + 12] = P2[0];
-    R[o + 13] = P2[1];
-    R[o + 14] = P2[2];
-    R[o + 15] = P2[3];
+    R2[o + 12] = P2[0];
+    R2[o + 13] = P2[1];
+    R2[o + 14] = P2[2];
+    R2[o + 15] = P2[3];
     const e = T.kt[p] >= 0 ? Math.min(1, T.kt[p] / 0.4) : 0, k = e * e * (3 - 2 * e);
-    R[o + 16] = T.alive;
-    R[o + 17] = T.tx[p] + T.kx[p] * k;
-    R[o + 18] = T.tz[p] + T.kz[p] * k;
-    R[o + 19] = 0;
+    R2[o + 16] = T.alive;
+    R2[o + 17] = T.tx[p] + T.kx[p] * k;
+    R2[o + 18] = T.tz[p] + T.kz[p] * k;
+    R2[o + 19] = 0;
   }
   // pieces fall (by the time where they are); the drop brings a fallen top down onto the ground
   _fall(sw, dt) {
@@ -30970,18 +31068,18 @@ var Plants = class {
         const P2 = T.pl2[p];
         if (P2[0] === 0 && P2[1] === 0 && P2[2] === 0) {
           const t = this._treePlane(T, p, pl, x, z, this._pl4);
-          const N3 = this._freeTree();
-          if (N3 && N3 !== T) {
-            this._copyTree(N3, T);
-            N3.mask = 1 << p;
-            N3.born = ++this._serial;
-            const Q22 = N3.pl2[p];
+          const N4 = this._freeTree();
+          if (N4 && N4 !== T) {
+            this._copyTree(N4, T);
+            N4.mask = 1 << p;
+            N4.born = ++this._serial;
+            const Q22 = N4.pl2[p];
             Q22[0] = t[0] * side;
             Q22[1] = t[1] * side;
             Q22[2] = t[2] * side;
             Q22[3] = t[3] * side;
-            N3.kx[p] = -T.kx[p];
-            N3.kz[p] = -T.kz[p];
+            N4.kx[p] = -T.kx[p];
+            N4.kz[p] = -T.kz[p];
           }
           P2[0] = -t[0] * side;
           P2[1] = -t[1] * side;
@@ -31012,35 +31110,35 @@ var Plants = class {
     for (const T of this.cutTreesList) if (!T.on) return T;
     return null;
   }
-  _copyTree(N3, T) {
-    N3.on = true;
-    N3.ki = T.ki;
-    N3.i = T.i;
-    N3.ax = T.ax;
-    N3.az = T.az;
-    N3.y = T.y;
-    N3.size = T.size;
-    N3.size0 = T.size0;
-    N3.own = T.own;
-    N3.alive = T.alive;
-    N3.mask = T.mask;
-    N3.pl.set(T.pl);
-    N3.pl2[0].set(T.pl2[0]);
-    N3.pl2[1].set(T.pl2[1]);
-    N3.fa.set(T.fa);
-    N3.yp.set(T.yp);
-    N3.t = T.t;
-    N3.delay = T.delay;
-    N3.tx.set(T.tx);
-    N3.tz.set(T.tz);
-    N3.kt.set(T.kt);
-    N3.kx.set(T.kx);
-    N3.kz.set(T.kz);
-    N3.falls.set(T.falls);
-    N3.drop.set(T.drop);
-    N3.rw = 0;
-    N3.bl = 0;
-    N3.still = false;
+  _copyTree(N4, T) {
+    N4.on = true;
+    N4.ki = T.ki;
+    N4.i = T.i;
+    N4.ax = T.ax;
+    N4.az = T.az;
+    N4.y = T.y;
+    N4.size = T.size;
+    N4.size0 = T.size0;
+    N4.own = T.own;
+    N4.alive = T.alive;
+    N4.mask = T.mask;
+    N4.pl.set(T.pl);
+    N4.pl2[0].set(T.pl2[0]);
+    N4.pl2[1].set(T.pl2[1]);
+    N4.fa.set(T.fa);
+    N4.yp.set(T.yp);
+    N4.t = T.t;
+    N4.delay = T.delay;
+    N4.tx.set(T.tx);
+    N4.tz.set(T.tz);
+    N4.kt.set(T.kt);
+    N4.kx.set(T.kx);
+    N4.kz.set(T.kz);
+    N4.falls.set(T.falls);
+    N4.drop.set(T.drop);
+    N4.rw = 0;
+    N4.bl = 0;
+    N4.still = false;
   }
   // Rewind (0.5 or more for a second) or bloom (two seconds) at its foot: it stands whole again
   _comeBack(sw, dt) {
@@ -31291,7 +31389,7 @@ var Plants = class {
       this._stageDirty = true;
       this._stumpsDirty = true;
     }
-    const warm = !!(sw && sw.warm > 0), R = this._stage, q = this.engine.device.queue;
+    const warm = !!(sw && sw.warm > 0), R2 = this._stage, q = this.engine.device.queue;
     if (this._stumpsDirty) {
       const FS = this._firstS, NS = this._countS, base = MAX_CUT_TREES * 2;
       let n2 = 0;
@@ -31309,24 +31407,24 @@ var Plants = class {
           for (let s = 0; s < this.nStumps; s++) {
             if (this._stumpKi[s] !== ki || this._stumpRow[s * PIECE + 5] > 0.3 !== (pass === 0)) continue;
             const o = (base + n2) * PIECE;
-            for (let k = 0; k < PIECE; k++) R[o + k] = this._stumpRow[s * PIECE + k];
-            R[o] = this._stumpAbs[s * 2] - wp[0];
-            R[o + 1] = this._stumpAbs[s * 2 + 1] - wp[1];
+            for (let k = 0; k < PIECE; k++) R2[o + k] = this._stumpRow[s * PIECE + k];
+            R2[o] = this._stumpAbs[s * 2] - wp[0];
+            R2[o + 1] = this._stumpAbs[s * 2 + 1] - wp[1];
             n2++;
           }
         }
         this._countF[ki] = base + n2 - this._firstF[ki];
       }
-      if (n2) q.writeBuffer(this.cutBuf, base * PIECE * 4, R, base * PIECE, n2 * PIECE);
+      if (n2) q.writeBuffer(this.cutBuf, base * PIECE * 4, R2, base * PIECE, n2 * PIECE);
       this._nStumpRows = n2;
       this._stumpsDirty = false;
     }
     if (!this._stageDirty && !warm && !this._warmed) return;
-    const F = this._first, N3 = this._countK;
+    const F = this._first, N4 = this._countK;
     let n = 0;
     for (let ki = 0; ki < this.kinds.length; ki++) {
       F[ki] = 0;
-      N3[ki] = 0;
+      N4[ki] = 0;
     }
     for (let ki = 0; ki < this.kinds.length; ki++) {
       F[ki] = n;
@@ -31334,30 +31432,30 @@ var Plants = class {
       for (const T of this.cutTreesList) {
         if (!T.on || T.ki !== ki) continue;
         for (let p = 0; p < 2; p++) if (T.mask & 1 << p) {
-          this._rowOf(T, p, R, n * PIECE, T.ax - wp[0], T.az - wp[1]);
+          this._rowOf(T, p, R2, n * PIECE, T.ax - wp[0], T.az - wp[1]);
           n++;
         }
       }
-      N3[ki] = n - F[ki];
+      N4[ki] = n - F[ki];
     }
     this._warmed = false;
     if (!n && warm) {
       const ki = this.kinds.findIndex((k) => k.reach > 1e3);
       if (ki >= 0) {
         const u = this.engine.frameUBO.data;
-        R.fill(0, 0, PIECE);
-        R[0] = u[32] + 3;
-        R[1] = u[34] + 3;
-        R[2] = 1;
-        R[7] = 1;
-        R[16] = 1;
+        R2.fill(0, 0, PIECE);
+        R2[0] = u[32] + 3;
+        R2[1] = u[34] + 3;
+        R2[2] = 1;
+        R2[7] = 1;
+        R2[16] = 1;
         F[ki] = 0;
-        N3[ki] = 1;
+        N4[ki] = 1;
         n = 1;
         this._warmed = true;
       }
     }
-    if (n) q.writeBuffer(this.cutBuf, 0, R, 0, n * PIECE);
+    if (n) q.writeBuffer(this.cutBuf, 0, R2, 0, n * PIECE);
     this._nPieces = n + (this._nStumpRows || 0);
     this._stageDirty = false;
   }
@@ -31649,8 +31747,8 @@ var SORT_FIRST = [0, 1, GRASS_KIND, GRASS_KIND, GRASS_KIND];
 var SORT_LAST = [0, 3, GRASS_KIND, GRASS_KIND, GRASS_KIND];
 var SORT_BITS = [1, 14, 1 << GRASS_KIND, 1 << GRASS_KIND, 1 << GRASS_KIND];
 var RING_MESH = [[0, 1], [1, 1], [1, 2], [swath ? 2 : 1, 2]];
-function ringLevel(reach2) {
-  return reach2 >= 0.9 ? 0 : reach2 >= 0.6 ? 1 : reach2 >= 0.42 ? 2 : 3;
+function ringLevel(reach3) {
+  return reach3 >= 0.9 ? 0 : reach3 >= 0.6 ? 1 : reach3 >= 0.42 ? 2 : 3;
 }
 function builder(kind) {
   const v = [], idx = [];
@@ -31671,17 +31769,17 @@ function builder(kind) {
         m.tri(m.vert(ox - w * 1.5, 0, oz, 0, 0, 0, 0, 0, flower, 0), m.vert(ox + w * 1.5, 0, oz, 0, 0, 0, 0, 0, flower, 0), m.vert(ox, top, oz, 0, 0, 0, 0, 0, flower, 1));
         return;
       }
-      const rows = detail === 0 ? [0, 0.5 * top, top] : [0, top], sides = detail === 0 ? 3 : 2;
+      const rows = detail === 0 ? [0, 0.5 * top, top] : [0, top], sides2 = detail === 0 ? 3 : 2;
       const ring2 = rows.map((t) => {
         const o = [];
-        for (let i = 0; i < sides; i++) {
-          const a = i / sides * Math.PI * 2;
+        for (let i = 0; i < sides2; i++) {
+          const a = i / sides2 * Math.PI * 2;
           o.push(m.vert(ox + Math.cos(a) * w, t, oz + Math.sin(a) * w, 0, 0, 0, 0, 0, flower, t / top));
         }
         return o;
       });
-      for (let k = 0; k < rows.length - 1; k++) for (let i = 0; i < (sides === 2 ? 1 : sides); i++) {
-        const a = ring2[k][i], b = ring2[k][(i + 1) % sides], c = ring2[k + 1][(i + 1) % sides], d = ring2[k + 1][i];
+      for (let k = 0; k < rows.length - 1; k++) for (let i = 0; i < (sides2 === 2 ? 1 : sides2); i++) {
+        const a = ring2[k][i], b = ring2[k][(i + 1) % sides2], c = ring2[k + 1][(i + 1) % sides2], d = ring2[k + 1][i];
         m.tri(a, b, c);
         m.tri(a, c, d);
       }
@@ -31813,13 +31911,13 @@ function small(detail) {
     }
     if (plain) m.tri(m.vert(ox, hRel, oz, 0.3, 0.06, 0, 2, 0, f, 0.5), m.vert(ox, hRel, oz, -0.15, 0.06, 0.26, 2, 0, f, 0.5), m.vert(ox, hRel, oz, -0.15, 0.06, -0.26, 2, 0, f, 0.5));
     else {
-      const sides = breeze ? 7 : 4;
+      const sides2 = breeze ? 7 : 4;
       const top = m.vert(ox, hRel, oz, 0, breeze ? 0.158 : 0.12, 0, 2, 0, f, 1);
-      const rim = Array.from({ length: sides }, (_, k) => {
-        const angle = k * Math.PI * 2 / sides + 0.6;
+      const rim = Array.from({ length: sides2 }, (_, k) => {
+        const angle = k * Math.PI * 2 / sides2 + 0.6;
         return m.vert(ox, hRel, oz, Math.cos(angle) * 0.3, breeze ? 0.068 : 0.03, Math.sin(angle) * 0.3, 2, 0, f, 0.3);
       });
-      for (let k = 0; k < sides; k++) m.tri(top, rim[k], rim[(k + 1) % sides]);
+      for (let k = 0; k < sides2; k++) m.tri(top, rim[k], rim[(k + 1) % sides2]);
     }
   });
   return m;
@@ -31866,10 +31964,10 @@ function rays(m, count, inner, side, detail) {
     } else m.tri(at(0, inner * 0.8, 0.2, 0.02), at(-half * 0.92, 0.98, 0.85, 0.02), at(half * 0.92, 0.98, 0.85, 0.02));
   }
 }
-function disc(m, r, rise, sides) {
+function disc(m, r, rise, sides2) {
   const top = m.vert(0, 1, 0, 0, rise, 0, 2, 0, 0, 0), rim = [];
-  for (let k = 0; k < sides; k++) rim.push(m.vert(0, 1, 0, Math.cos(k / sides * Math.PI * 2 + 0.3) * r, 0.03, Math.sin(k / sides * Math.PI * 2 + 0.3) * r, 2, 0, 0, 1));
-  for (let k = 0; k < sides; k++) m.tri(top, rim[k], rim[(k + 1) % sides]);
+  for (let k = 0; k < sides2; k++) rim.push(m.vert(0, 1, 0, Math.cos(k / sides2 * Math.PI * 2 + 0.3) * r, 0.03, Math.sin(k / sides2 * Math.PI * 2 + 0.3) * r, 2, 0, 0, 1));
+  for (let k = 0; k < sides2; k++) m.tri(top, rim[k], rim[(k + 1) % sides2]);
 }
 function stemLeaf(m, t, a, len2, wide, lobes) {
   const dx = Math.cos(a), dz = Math.sin(a), sx = -dz, sz = dx;
@@ -32585,7 +32683,7 @@ var Flowers = class {
   }
   // Before the frame: places both squares, tells the simulation where they are (it works the flowers out), and
   // whether there is anything to work out at all. reach: 1 = the full squares; less draws smaller ones (the governor's knob).
-  prepare(cam, look, planes, reach2 = 1) {
+  prepare(cam, look, planes, reach3 = 1) {
     this.count = 0;
     this.count2 = 0;
     this.count3 = 0;
@@ -32614,23 +32712,23 @@ var Flowers = class {
       this.fade = 0;
       this.fade2 = 0;
       this.fade3 = 0;
-    } else this._near(cam, look, planes, reach2 * low2, lowG, reach2);
+    } else this._near(cam, look, planes, reach3 * low2, lowG, reach3);
     sim.flora4[4] = this.mid3[0];
     sim.flora4[5] = this.mid3[1];
-    this._rings(cam, look, planes, reach2, above);
+    this._rings(cam, look, planes, reach3, above);
   }
   // reach is the grass and small flower radius. rG is the governor's share.
-  _near(cam, look, planes, reach2, lowG = 1, rG = reach2) {
+  _near(cam, look, planes, reach3, lowG = 1, rG = reach3) {
     const sim = this.engine.sim;
-    const smallReach = sward ? (0.65 + 0.32 * rG) * envelope(this.flowerAltitude, 31, 90) : swath ? Math.max(reach2, Math.min(0.69, rG * 1.48) * lowG) : meadow ? Math.max(reach2, Math.min(rG, 0.7) * lowG) : reach2;
+    const smallReach = sward ? (0.65 + 0.32 * rG) * envelope(this.flowerAltitude, 31, 90) : swath ? Math.max(reach3, Math.min(0.69, rG * 1.48) * lowG) : meadow ? Math.max(reach3, Math.min(rG, 0.7) * lowG) : reach3;
     this.fade = SMALL.half * smallReach;
     this.fade2 = lowG > 0 ? GIANT.half * (0.4 + 0.6 * rG) * Math.min(1, lowG * 1.25) : 0;
     if (sward) this.fade2 = GIANT.half * (0.87 + 0.11 * rG) * lowG;
-    const bladeReach = swath ? Math.min(1, reach2 * (sward ? 1.32 : 1.2)) : reach2;
+    const bladeReach = swath ? Math.min(1, reach3 * (sward ? 1.32 : 1.2)) : reach3;
     this.fade3 = Math.min(GRASS.half * bladeReach, GRASS.half - GRASS.tileM / 2);
     if (smallReach > 0 && (this.map.bloom || this.anyGrown)) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
     if (this.fade2 > 2 && this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);
-    if (reach2 > 0 && (this.map.tall || this.anyGrown)) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);
+    if (reach3 > 0 && (this.map.tall || this.anyGrown)) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);
     if (!(this.fade2 > 2)) this.fade2 = 0;
     sim.floraOn = this.count > 0;
     sim.giantsOn = this.count2 > 0;
@@ -32639,7 +32737,7 @@ var Flowers = class {
   // The grass's two rings beyond the near square. The plants knob never shortens them (the owner's complaint was the
   // small circle of grass at the knob's low levels): it thins them (RING_MESH). Only the eye's height does: from high
   // up single tufts are specks, and the painted ground is the grass.
-  _rings(cam, look, planes, reach2, above) {
+  _rings(cam, look, planes, reach3, above) {
     const sim = this.engine.sim, f4 = sim.flora4;
     this._f4 = this._f4 || [f4.subarray(0, 4), f4.subarray(8, 12)];
     if (this.farOff || !(this.map.tall || this.anyGrown)) {
@@ -32647,7 +32745,7 @@ var Flowers = class {
       f4[15] = 0;
       return;
     }
-    const meshes = RING_MESH[ringLevel(reach2)];
+    const meshes = RING_MESH[ringLevel(reach3)];
     let hx = this.mid3[0], hz = this.mid3[1], hr = sim.grassOn ? this.fade3 : 0;
     for (let k = 0; k < RINGS.length; k++) {
       const q = RINGS[k], up = sward ? envelope(above, q.up0, q.up1) : 1 - Math.min(1, Math.max(0, (above - q.up0) / (q.up1 - q.up0)));
@@ -38396,17 +38494,17 @@ function gait(P, o) {
   const walkDrop = 0.03 + 0.035 * (1 - Math.cos(2 * cyc)) / 2, runDrop = 0.07 + 0.05 * (1 + Math.cos(2 * cyc)) / 2;
   const wsh = Math.sin(t * 0.21 + seed * 17) + 0.6 * Math.sin(t * 0.13 + seed * 5);
   const ws = smooth2(-0.6, 0.6, wsh) * 2 - 1;
-  const idle = 1 - mv;
-  P[DROP] = mv * mix2(walkDrop, runDrop, run) + idle * (0.012 + 6e-3 * Math.abs(ws));
-  P[SWAY] = -mv * mix2(0.028, 0.012, run) * Math.cos(cyc) + idle * 0.035 * ws;
-  P[PYAW] = -mv * mix2(0.13, 0.2, run) * Math.cos(ph) + idle * 0.05 * ws;
-  P[PROLL] = -mv * mix2(0.06, 0.04, run) * Math.cos(cyc) + idle * 0.05 * ws;
-  P[TWIST] = mv * mix2(0.24, 0.42, run) * Math.cos(ph) - idle * 0.04 * ws;
+  const idle2 = 1 - mv;
+  P[DROP] = mv * mix2(walkDrop, runDrop, run) + idle2 * (0.012 + 6e-3 * Math.abs(ws));
+  P[SWAY] = -mv * mix2(0.028, 0.012, run) * Math.cos(cyc) + idle2 * 0.035 * ws;
+  P[PYAW] = -mv * mix2(0.13, 0.2, run) * Math.cos(ph) + idle2 * 0.05 * ws;
+  P[PROLL] = -mv * mix2(0.06, 0.04, run) * Math.cos(cyc) + idle2 * 0.05 * ws;
+  P[TWIST] = mv * mix2(0.24, 0.42, run) * Math.cos(ph) - idle2 * 0.04 * ws;
   P[BEND] = -P[PROLL] * 0.6;
-  P[LEAN] = mv * mix2(0.05, 0.24, run) + idle * 0.02;
+  P[LEAN] = mv * mix2(0.05, 0.24, run) + idle2 * 0.02;
   const br = Math.sin(t * mix2(1.6, 4.5, o.puff) + seed * 9);
   P[SHRUG] = 7e-3 * br * (1 + 2 * o.puff);
-  P[LEAN] += 8e-3 * br * idle;
+  P[LEAN] += 8e-3 * br * idle2;
   P[HY] = -(P[PYAW] + P[TWIST]) * 0.75;
   P[HP] = -P[LEAN] * 0.55 + mv * 0.03 * Math.cos(2 * cyc);
   P[HR] = -P[BEND] * 0.5 - P[PROLL] * 0.3;
@@ -38425,18 +38523,18 @@ function gait(P, o) {
       pitch = -0.5 * (1 - smooth2(0, 0.3, s)) + 0.15 * smooth2(0.3, 0.8, s) + 0.1;
     }
     const restF = 0.012 + 0.035 * (0.5 - 0.5 * side * ws) * (0.6 + 0.8 * hash(seed * 3 + side));
-    f = f * mv + restF * idle;
+    f = f * mv + restF * idle2;
     y = mix2(0.08, y, mv);
     y += Math.max(0, -Math.sin(pitch)) * 0.12 * mv + Math.max(0, Math.sin(pitch)) * 0.05 * mv;
-    const x = side * (wide * mv + (0.105 + 0.02 * hash(seed * 7)) * idle);
+    const x = side * (wide * mv + (0.105 + 0.02 * hash(seed * 7)) * idle2);
     legIK(P, side, [x, y, -f], pitch * mv);
   }
   const amp = mv * mix2(0.32, 0.85, run), elb = 0.14 + mv * mix2(0.18, 1.45, run);
-  P[LA] = -amp * Math.cos(ph) + idle * 0.03 * Math.sin(t * 0.9 + seed * 10);
+  P[LA] = -amp * Math.cos(ph) + idle2 * 0.03 * Math.sin(t * 0.9 + seed * 10);
   P[LA + 1] = 0.07 + 0.08 * run;
   P[LA + 2] = elb + mv * 0.15 * Math.max(0, -Math.cos(ph));
   P[LA + 3] = 0.15;
-  P[RA] = amp * Math.cos(ph) + idle * 0.03 * Math.sin(t * 0.8 + seed * 12);
+  P[RA] = amp * Math.cos(ph) + idle2 * 0.03 * Math.sin(t * 0.8 + seed * 12);
   P[RA + 1] = 0.07 + 0.08 * run;
   P[RA + 2] = elb + mv * 0.15 * Math.max(0, Math.cos(ph));
   P[RA + 3] = 0.15;
@@ -38690,9 +38788,9 @@ function chore(P, o) {
     P[TWIST] = 0.1 * bend;
     P[PYAW] = 0;
     stance(P, 0.1, -0.08, 0.15);
-    const reach2 = [0.08 + 0.03 * Math.sin(t * 6) * bend * live, 0.12, -0.42];
+    const reach3 = [0.08 + 0.03 * Math.sin(t * 6) * bend * live, 0.12, -0.42];
     const hold = [0.12, 1.05, -0.25];
-    armIK(P, 1, lerp3(lerp3([0.23, 0.85, -0.03], reach2, bend), hold, smooth2(0.5, 0.8, c) * (1 - smooth2(0.9, 1, c))), [1, 0, 0.5]);
+    armIK(P, 1, lerp3(lerp3([0.23, 0.85, -0.03], reach3, bend), hold, smooth2(0.5, 0.8, c) * (1 - smooth2(0.9, 1, c))), [1, 0, 0.5]);
     armIK(P, -1, lerp3([-0.23, 0.85, -0.03], [-0.12, 0.62, -0.35], bend), [-1, 0, 0.3]);
     return;
   }
@@ -39731,11 +39829,11 @@ function neckLine(a0, a1, L3) {
 function animalHead(kind) {
   const a = ANIMALS[kind];
   if (!a) return [0.3, -0.2];
-  const B2 = a.body, N3 = a.neck, NA = a.neckA, H = a.head;
-  const tip = neckLine(NA[0], NA[1], N3[2]);
-  const hs = [2 * H[1], 2 * H[1], H[0]];
-  const back = rotXv([0, -0.15 * hs[1], -0.32 * hs[2]], -H[3]);
-  return [B2[3] + N3[1] + tip[1] + back[1], N3[0] + tip[2] + back[2]];
+  const B2 = a.body, N4 = a.neck, NA = a.neckA, H2 = a.head;
+  const tip = neckLine(NA[0], NA[1], N4[2]);
+  const hs = [2 * H2[1], 2 * H2[1], H2[0]];
+  const back = rotXv([0, -0.15 * hs[1], -0.32 * hs[2]], -H2[3]);
+  return [B2[3] + N4[1] + tip[1] + back[1], N4[0] + tip[2] + back[2]];
 }
 function folkBody(kind) {
   if (kind >= 0 && kind <= 3) return { height: 1.74, middle: 1.15, head: 1.62, length: 0.3, width: 0.48 };
@@ -39786,9 +39884,9 @@ function mesh() {
     },
     // (wound so that it faces the way its normals point)
     tri(a, b, c) {
-      const P = (i) => [v[i * 8], v[i * 8 + 1], v[i * 8 + 2]], N3 = (i) => [v[i * 8 + 3], v[i * 8 + 4], v[i * 8 + 5]];
+      const P = (i) => [v[i * 8], v[i * 8 + 1], v[i * 8 + 2]], N4 = (i) => [v[i * 8 + 3], v[i * 8 + 4], v[i * 8 + 5]];
       const cr = cross2(sub2(P(b), P(a)), sub2(P(c), P(a)));
-      if (dot2(cr, add2(add2(N3(a), N3(b)), N3(c))) < 0) idx.push(a, c, b);
+      if (dot2(cr, add2(add2(N4(a), N4(b)), N4(c))) < 0) idx.push(a, c, b);
       else idx.push(a, b, c);
     },
     // a flat face (both sides when two)
@@ -39806,7 +39904,7 @@ function mesh() {
 function tube2(m, part, pts, seg, { ref = null, phase = 0 } = {}) {
   const n = pts.length;
   const dir = norm(sub2(pts[n - 1].p, pts[0].p));
-  const R = ref || (Math.abs(dir[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1]);
+  const R2 = ref || (Math.abs(dir[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1]);
   const rr2 = (q) => Array.isArray(q.r) ? (q.r[0] + q.r[1]) / 2 : q.r;
   const rings = [];
   for (let i = 0; i < n; i++) {
@@ -39819,7 +39917,7 @@ function tube2(m, part, pts, seg, { ref = null, phase = 0 } = {}) {
       continue;
     }
     const slope = (rr2(pb) - rr2(pa)) / (Math.hypot(...sub2(pb.p, pa.p)) || 1);
-    const U = norm(sub2(R, mul4(t, dot2(R, t)))), V = cross2(U, t);
+    const U = norm(sub2(R2, mul4(t, dot2(R2, t)))), V = cross2(U, t);
     const ring2 = [];
     for (let k = 0; k < seg; k++) {
       const a = k / seg * 2 * Math.PI + phase, c = Math.cos(a), s = Math.sin(a);
@@ -40106,8 +40204,8 @@ function buildBeasts(fine = true) {
   for (const s of [-1, 1]) {
     const pts = [], n = S(5, 3);
     for (let i = 0; i <= n; i++) {
-      const t = i / n, ph = Math.PI / 2 - t * 1.65 * Math.PI, R = 0.34 * (1 - 0.45 * t);
-      pts.push({ p: [s * (0.2 + (kin ? 0.39 : 0.32) * t), -0.18 + R * Math.sin(ph), (kin ? 0.035 : 0.16) + R * Math.cos(ph)], r: i === n ? 0 : 0.13 * (1 - 0.6 * t) });
+      const t = i / n, ph = Math.PI / 2 - t * 1.65 * Math.PI, R2 = 0.34 * (1 - 0.45 * t);
+      pts.push({ p: [s * (0.2 + (kin ? 0.39 : 0.32) * t), -0.18 + R2 * Math.sin(ph), (kin ? 0.035 : 0.16) + R2 * Math.cos(ph)], r: i === n ? 0 : 0.13 * (1 - 0.6 * t) });
     }
     tube2(m, 10, pts, 3, { ref: [1, 0, 0] });
   }
@@ -40190,14 +40288,14 @@ function houseMesh() {
       idx.push(a, b, c, a, c, d);
     },
     // walls round a footprint: each side in columns, the bottom down to the foundation, the top at height H
-    walls(pts, H, part = 0, cols = null) {
+    walls(pts, H2, part = 0, cols = null) {
       for (let i = 0; i < pts.length; i++) {
         const a = pts[i], b = pts[(i + 1) % pts.length];
         const n = cols ? cols(hyp(b[0] - a[0], b[1] - a[1])) : 3;
         let pb = null, pt = null;
         for (let j = 0; j <= n; j++) {
           const x = a[0] + (b[0] - a[0]) * j / n, z = a[1] + (b[1] - a[1]) * j / n;
-          const bo = h.vert([x, 0, z], part, 1), to = h.vert([x, H, z], part, 0);
+          const bo = h.vert([x, 0, z], part, 1), to = h.vert([x, H2, z], part, 0);
           if (pb !== null) h.quad(pb, bo, to, pt);
           pb = bo;
           pt = to;
@@ -40238,17 +40336,17 @@ function houseMesh() {
   return h;
 }
 var RECT = (W, D) => [[-W / 2, -D / 2], [W / 2, -D / 2], [W / 2, D / 2], [-W / 2, D / 2]];
-function pitched(h, W, D, H, rise, over, overEnd, t, zone) {
-  const slope = rise / (D / 2), eaveY = H - over * slope;
+function pitched(h, W, D, H2, rise, over, overEnd, t, zone) {
+  const slope = rise / (D / 2), eaveY = H2 - over * slope;
   for (const s of [-1, 1]) {
     const xs = [-(W / 2 + overEnd), 0, W / 2 + overEnd];
-    h.slab([xs.map((x) => [x, eaveY, s * (D / 2 + over)]), xs.map((x) => [x, H + rise, 0])], t, zone);
+    h.slab([xs.map((x) => [x, eaveY, s * (D / 2 + over)]), xs.map((x) => [x, H2 + rise, 0])], t, zone);
   }
 }
-function gables(h, W, D, H, rise, part, zone) {
+function gables(h, W, D, H2, rise, part, zone) {
   for (const s of [-1, 1]) {
-    const x = s * W / 2, apex = h.vert([x, H + rise, 0], part, zone);
-    const base = [0, 1, 2, 3].map((j) => h.vert([x, H, -D / 2 + D * j / 3], part, 0));
+    const x = s * W / 2, apex = h.vert([x, H2 + rise, 0], part, zone);
+    const base = [0, 1, 2, 3].map((j) => h.vert([x, H2, -D / 2 + D * j / 3], part, 0));
     for (let j = 0; j < 3; j++) h.tri(apex, base[j], base[j + 1]);
   }
 }
@@ -40256,17 +40354,17 @@ function buildHouses() {
   const h = houseMesh();
   h.style = 0;
   {
-    const W = 6, D = 5, H = 3, c = 0.4;
+    const W = 6, D = 5, H2 = 3, c = 0.4;
     const fp = [[-W / 2 + c, -D / 2], [W / 2 - c, -D / 2], [W / 2, -D / 2 + c], [W / 2, D / 2 - c], [W / 2 - c, D / 2], [-W / 2 + c, D / 2], [-W / 2, D / 2 - c], [-W / 2, -D / 2 + c]];
-    h.walls(fp, H, 0, (len2) => len2 > 1 ? 3 : 1);
+    h.walls(fp, H2, 0, (len2) => len2 > 1 ? 3 : 1);
     const ring2 = [];
     for (let i = 0; i < fp.length; i++) {
       const a = fp[i], b = fp[(i + 1) % fp.length], n = hyp(b[0] - a[0], b[1] - a[1]) > 1 ? 3 : 1;
       for (let j = 0; j < n; j++) ring2.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n]);
     }
-    const mid = h.vert([0, H - 0.12, 0], 1, 0, 1), rv = ring2.map((p) => h.vert([p[0] * 0.97, H - 0.12, p[1] * 0.97], 1, 0, 1));
+    const mid = h.vert([0, H2 - 0.12, 0], 1, 0, 1), rv = ring2.map((p) => h.vert([p[0] * 0.97, H2 - 0.12, p[1] * 0.97], 1, 0, 1));
     for (let i = 0; i < rv.length; i++) h.tri(mid, rv[i], rv[(i + 1) % rv.length]);
-    const inner = ring2.map((p) => h.vert([p[0] * 0.97, H - 0.12, p[1] * 0.97], 0, 0)), outer = ring2.map((p) => h.vert([p[0] * 0.97, H, p[1] * 0.97], 0, 0));
+    const inner = ring2.map((p) => h.vert([p[0] * 0.97, H2 - 0.12, p[1] * 0.97], 0, 0)), outer = ring2.map((p) => h.vert([p[0] * 0.97, H2, p[1] * 0.97], 0, 0));
     for (let i = 0; i < ring2.length; i++) {
       const j = (i + 1) % ring2.length;
       h.quad(inner[i], inner[j], outer[j], outer[i]);
@@ -40281,39 +40379,39 @@ function buildHouses() {
   }
   h.style = 1;
   {
-    const W = 6, D = 5, H = 2.4, R = 2.8;
-    h.walls(RECT(W, D), H, 0);
-    gables(h, W, D, H, R, 0, 2);
-    pitched(h, W, D, H, R, 0.4, 0.35, 0.16, 2);
+    const W = 6, D = 5, H2 = 2.4, R2 = 2.8;
+    h.walls(RECT(W, D), H2, 0);
+    gables(h, W, D, H2, R2, 0, 2);
+    pitched(h, W, D, H2, R2, 0.4, 0.35, 0.16, 2);
     if (village) {
-      h.box(-3.38, 3.38, H + R - 0.1, H + R + 0.12, -0.15, 0.15, 3, 2, 2);
-      h.box(2.94, 3.7, H + R + 0.48, H + R + 0.68, -0.4, 0.4, 4, 1, 2);
+      h.box(-3.38, 3.38, H2 + R2 - 0.1, H2 + R2 + 0.12, -0.15, 0.15, 3, 2, 2);
+      h.box(2.94, 3.7, H2 + R2 + 0.48, H2 + R2 + 0.68, -0.4, 0.4, 4, 1, 2);
     }
-    for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) h.box(x * W / 2 - 0.16, x * W / 2 + 0.16, 0, H + 0.05, z * D / 2 - 0.16, z * D / 2 + 0.16, 3, 1, 0);
-    h.box(W / 2 + 0.02, W / 2 + 0.62, 0, H + R + 0.55, -0.32, 0.32, 4, 1, 2);
+    for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) h.box(x * W / 2 - 0.16, x * W / 2 + 0.16, 0, H2 + 0.05, z * D / 2 - 0.16, z * D / 2 + 0.16, 3, 1, 0);
+    h.box(W / 2 + 0.02, W / 2 + 0.62, 0, H2 + R2 + 0.55, -0.32, 0.32, 4, 1, 2);
   }
   h.style = 2;
   {
-    const W = 7, D = 5.5, H = 2.8, R = 2.1;
-    h.walls(RECT(W, D), H, 0);
-    gables(h, W, D, H, R, 5, 2);
-    pitched(h, W, D, H, R, 0.45, 0.35, 0.13, 2);
+    const W = 7, D = 5.5, H2 = 2.8, R2 = 2.1;
+    h.walls(RECT(W, D), H2, 0);
+    gables(h, W, D, H2, R2, 5, 2);
+    pitched(h, W, D, H2, R2, 0.45, 0.35, 0.13, 2);
     if (village) {
-      h.box(-3.88, 3.88, H + R - 0.09, H + R + 0.1, -0.15, 0.15, 3, 2, 2);
-      h.box(-1.98, -1.27, H + R + 0.38, H + R + 0.56, 0.47, 1.18, 4, 0, 2);
+      h.box(-3.88, 3.88, H2 + R2 - 0.09, H2 + R2 + 0.1, -0.15, 0.15, 3, 2, 2);
+      h.box(-1.98, -1.27, H2 + R2 + 0.38, H2 + R2 + 0.56, 0.47, 1.18, 4, 0, 2);
     }
-    h.box(-1.9, -1.35, H, H + R + 0.45, 0.55, 1.1, 4, 0, 2);
+    h.box(-1.9, -1.35, H2, H2 + R2 + 0.45, 0.55, 1.1, 4, 0, 2);
     h.slab([[[-1.5, 2.2, -D / 2 - 1.5], [1.5, 2.2, -D / 2 - 1.5]], [[-1.5, 2.55, -D / 2], [1.5, 2.55, -D / 2]]], 0.08, 0, 1, true);
     for (const x of [-1.38, 1.38]) h.box(x - 0.06, x + 0.06, 0, 2.15, -D / 2 - 1.42, -D / 2 - 1.3, 3, 1, 0, false);
   }
   h.style = 3;
   {
-    const W = 9, D = 12, H = 4;
-    h.walls(RECT(W, D), H, 0);
+    const W = 9, D = 12, H2 = 4;
+    h.walls(RECT(W, D), H2, 0);
     const prof = [[-4.85, 3.55], [-3, 6], [0, 7.3], [3, 6], [4.85, 3.55]];
     for (const s of [-1, 1]) {
       const z = s * D / 2, apex = h.vert([0, 7.3, z], 5, 3), knee = [h.vert([-3, 6, z], 5, 3), h.vert([3, 6, z], 5, 3)];
-      const base = [0, 1, 2, 3].map((j) => h.vert([-W / 2 + W * j / 3, H, z], 5, 0));
+      const base = [0, 1, 2, 3].map((j) => h.vert([-W / 2 + W * j / 3, H2, z], 5, 0));
       h.tri(apex, knee[0], base[0]);
       for (let j = 0; j < 3; j++) h.tri(apex, base[j], base[j + 1]);
       h.tri(apex, base[3], knee[1]);
@@ -40327,15 +40425,15 @@ function buildHouses() {
   }
   h.style = 4;
   {
-    const H = 0.8, R = 0.9, r = 0.66, n = 8;
+    const H2 = 0.8, R2 = 0.9, r = 0.66, n = 8;
     const ang = (i) => (i + 0.5) / n * 2 * Math.PI;
     const ob = [], ot = [], it = [], ib = [];
     for (let i = 0; i < n; i++) {
       const c = Math.cos(ang(i)), s = Math.sin(ang(i));
-      ob.push(h.vert([c * R, 0, s * R], 0, 1));
-      ot.push(h.vert([c * R, H, s * R], 0, 0));
-      it.push(h.vert([c * r, H, s * r], 0, 0));
-      ib.push(h.vert([c * r, H * 0.55, s * r], 0, 0));
+      ob.push(h.vert([c * R2, 0, s * R2], 0, 1));
+      ot.push(h.vert([c * R2, H2, s * R2], 0, 0));
+      it.push(h.vert([c * r, H2, s * r], 0, 0));
+      ib.push(h.vert([c * r, H2 * 0.55, s * r], 0, 0));
     }
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
@@ -40343,26 +40441,26 @@ function buildHouses() {
       h.quad(ot[i], ot[j], it[j], it[i]);
       h.quad(it[i], it[j], ib[j], ib[i]);
     }
-    const wc = h.vert([0, H * 0.6, 0], 7, 0), wr = [];
-    for (let i = 0; i < n; i++) wr.push(h.vert([Math.cos(ang(i)) * r, H * 0.6, Math.sin(ang(i)) * r], 7, 0));
+    const wc = h.vert([0, H2 * 0.6, 0], 7, 0), wr = [];
+    for (let i = 0; i < n; i++) wr.push(h.vert([Math.cos(ang(i)) * r, H2 * 0.6, Math.sin(ang(i)) * r], 7, 0));
     for (let i = 0; i < n; i++) h.tri(wc, wr[i], wr[(i + 1) % n]);
-    for (const x of [-0.78, 0.78]) h.box(x - 0.06, x + 0.06, H, 2.15, -0.06, 0.06, 3, 0, 4);
+    for (const x of [-0.78, 0.78]) h.box(x - 0.06, x + 0.06, H2, 2.15, -0.06, 0.06, 3, 0, 4);
     h.box(-0.72, 0.72, 1.55, 1.65, -0.05, 0.05, 3, 4, 4);
     for (const s of [-1, 1]) h.slab([[[-1.05, 1.95, s * 0.78], [1.05, 1.95, s * 0.78]], [[-1.05, 2.4, 0], [1.05, 2.4, 0]]], 0.06, 4);
   }
   h.style = 5;
   {
-    const H = 1.7, R = 2.75, n = 8, Ro = 2.98;
+    const H2 = 1.7, R2 = 2.75, n = 8, Ro = 2.98;
     const ang = (i) => (i + 0.5) / n * 2 * Math.PI;
     const fp = [];
-    for (let i = 0; i < n; i++) fp.push([Math.cos(ang(i)) * R, Math.sin(ang(i)) * R]);
-    h.walls(fp, H, 0, () => 1);
-    const apex = h.vert([0, H + 1.5, 0], 1, 3, 1), rim = [], rimB = [], wallTop = [];
+    for (let i = 0; i < n; i++) fp.push([Math.cos(ang(i)) * R2, Math.sin(ang(i)) * R2]);
+    h.walls(fp, H2, 0, () => 1);
+    const apex = h.vert([0, H2 + 1.5, 0], 1, 3, 1), rim = [], rimB = [], wallTop = [];
     for (let i = 0; i < n; i++) {
       const c = Math.cos(ang(i)), s = Math.sin(ang(i));
-      rim.push(h.vert([c * Ro, H - 0.1, s * Ro], 1, 3, 1));
-      rimB.push(h.vert([c * Ro, H - 0.1, s * Ro], 2, 3));
-      wallTop.push(h.vert([c * R, H, s * R], 2, 3));
+      rim.push(h.vert([c * Ro, H2 - 0.1, s * Ro], 1, 3, 1));
+      rimB.push(h.vert([c * Ro, H2 - 0.1, s * Ro], 2, 3));
+      wallTop.push(h.vert([c * R2, H2, s * R2], 2, 3));
     }
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
@@ -40372,27 +40470,27 @@ function buildHouses() {
     const cr = [], ct = [];
     for (let i = 0; i < 6; i++) {
       const a = i / 6 * 2 * Math.PI;
-      cr.push(h.vert([Math.cos(a) * 0.32, H + 1.36, Math.sin(a) * 0.32], 12, 3));
-      ct.push(h.vert([Math.cos(a) * 0.32, H + 1.62, Math.sin(a) * 0.32], 12, 3, 1));
+      cr.push(h.vert([Math.cos(a) * 0.32, H2 + 1.36, Math.sin(a) * 0.32], 12, 3));
+      ct.push(h.vert([Math.cos(a) * 0.32, H2 + 1.62, Math.sin(a) * 0.32], 12, 3, 1));
     }
     for (let i = 0; i < 6; i++) h.quad(cr[i], cr[(i + 1) % 6], ct[(i + 1) % 6], ct[i]);
     for (let i = 1; i < 5; i++) h.tri(ct[0], ct[i], ct[i + 1]);
-    h.box(-0.48, 0.48, 0, 1.45, -R - 0.22, -R + 0.25, 6, 1, 0);
+    h.box(-0.48, 0.48, 0, 1.45, -R2 - 0.22, -R2 + 0.25, 6, 1, 0);
   }
   h.style = 6;
   {
-    const H = 1.5, R = 2.5, n = 9, Ro = 3.3;
+    const H2 = 1.5, R2 = 2.5, n = 9, Ro = 3.3;
     const ang = (i) => (i + 0.5) / n * 2 * Math.PI;
     const fp = [];
-    for (let i = 0; i < n; i++) fp.push([Math.cos(ang(i)) * R, Math.sin(ang(i)) * R]);
-    h.walls(fp, H, 0, () => 1);
-    const apex = h.vert([0, H + 2.8, 0], 1, 3, 1), mid = [], rim = [], rimB = [], wallTop = [];
+    for (let i = 0; i < n; i++) fp.push([Math.cos(ang(i)) * R2, Math.sin(ang(i)) * R2]);
+    h.walls(fp, H2, 0, () => 1);
+    const apex = h.vert([0, H2 + 2.8, 0], 1, 3, 1), mid = [], rim = [], rimB = [], wallTop = [];
     for (let i = 0; i < n; i++) {
       const c = Math.cos(ang(i)), s = Math.sin(ang(i)), rag = 1 + 0.05 * Math.sin(i * 2.7);
-      mid.push(h.vert([c * Ro * 0.55, H + 1.5, s * Ro * 0.55], 1, 3, 1));
-      rim.push(h.vert([c * Ro * rag, H - 0.3, s * Ro * rag], 1, 3, 1));
-      rimB.push(h.vert([c * Ro * rag, H - 0.3, s * Ro * rag], 2, 3));
-      wallTop.push(h.vert([c * R * 0.96, H + 0.15, s * R * 0.96], 2, 3));
+      mid.push(h.vert([c * Ro * 0.55, H2 + 1.5, s * Ro * 0.55], 1, 3, 1));
+      rim.push(h.vert([c * Ro * rag, H2 - 0.3, s * Ro * rag], 1, 3, 1));
+      rimB.push(h.vert([c * Ro * rag, H2 - 0.3, s * Ro * rag], 2, 3));
+      wallTop.push(h.vert([c * R2 * 0.96, H2 + 0.15, s * R2 * 0.96], 2, 3));
     }
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
@@ -40403,29 +40501,29 @@ function buildHouses() {
     const kr = [];
     for (let i = 0; i < 6; i++) {
       const a = i / 6 * 2 * Math.PI;
-      kr.push(h.vert([Math.cos(a) * 0.28, H + 2.55, Math.sin(a) * 0.28], 12, 3));
+      kr.push(h.vert([Math.cos(a) * 0.28, H2 + 2.55, Math.sin(a) * 0.28], 12, 3));
     }
-    const kt = h.vert([0, H + 3.15, 0], 12, 3, 1);
+    const kt = h.vert([0, H2 + 3.15, 0], 12, 3, 1);
     for (let i = 0; i < 6; i++) h.tri(kt, kr[i], kr[(i + 1) % 6]);
-    h.box(-0.42, 0.42, 0, 1.25, -R - 0.12, -R + 0.15, 6, 1, 0);
+    h.box(-0.42, 0.42, 0, 1.25, -R2 - 0.12, -R2 + 0.15, 6, 1, 0);
   }
   h.style = -1;
   {
-    const N3 = 3, hv = [];
+    const N4 = 3, hv = [];
     const bump = (x, z) => (1 - 4 * x * x) * (1 - 4 * z * z) * (0.75 + 0.25 * Math.sin(x * 17 + z * 11) * Math.cos(z * 13 - x * 5));
-    for (let j = 0; j <= N3; j++) for (let i = 0; i <= N3; i++) {
-      const x = i / N3 - 0.5, z = j / N3 - 0.5;
+    for (let j = 0; j <= N4; j++) for (let i = 0; i <= N4; i++) {
+      const x = i / N4 - 0.5, z = j / N4 - 0.5;
       hv.push(h.vert([x * 1.04, bump(x, z), z * 1.04], 8, 5));
     }
-    for (let j = 0; j < N3; j++) for (let i = 0; i < N3; i++) {
-      const a = j * (N3 + 1) + i;
-      h.quad(hv[a], hv[a + 1], hv[a + N3 + 2], hv[a + N3 + 1]);
+    for (let j = 0; j < N4; j++) for (let i = 0; i < N4; i++) {
+      const a = j * (N4 + 1) + i;
+      h.quad(hv[a], hv[a + 1], hv[a + N4 + 2], hv[a + N4 + 1]);
     }
     const edge = [];
-    for (let i = 0; i < N3; i++) edge.push(i);
-    for (let j = 0; j < N3; j++) edge.push(j * (N3 + 1) + N3);
-    for (let i = N3; i > 0; i--) edge.push(N3 * (N3 + 1) + i);
-    for (let j = N3; j > 0; j--) edge.push(j * (N3 + 1));
+    for (let i = 0; i < N4; i++) edge.push(i);
+    for (let j = 0; j < N4; j++) edge.push(j * (N4 + 1) + N4);
+    for (let i = N4; i > 0; i--) edge.push(N4 * (N4 + 1) + i);
+    for (let j = N4; j > 0; j--) edge.push(j * (N4 + 1));
     const top = edge.map((k) => hv[k]);
     const low2 = edge.map((k) => h.vert([h.v[hv[k] * 8], 0, h.v[hv[k] * 8 + 2]], 8, 6));
     for (let i = 0; i < top.length; i++) {
@@ -40459,11 +40557,11 @@ function buildFarHouse() {
     const a = C2[i], b = C2[(i + 1) % 4];
     quad([a[0], 0, a[1], 0], [b[0], 0, b[1], 0], [b[0], 1, b[1], 0], [a[0], 1, a[1], 0]);
   }
-  const E = (x, z) => [x, 0, z, 1], R = (x) => [x, 1, 0, 1];
-  quad(E(-1, -1), E(1, -1), R(1), R(-1));
-  quad(E(-1, 1), E(1, 1), R(1), R(-1));
-  tri2(E(-1, -1), E(-1, 1), R(-1));
-  tri2(E(1, -1), E(1, 1), R(1));
+  const E = (x, z) => [x, 0, z, 1], R2 = (x) => [x, 1, 0, 1];
+  quad(E(-1, -1), E(1, -1), R2(1), R2(-1));
+  quad(E(-1, 1), E(1, 1), R2(1), R2(-1));
+  tri2(E(-1, -1), E(-1, 1), R2(-1));
+  tri2(E(1, -1), E(1, 1), R2(1));
   for (let i = 0; i < 4; i++) {
     const a = C2[i], b = C2[(i + 1) % 4];
     quad([a[0], 0, a[1], 2], [b[0], 0, b[1], 2], [b[0], 1, b[1], 2], [a[0], 1, a[1], 2]);
@@ -40801,23 +40899,23 @@ var FolkDraw = class {
       if (d2 > (f === FAMILY_PEOPLE ? cutP * cutP : cutA * cutA)) continue;
       if (P) {
         const sc = Cr[o + 20] > 0 ? Cr[o + 20] : 1, pxm = Math.sqrt(d2) * mpp;
-        let R, top;
+        let R2, top;
         if (f === FAMILY_PEOPLE) {
           const gr = 1 + smooth3(0.06, 0.55, pxm) + 0.35 * smooth3(0.55, 1, pxm);
-          R = 2 * sc * gr;
+          R2 = 2 * sc * gr;
           top = 2 * sc * gr;
         } else if (f === FAMILY_SMALL) {
           const big = kind === 18 ? this.ubo.data[1] : 1;
-          R = 1.2 * sc * big;
-          top = R;
+          R2 = 1.2 * sc * big;
+          top = R2;
         } else {
           const L3 = Math.max(this._bodyL[kind], this._bodyH[kind]) * sc, grow = Math.min(3.2, Math.max(1, pxm * 7 / L3));
-          R = L3 * grow;
+          R2 = L3 * grow;
           top = this._bodyH[kind] * sc * grow;
-          if (kind === 20) top = Math.max(top, R);
+          if (kind === 20) top = Math.max(top, R2);
         }
         if (Cr[o + 19] > 0.01 && d2 < 150 * 150) top += 2.5;
-        if (!boxSeen(P, x - R - 0.5, y - 1, z - R - 0.5, x + R + 0.5, y + top + 0.5, z + R + 0.5)) {
+        if (!boxSeen(P, x - R2 - 0.5, y - 1, z - R2 - 0.5, x + R2 + 0.5, y + top + 0.5, z + R2 + 0.5)) {
           st.culledCreatures++;
           seen[i] = 2;
           continue;
@@ -40847,7 +40945,7 @@ var FolkDraw = class {
       const x = Cr[o], y = Cr[o + 1], z = Cr[o + 2];
       const dx = x - cx, dy = y - cy, dz = z - cz, d2 = dx * dx + dy * dy + dz * dz;
       let slot = -1;
-      const R = f === FAMILY_PEOPLE ? rP : rA, fade = d2 > 0.7225 * R * R ? Math.max(1e-3, 1 - smooth3(0.85 * R, R, Math.sqrt(d2))) : 1;
+      const R2 = f === FAMILY_PEOPLE ? rP : rA, fade = d2 > 0.7225 * R2 * R2 ? Math.max(1e-3, 1 - smooth3(0.85 * R2, R2, Math.sqrt(d2))) : 1;
       if (vis === 1) {
         if (f === FAMILY_PEOPLE && (village || Cr[o + 4] - kind > 0.1) && d2 > COARSE_PEOPLE * COARSE_PEOPLE) slot = atCoarse++;
         else slot = at[f === FAMILY_BEASTS && d2 > BEAST_FINE * BEAST_FINE ? FAMILY_BEASTS_FAR : f]++;
@@ -40928,15 +41026,15 @@ var FolkDraw = class {
         Mk[s + 7] = ring2 * sc;
       }
     }
-    const H = this.houses, HR2 = this._houseRows, nh = Math.min(Math.max(this.nHouses | 0, 0), MAX_HOUSES);
+    const H2 = this.houses, HR2 = this._houseRows, nh = Math.min(Math.max(this.nHouses | 0, 0), MAX_HOUSES);
     let nhv = 0;
     for (let i = 0; i < nh; i++) {
-      const o = i * HOUSE_FLOATS, style = Math.min(6, Math.max(0, Math.round(H[o + 7]))), x = H[o], y = H[o + 1], z = H[o + 2];
-      const W = H[o + 4], D = H[o + 5], by = ROOF_BY[style];
-      const tall = Math.max(H[o + 6], 0.3) + ROOF_RISE[style] * (by === 1 ? D / CANON_D[style] : by === 2 ? W / 9 : 1);
+      const o = i * HOUSE_FLOATS, style = Math.min(6, Math.max(0, Math.round(H2[o + 7]))), x = H2[o], y = H2[o + 1], z = H2[o + 2];
+      const W = H2[o + 4], D = H2[o + 5], by = ROOF_BY[style];
+      const tall = Math.max(H2[o + 6], 0.3) + ROOF_RISE[style] * (by === 1 ? D / CANON_D[style] : by === 2 ? W / 9 : 1);
       const half = 0.5 * hyp(W, D) + 0.8;
-      if (!P || boxSeen(P, x - half, y - Math.max(H[o + 14], 0) - 1, z - half, x + half, y + tall + 2.5, z + half)) {
-        for (let k = 0; k < HOUSE_FLOATS; k++) HR2[nhv * HOUSE_FLOATS + k] = H[o + k];
+      if (!P || boxSeen(P, x - half, y - Math.max(H2[o + 14], 0) - 1, z - half, x + half, y + tall + 2.5, z + half)) {
+        for (let k = 0; k < HOUSE_FLOATS; k++) HR2[nhv * HOUSE_FLOATS + k] = H2[o + k];
         nhv++;
       } else st.culledHouses++;
       if (ns >= SHADOW_MAX) continue;
@@ -40949,7 +41047,7 @@ var FolkDraw = class {
       Sd[s] = x;
       Sd[s + 1] = z;
       Sd[s + 2] = tall;
-      Sd[s + 3] = H[o + 3];
+      Sd[s + 3] = H2[o + 3];
       Sd[s + 4] = D / 2 + (round ? 0.5 : 0.7);
       Sd[s + 5] = W / 2 + (round ? 0.5 : 0.7);
       Sd[s + 6] = 0.34;
@@ -41043,8 +41141,8 @@ var FolkDraw = class {
   // plane carried into the frame before it; animals: the half's turn into the row's 8 and 9 (see the twins). While the
   // Sword warms up, each twin draws one instance in front of the eye whose plane discards every pixel.
   _prepareCut(cam) {
-    const N3 = this._cutN;
-    N3[0] = N3[1] = N3[2] = N3[3] = N3[4] = 0;
+    const N4 = this._cutN;
+    N4[0] = N4[1] = N4[2] = N4[3] = N4[4] = 0;
     const sw = this.sword, warm = !!(sw && sw.warm > 0) && !!this.pPeopleCut;
     const n = Math.min(this.nCuts | 0, MAX_HALVES), nh = Math.min(this.nCutHouses | 0, MAX_HOUSE_HALVES), ns = Math.min(this.nCutShots | 0, MAX_SHOT_HALVES);
     if (!this.pPeopleCut || !n && !nh && !ns && !warm) return;
@@ -41055,10 +41153,10 @@ var FolkDraw = class {
       if (C2[o + 47] !== 0) continue;
       const slot = C2[o + 44] | 0, sid = C2[o + 45], pose = this._cutPose, po = slot * PF;
       if (this._cutSid[slot] !== sid) {
-        const R = this._cutRow;
-        for (let k = 0; k < CREATURE_FLOATS; k++) R[k] = C2[o + k];
-        R[23] = 0;
-        this.poser.pose(R, 0, pose, po, now);
+        const R2 = this._cutRow;
+        for (let k = 0; k < CREATURE_FLOATS; k++) R2[k] = C2[o + k];
+        R2[23] = 0;
+        this.poser.pose(R2, 0, pose, po, now);
         this._cutSid[slot] = sid;
       }
       const r = np++ * (PF + 4);
@@ -41102,20 +41200,20 @@ var FolkDraw = class {
         A[r + 20] = s * C2[o + 46];
         for (let k = 0; k < 8; k++) A[r + 24 + k] = C2[o + 36 + k];
       }
-      N3[fam] = fam === 1 ? na : na - N3[1];
+      N4[fam] = fam === 1 ? na : na - N4[1];
     }
-    N3[0] = np;
+    N4[0] = np;
     const q = this.device.queue;
     if (warm) {
       const wx = cam.x + (cam.dx || 0) * 4, wy = cam.y + (cam.dy || 0) * 4 - 1, wz = cam.z + (cam.dz || 1) * 4;
-      if (!N3[0]) {
+      if (!N4[0]) {
         P.fill(0, 0, PF + 4);
         P[0] = wx;
         P[1] = wy;
         P[2] = wz;
         P[4] = 1;
         P[PF + 3] = 1;
-        N3[0] = 1;
+        N4[0] = 1;
         np = 1;
       }
       if (!na) for (let j = 0; j < 2; j++) {
@@ -41127,24 +41225,24 @@ var FolkDraw = class {
         A[r + 4] = j ? 16 : 11;
         A[r + 20] = 1;
         A[r + 27] = 1;
-        N3[1 + j] = 1;
+        N4[1 + j] = 1;
         na++;
       }
     }
     if (np) q.writeBuffer(this.bCutPeople, 0, P, 0, np * (PF + 4));
     if (na) q.writeBuffer(this.bCutBeasts, 0, A, 0, na * 32);
-    let H = this.cutHouses, S = this.cutShots, nH = nh, nS = ns;
+    let H2 = this.cutHouses, S = this.cutShots, nH = nh, nS = ns;
     if (warm && !nH) {
-      H = this._warmH || (this._warmH = new Float32Array(HOUSE_CUT_FLOATS));
-      H.fill(0);
-      H[0] = cam.x + (cam.dx || 0) * 6;
-      H[1] = cam.y - 1;
-      H[2] = cam.z + (cam.dz || 1) * 6;
-      H[4] = 6;
-      H[5] = 5;
-      H[6] = 2.6;
-      H[7] = 1;
-      H[19] = 1;
+      H2 = this._warmH || (this._warmH = new Float32Array(HOUSE_CUT_FLOATS));
+      H2.fill(0);
+      H2[0] = cam.x + (cam.dx || 0) * 6;
+      H2[1] = cam.y - 1;
+      H2[2] = cam.z + (cam.dz || 1) * 6;
+      H2[4] = 6;
+      H2[5] = 5;
+      H2[6] = 2.6;
+      H2[7] = 1;
+      H2[19] = 1;
       nH = 1;
     }
     if (warm && !nS) {
@@ -41159,12 +41257,12 @@ var FolkDraw = class {
       nS = 1;
     }
     if (nH) {
-      if (this.homeCutRows) H = this.homeCutRows.sort(H, nH, cam.x, cam.y, cam.z);
-      q.writeBuffer(this.bCutHouses, 0, H, 0, nH * HOUSE_CUT_FLOATS);
+      if (this.homeCutRows) H2 = this.homeCutRows.sort(H2, nH, cam.x, cam.y, cam.z);
+      q.writeBuffer(this.bCutHouses, 0, H2, 0, nH * HOUSE_CUT_FLOATS);
     }
     if (nS) q.writeBuffer(this.bCutShots, 0, S, 0, nS * SHOT_CUT_FLOATS);
-    N3[3] = nH;
-    N3[4] = nS;
+    N4[3] = nH;
+    N4[4] = nS;
   }
   // What lies on the land, as drawn (see DRAW_FLOATS): the game's rows (left as they are: the grass reads them too)
   // copied with the stretch each piece covers, those out of view left out, near fields to the fine grid's rows and
@@ -41174,13 +41272,13 @@ var FolkDraw = class {
     const fine = (this.engine.farFolk ?? 0) < 2, y0 = lod ? lod.yMin : -1e4, y1 = lod ? lod.yMax : 1e4;
     let na = 0, nb = 0, cut = 0, culled = 0;
     for (let i = 0; i < n; i++) {
-      const o = i * GROUND_FLOATS, x = G5[o], z = G5[o + 1], hl = G5[o + 4], hw = G5[o + 5], R = hyp(hl, hw) + 2;
-      const dh = Math.max(hyp(x - cx, z - cz) - R, 0), rim = Math.max(0.6, hyp(dh, cy - y1) * 6e-3);
-      if (P && !boxSeen(P, x - R - rim, y0, z - R - rim, x + R + rim, y1, z + R + rim)) {
+      const o = i * GROUND_FLOATS, x = G5[o], z = G5[o + 1], hl = G5[o + 4], hw = G5[o + 5], R2 = hyp(hl, hw) + 2;
+      const dh = Math.max(hyp(x - cx, z - cz) - R2, 0), rim = Math.max(0.6, hyp(dh, cy - y1) * 6e-3);
+      if (P && !boxSeen(P, x - R2 - rim, y0, z - R2 - rim, x + R2 + rim, y1, z + R2 + rim)) {
         culled++;
         continue;
       }
-      const d = map2 && dh < PATH_FAR ? Math.max(hyp3(x - cx, cy - map2.solidAt(x, z), z - cz) - R, 0) : dh;
+      const d = map2 && dh < PATH_FAR ? Math.max(hyp3(x - cx, cy - map2.solidAt(x, z), z - cz) - R2, 0) : dh;
       const kind = Math.round(G5[o + 3]);
       if (kind !== 0 && fine && d < (this.nearField ?? NEAR_FIELD) && nb < MAX_NEAR_FIELDS) {
         const b = nb++ * DRAW_FLOATS;
@@ -41213,14 +41311,14 @@ var FolkDraw = class {
   // The window the simulation holds moved through the world: every row in use moves the other way with it (so the
   // game need not move them itself; it may simply write them afresh each frame from its own, moved, state).
   shift(dx, dz) {
-    const C2 = this.creatures, H = this.houses, S = this.shots;
+    const C2 = this.creatures, H2 = this.houses, S = this.shots;
     for (let i = 0, n = Math.min(this.nCreatures | 0, MAX_CREATURES); i < n; i++) {
       C2[i * CREATURE_FLOATS] -= dx;
       C2[i * CREATURE_FLOATS + 2] -= dz;
     }
     for (let i = 0, n = Math.min(this.nHouses | 0, MAX_HOUSES); i < n; i++) {
-      H[i * HOUSE_FLOATS] -= dx;
-      H[i * HOUSE_FLOATS + 2] -= dz;
+      H2[i * HOUSE_FLOATS] -= dx;
+      H2[i * HOUSE_FLOATS + 2] -= dz;
     }
     for (let i = 0, n = Math.min(this.nShots | 0, MAX_SHOTS); i < n; i++) {
       S[i * SHOT_FLOATS] -= dx;
@@ -41344,14 +41442,14 @@ var FolkDraw = class {
     }
   }
   drawCut(pass, c) {
-    const N3 = this._cutN;
-    if (!this.pPeopleCut || !(N3[0] + N3[1] + N3[2] + N3[3] + N3[4]) || !this._on("folkNear")) return;
+    const N4 = this._cutN;
+    if (!this.pPeopleCut || !(N4[0] + N4[1] + N4[2] + N4[3] + N4[4]) || !this._on("folkNear")) return;
     pass.setBindGroup(1, this._group());
-    if (N3[0]) this._drawCutOne(pass, c, this.pPeopleCut, this.mPeople, this.bCutPeople, N3[0], 0, this.shown[0]);
-    if (N3[1]) this._drawCutOne(pass, c, this.pBeastsCut, this.mBeasts, this.bCutBeasts, N3[1], 0, this.shown[1]);
-    if (N3[2]) this._drawCutOne(pass, c, this.pSmallCut, this.mSmall, this.bCutBeasts, N3[2], N3[1], this.shown[2]);
-    if (N3[3]) this._drawHomes(pass, c, this.pHousesCut, this.bCutHouses, this.homeCutRows, N3[3]);
-    if (N3[4]) this._drawCutOne(pass, c, this.pShotsCut, this.mShots, this.bCutShots, N3[4], 0, this.shown[4]);
+    if (N4[0]) this._drawCutOne(pass, c, this.pPeopleCut, this.mPeople, this.bCutPeople, N4[0], 0, this.shown[0]);
+    if (N4[1]) this._drawCutOne(pass, c, this.pBeastsCut, this.mBeasts, this.bCutBeasts, N4[1], 0, this.shown[1]);
+    if (N4[2]) this._drawCutOne(pass, c, this.pSmallCut, this.mSmall, this.bCutBeasts, N4[2], N4[1], this.shown[2]);
+    if (N4[3]) this._drawHomes(pass, c, this.pHousesCut, this.bCutHouses, this.homeCutRows, N4[3]);
+    if (N4[4]) this._drawCutOne(pass, c, this.pShotsCut, this.mShots, this.bCutShots, N4[4], 0, this.shown[4]);
   }
   _drawCutOne(pass, c, pipe, m, buf, n, first, shown) {
     pass.setPipeline(pipe);
@@ -41448,6 +41546,1160 @@ var FolkDraw = class {
       m.ib.destroy();
     }
     for (const b of [this.ubo, this.bCreatures, this.bHouses, this.bShots, this.bShadows, this.bMarks, this.bPeople, this.bCutPeople, this.bCutBeasts, this.bCutHouses, this.bCutShots]) b?.destroy();
+  }
+};
+
+// src/gpu/boss-rig.js
+var MAX_JOINTS = 32;
+var POSE_FLOATS = 12 + 16 * MAX_JOINTS;
+var TAU2 = 2 * Math.PI;
+var clamp8 = (n) => Math.min(1, Math.max(0, n));
+var ease2 = (n) => n * n * (3 - 2 * n);
+function joint(out, i, parent, x, y, z, yaw, pitch, roll) {
+  const a = Math.cos(yaw), b = Math.sin(yaw), c = Math.cos(pitch), d = Math.sin(pitch);
+  const e = Math.cos(roll), f = Math.sin(roll);
+  for (let k = 0; k < 4; k++) {
+    const u = k === 0 ? a * e - b * d * f : k === 1 ? -a * f - b * d * e : k === 2 ? -b * c : x;
+    const v = k === 0 ? c * f : k === 1 ? c * e : k === 2 ? -d : y;
+    const w = k === 0 ? b * e + a * d * f : k === 1 ? -b * f + a * d * e : k === 2 ? a * c : z;
+    if (parent < 0) {
+      out[i] = u;
+      out[i + 1] = v;
+      out[i + 2] = w;
+    } else {
+      for (let j = 0; j < 3; j++) out[i + j] = out[parent + j] * u + out[parent + 4 + j] * v + out[parent + 8 + j] * w + (k === 3 ? out[parent + 12 + j] : 0);
+    }
+    out[i + 3] = k === 3 ? 1 : 0;
+    i += 4;
+  }
+}
+var BossPose = class {
+  constructor() {
+    this.time = 0;
+    this.step = 0;
+  }
+  write(out, rig, b, dt) {
+    const h = b.height;
+    const stride = Math.min(2.4, (b.speed || 0) / h);
+    const p = clamp8(b.progress || 0), hit = clamp8(b.hurt || 0);
+    const phase = clamp8(((b.phase || 1) - 1) * 0.5);
+    const t = this.time += dt;
+    const step2 = this.step += dt * stride * TAU2 * 1.25;
+    const move = clamp8(stride * 2.3);
+    const attack2 = b.action === "attack", windup = b.action === "windup";
+    const ready = windup ? ease2(p) : attack2 ? 1 - ease2(Math.min(1, p * 4)) : 0;
+    const strike = attack2 ? ease2(Math.min(1, p * 4)) * (1 - 0.42 * ease2(p)) : b.action === "recover" ? 0.58 * (1 - ease2(p)) : 0;
+    const fall = b.action === "defeated" ? ease2(p) : 0;
+    const stomp = b.attack === "stomp", leap2 = b.attack === "leap";
+    const beat = Math.sin(t * 2.7), walk = move * Math.sin(step2);
+    out[0] = b.x;
+    out[1] = b.y;
+    out[2] = b.z;
+    out[3] = h;
+    out[4] = rig.light[0];
+    out[5] = rig.light[1];
+    out[6] = rig.light[2];
+    out[7] = (0.97 + 0.13 * beat + ready * 1.45 + strike * 0.76 + phase * 0.45) * (1 - fall);
+    out[8] = hit;
+    out[9] = phase;
+    out[10] = t;
+    out[11] = fall;
+    for (let i = 0; i < rig.joints.length; i++) {
+      const j = rig.joints[i], parent = rig.joints[j.parent];
+      const s = j.side, a = j.order;
+      let x = j.x - (parent?.x || 0), y = j.y - (parent?.y || 0), z = j.z - (parent?.z || 0);
+      let pitch = 0, roll = 0, yaw = 0;
+      switch (j.type) {
+        case "body":
+          yaw = b.yaw;
+          pitch = 0.045 * ready - 0.084 * strike + 0.08 * hit - 0.82 * fall;
+          roll = 0.031 * walk;
+          y += 6e-3 * beat + 0.018 * Math.abs(walk) - 0.046 * ready - 0.16 * fall;
+          break;
+        case "neck":
+          pitch = 0.11 * ready - 0.2 * strike + 0.052 * beat + 0.07 * hit;
+          yaw = 0.064 * Math.sin(t * 1.6);
+          break;
+        case "jaw":
+          pitch = -0.06 - 0.048 * beat - 0.38 * ready - 0.2 * strike;
+          break;
+        case "arm":
+          roll = s * (0.12 + 0.06 * beat + 0.62 * ready + 0.15 * strike);
+          pitch = -s * 0.27 * walk + ready * 1.76 + 0.66 * strike;
+          if (stomp) pitch -= 0.79 * ready;
+          break;
+        case "forearm":
+          pitch = 0.19 + 0.08 * beat + 0.49 * ready + 0.36 * strike;
+          roll = s * 0.1 * walk;
+          break;
+        case "hip":
+          pitch = s * (a ? -1 : 1) * walk * 0.48 - 0.21 * ready;
+          y += 0.047 * move * Math.max(0, Math.sin(step2 - 1.1) * s * (a ? -1 : 1));
+          if (stomp && s === 1) {
+            pitch += 1.02 * ready;
+            y += 0.077 * ready;
+          }
+          if (leap2) pitch += strike * (a ? -0.64 : 0.81);
+          break;
+        case "knee":
+          pitch = -0.47 * Math.max(0, s * (a ? -1 : 1) * walk) + 0.42 * ready;
+          if (stomp && s === 1) pitch -= 1.24 * ready;
+          if (leap2) pitch -= 0.38 * strike;
+          break;
+        case "tail":
+          yaw = 0.19 * Math.sin(t * 2.5 - a * 0.71) + 0.18 * s;
+          pitch = 0.057 * Math.cos(t * 3.1 - a * 0.55) + 0.093 * ready - 0.2 * strike;
+          break;
+        case "leg":
+          yaw = 0.19 * walk * s;
+          roll = 0.16 * s * move * Math.max(0, Math.sin(step2 + a * Math.PI + s * 1.57));
+          break;
+        case "pincer":
+          yaw = s * (0.13 * beat + 0.47 * ready - 0.26 * strike);
+          pitch = 0.35 * ready - 0.14 * strike;
+          break;
+        case "flare":
+          pitch = 0.17 * Math.sin(8 * t + a);
+          roll = s * (0.15 * Math.cos(7 * t + a * 2) + 0.14 * ready);
+          y += 0.016 * Math.sin(6 * t + a);
+          break;
+        case "fan":
+          roll = s * (0.12 * beat + 0.52 * ready - 0.21 * strike);
+          break;
+        case "orbit":
+          j.angle += dt * s * (0.31 + 0.18 * a + 0.19 * phase + 0.64 * ready + 1.5 * strike);
+          if (b.attack === "ring") j.angle += dt * s * 2 * strike;
+          roll = j.angle;
+          yaw = 0.24 * Math.sin(0.93 * t + a);
+          pitch = 0.14 * Math.cos(t + a);
+          break;
+        case "shard":
+          x += 0.022 * s * Math.sin(1.5 * t + a);
+          y += 0.028 * Math.sin(2.6 * t + a);
+          yaw = s * t;
+          roll = 0.38 * Math.sin(t + a);
+          break;
+      }
+      joint(out, 12 + 16 * i, j.parent < 0 ? -1 : 12 + 16 * j.parent, x, y, z, yaw, pitch, roll);
+    }
+  }
+};
+
+// src/gpu/boss-shapes.js
+var TAU3 = 2 * Math.PI;
+var add3 = (p, q, k = 1) => [p[0] + q[0] * k, p[1] + q[1] * k, p[2] + q[2] * k];
+var cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+var unit = (v) => {
+  const l = Math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+};
+var rgb = (n) => [n >> 16 & 255, n >> 8 & 255, n & 255];
+var sides = [-1, 1];
+var flat = [[0, 0.58], [0.18, 1], [0.68, 1], [1, 0.61]];
+var rounded = [[0, 0.24], [0.22, 0.81], [0.54, 1], [0.84, 0.74], [1, 0.24]];
+var Shape = class {
+  constructor(palette2) {
+    this.joints = [];
+    this.v = new Float32Array(4608 * 3 * 8);
+    this.u = new Uint32Array(this.v.buffer);
+    this.offset = 0;
+    this.colours = palette2.map(rgb);
+    this.light = this.colours[4].map((c) => (c / 255) ** 2);
+  }
+  joint(type, x, y, z, parent = -1, side = 0, order = 0) {
+    if (this.joints.length >= MAX_JOINTS) throw Error("Boss joint budget exceeded");
+    this.id = this.joints.length;
+    this.joints.push({ type, x, y, z, parent, side, order, angle: 0 });
+    return this.id;
+  }
+  vertex(p, n, colour) {
+    const b = this.joints[this.id], v = this.v, i = this.offset;
+    v[i] = p[0] - b.x;
+    v[i + 1] = p[1] - b.y;
+    v[i + 2] = p[2] - b.z;
+    v[i + 3] = this.id;
+    v[i + 4] = n[0];
+    v[i + 5] = n[1];
+    v[i + 6] = n[2];
+    this.u[i + 7] = colour;
+    this.offset += 8;
+  }
+  face(a, b, c, ink, glow = 0) {
+    const n = unit(cross3(add3(b, a, -1), add3(c, a, -1)));
+    const colour = this.colours[ink];
+    const k = 0.94 + 0.06 * n[1] + 0.06 * n[0];
+    const byte2 = (i) => Math.min(255, Math.round(colour[i] * k));
+    const packed = byte2(0) | byte2(1) << 8 | byte2(2) << 16 | Math.round(glow * 255) << 24;
+    this.vertex(a, n, packed);
+    this.vertex(b, n, packed);
+    this.vertex(c, n, packed);
+  }
+  // Cross sections of a carved solid, from the foot to the tip.
+  loft(a, b, rx, rz, profile, ink, glow = 0, n = 6, twist = 0) {
+    const axis = add3(b, a, -1), dir = unit(axis);
+    const x = unit(cross3(dir, Math.abs(dir[2]) < 0.9 ? [0, 0, 1] : [0, 1, 0]));
+    const z = cross3(dir, x);
+    let prev;
+    for (let j = 0; j < profile.length; j++) {
+      const [t, r] = profile[j], p = add3(a, axis, t), ring2 = [];
+      for (let i = 0; i < n; i++) {
+        const angle = TAU3 * i / n + twist * t;
+        ring2.push(add3(add3(p, x, Math.cos(angle) * r * rx), z, Math.sin(angle) * r * rz));
+      }
+      for (let i = 0; i < n; i++) {
+        const k = (i + 1) % n;
+        if (prev) {
+          this.face(prev[i], prev[k], ring2[i], ink, glow);
+          this.face(ring2[i], prev[k], ring2[k], ink, glow);
+        }
+        if (i > 0 && i < n - 1) {
+          if (!j) this.face(ring2[0], ring2[k], ring2[i], ink, glow);
+          if (j === profile.length - 1) this.face(ring2[0], ring2[i], ring2[k], ink, glow);
+        }
+      }
+      prev = ring2;
+    }
+  }
+  rock(x, y, z, w, h, d, ink, glow = 0, n = 7) {
+    this.loft([x, y - h, z], [x, y + h, z], w, d, flat, ink, glow, n, 0.44);
+  }
+  orb(x, y, z, w, h, d, ink, glow = 0, n = 8) {
+    this.loft([x, y - h, z], [x, y + h, z], w, d, rounded, ink, glow, n, 0.15);
+  }
+  rod(a, b, w, end, ink, glow = 0, n = 5) {
+    this.loft(a, b, w, w, [[0, 1], [1, end / w]], ink, glow, n);
+  }
+  // Two ridges make each blade or petal a solid with a readable side
+  // profile. Skew sweeps the tip without changing where it attaches.
+  blade(a, b, width, ink, glow = 0, skew = 0, front = [0, 0, -1]) {
+    const d = add3(b, a, -1), side = unit(cross3(front, d)), ridge = unit(cross3(d, side));
+    const mid = add3(add3(a, d, 0.42), side, skew);
+    const p = add3(mid, side, width), q = add3(mid, side, -width);
+    const u = add3(mid, ridge, 0.54 * width), v = add3(mid, ridge, -0.54 * width);
+    this.face(a, u, p, ink, glow);
+    this.face(a, p, v, ink, glow);
+    this.face(a, v, q, ink, glow);
+    this.face(a, q, u, ink, glow);
+    this.face(b, p, u, ink, glow);
+    this.face(b, v, p, ink, glow);
+    this.face(b, q, v, ink, glow);
+    this.face(b, u, q, ink, glow);
+  }
+  // Broad overlapping scales. One raised ridge catches directional light.
+  scale(a, b, width, ink, glow = 0) {
+    const d = add3(b, a, -1), side = unit(cross3([0, 0, -1], d)), ridge = unit(cross3(d, side));
+    const mid = add3(a, d, 0.55), l = add3(mid, side, width), r = add3(mid, side, -width);
+    const end = add3(a, d, 0.91), u = add3(end, side, 0.62 * width), v = add3(end, side, -0.62 * width);
+    const keel = add3(mid, ridge, width * 0.39);
+    const rim = [a, r, v, b, u, l];
+    for (let i = 0; i < 6; i++) {
+      const next = (i + 1) % 6;
+      this.face(keel, rim[i], rim[next], ink, glow);
+      this.face(mid, rim[next], rim[i], ink, glow);
+    }
+  }
+  halo(y, z, r, w, ink, glow, n = 28) {
+    let prev = [r, y, z];
+    for (let i = 1; i <= n; i++) {
+      const t = TAU3 * i / n, next = [Math.cos(t) * r, y + Math.sin(t) * r, z];
+      this.rod(prev, next, w, w, ink, glow, 4);
+      prev = next;
+    }
+  }
+  finish() {
+    if (this.offset > this.v.length) throw Error("Boss triangle budget exceeded");
+    return { vertices: this.v.subarray(0, this.offset), light: this.light, joints: this.joints };
+  }
+};
+var palettes = {
+  prairie: [
+    [2168870, 4404289, 7950925, 12090437, 16730896, 16768374],
+    [2893095, 8015413, 4349239, 13144652, 15052341, 16773041],
+    [854811, 2168879, 4531267, 11747139, 16719881, 16759625]
+  ],
+  desert: [
+    [1255219, 3495768, 12024118, 16764520, 16750625, 16772538],
+    [2496807, 6501162, 12213553, 16756040, 16737036, 16770443],
+    [1905182, 4531255, 9585705, 16234051, 16744473, 16774309]
+  ],
+  snow: [
+    [795965, 2381948, 7846351, 14873597, 4186879, 14811135],
+    [1385016, 4675193, 10137551, 15069425, 7062783, 16515071],
+    [1054519, 2963832, 5857458, 10258419, 3211218, 14090238]
+  ],
+  jungle: [
+    [1453100, 5132850, 5411401, 12240732, 7007109, 16772258],
+    [1381673, 3417921, 2646614, 15114308, 16740414, 16768928],
+    [1576490, 3743817, 8659305, 14571135, 16728469, 16768697]
+  ]
+};
+function eyes(m, y, z, gap, w, tilt = 0.018) {
+  for (const s of sides) {
+    const socket = [s * (gap - w), y - tilt, z], tip = [s * (gap + w), y + tilt, z];
+    m.blade(socket, tip, w * 0.69, 0);
+    m.blade(add3(socket, [0, 0, -w * 0.33]), add3(tip, [0, 0, -w * 0.33]), w * 0.41, 4, 0.95);
+    m.orb(s * gap, y, z - w * 0.56, w * 0.23, w * 0.22, w * 0.15, 5, 1, 5);
+  }
+}
+function buildBoss(biome, index) {
+  const m = new Shape(palettes[biome][index]);
+  if (index === 0) giant(m, biome);
+  else if (index === 1) {
+    if (biome === "desert") scorpion(m);
+    else beast(m, biome);
+  } else astral(m, biome);
+  return m.finish();
+}
+function giant(m, place) {
+  const fire = place === "prairie", ice = place === "snow", sun = place === "desert", moss = place === "jungle";
+  const trunk = m.joint("body", 0, 0.44, 0);
+  m.rock(0, 0.465, 0, 0.135, 0.131, 0.107, 0);
+  m.rock(0, 0.615, 0, 0.218, 0.168, 0.128, 1);
+  m.rock(0, 0.58, -0.101, 0.116, 0.143, 0.036, 4, 0.58);
+  for (const s of sides) {
+    m.rock(s * 0.105, 0.657, -0.086, 0.106, 0.087, 0.061, 1);
+    for (let i = 0; i < 3; i++) {
+      const y = 0.443 + i * 0.053;
+      m.blade([s * 0.016, y - 0.025, -0.143], [s * (0.12 + 0.02 * i), y + 0.046, -0.099], 0.046, 1 + i % 2);
+    }
+    m.blade([0, 0.594, -0.169], [s * 0.17, 0.683, -0.154], 0.013, fire ? 4 : 3, fire ? 0.68 : 0.08);
+  }
+  m.blade([0, 0.52, -0.164], [0, 0.665, -0.164], 0.046, 3, 0.16);
+  m.blade([0, 0.548, -0.183], [0, 0.636, -0.183], 0.025, 5, 0.94);
+  if (sun) {
+    m.halo(0.727, 0.08, 0.227, 9e-3, 3, 0.3);
+    for (let i = -7; i <= 7; i++) {
+      const t = i * 0.21;
+      m.scale(
+        [0.182 * Math.sin(t), 0.727 + 0.182 * Math.cos(t), 0.08],
+        [0.296 * Math.sin(t), 0.727 + 0.296 * Math.cos(t), 0.08],
+        0.018,
+        3,
+        0.12
+      );
+    }
+    for (const s of sides) for (let i = 0; i < 3; i++) {
+      const x = 0.026 + i * 0.045;
+      m.scale([s * x, 0.46, -0.125], [s * x * 1.5, 0.184 + 0.033 * i, -0.154], 0.039, 2 + i % 2);
+      m.blade([s * x, 0.447, -0.15], [s * x * 1.5, 0.225 + 0.033 * i, -0.169], 0.011, 0);
+    }
+  }
+  if (fire) {
+    for (const s of sides) for (let i = 0; i < 4; i++) {
+      const x = 0.076 + 0.021 * i;
+      m.blade([s * x, 0.626 + 0.012 * i, -0.153], [s * (x + 0.043), 0.639 + 0.021 * i, -0.146], 5e-3, 4, 0.84);
+    }
+  }
+  const head = m.joint("neck", 0, 0.734, -0.025, trunk);
+  m.rock(0, 0.797, -0.066, 0.102, 0.096, 0.091, 0);
+  m.rock(0, 0.832, -0.074, 0.111, 0.057, 0.094, 1);
+  m.blade([0, 0.785, -0.175], [0, 0.914, -0.09], 0.034, sun ? 3 : 2);
+  eyes(m, 0.802, -0.162, 0.048, 0.033, 0.013);
+  for (const s of sides) {
+    m.blade([s * 0.019, 0.793, -0.145], [s * 0.119, 0.854, -0.126], 0.026, 2);
+    if (sun) {
+      m.scale([s * 0.068, 0.863, -0.137], [s * 0.173, 0.68, -0.136], 0.049, 3);
+      m.scale([s * 0.095, 0.846, -0.157], [s * 0.159, 0.699, -0.15], 0.018, 0);
+      if (s === 1) m.blade([0, 0.804, -0.175], [0, 0.72, -0.201], 0.025, 3);
+    } else if (moss) {
+      const fork = [s * 0.204, 0.891, -0.032];
+      m.rod([s * 0.062, 0.822, 0], fork, 0.033, 0.022, 1);
+      m.rod(fork, [s * 0.25, 0.991, 2e-3], 0.022, 4e-3, 1);
+      m.rod(fork, [s * 0.31, 0.91, -0.019], 0.017, 5e-3, 1);
+      m.scale(fork, [s * 0.157, 0.982, -0.039], 0.034, 2);
+      m.scale(fork, [s * 0.307, 0.954, -0.052], 0.028, 3);
+      m.blade([s * 0.279, 0.904, -0.027], [s * 0.294, 0.808, -0.027], 9e-3, 2);
+    } else {
+      m.blade([s * 0.08, 0.827, -0.01], [s * 0.185, 0.962, 0.015], 0.041, ice ? 3 : 2);
+    }
+    if (ice) {
+      for (let i = 0; i < 4; i++) {
+        const x = 0.012 + i * 0.019;
+        m.blade([s * x, 0.768, -0.139], [s * x * 1.39, 0.59 + 0.032 * i, -0.194], 0.018, 2 + i % 2, 0.11);
+      }
+      m.blade([s * 0.029, 0.844, -0.06], [s * 0.068, 1.019, 0.019], 0.035, 2, 0.14);
+    }
+    if (moss) for (let k = 0; k < 3; k++) m.blade([s * (0.045 + 0.02 * k), 0.764, -0.128], [s * 0.059, 0.655 - k * 0.012, -0.16], 0.015, 2);
+  }
+  if (fire) for (let i = -2; i <= 2; i++) {
+    const z = 0.872 - 9e-3 * Math.abs(i);
+    m.blade([i * 0.029, z, -0.052], [i * 0.036 + 0.018, z + 0.128 - 0.024 * Math.abs(i), -0.018], 0.023, 4, 0.83, 0.012);
+  }
+  m.joint("jaw", 0, 0.763, -0.084, head);
+  m.rock(0, 0.748, -0.107, 0.065, 0.033, 0.052, 1);
+  for (const s of sides) {
+    const arm = m.joint("arm", s * 0.226, 0.687, 0, trunk, s);
+    m.rock(s * 0.269, 0.689, 0, 0.13, 0.115, 0.135, 1);
+    m.rod([s * 0.247, 0.645, 0], [s * 0.325, 0.49, 0], 0.074, 0.06, 0);
+    m.rock(s * 0.301, 0.555, 0, 0.074, 0.072, 0.072, 2);
+    m.blade([s * 0.19, 0.657, -0.105], [s * 0.369, 0.713, -0.103], 0.015, 4, 0.8);
+    for (let i = 0; i < (moss ? 9 : 5); i++) {
+      const k = i / (moss ? 8 : 4), x = 0.194 + k * 0.12;
+      const a = [s * x, 0.739, 0.06 - 0.13 * k];
+      const b = [s * (x + 0.04 + 0.145 * k), 0.909 - 0.14 * k + (ice && s === 1 ? 0.15 : 0), 0.056 - 0.12 * k];
+      if (sun) m.scale([s * 0.207, 0.676 - 0.017 * i, -0.12], [s * (0.459 - 0.016 * i), 0.804 - 0.043 * i, -0.081], 0.031, 2 + i % 2, 0.11);
+      else if (moss) {
+        m.scale(a, [s * (0.403 + k * 0.072), 0.816 - 0.206 * k, -0.095], 0.05, 2 + i % 2);
+        m.blade([s * (0.259 + 0.021 * i), 0.716, -0.123], [s * (0.301 + 0.019 * i), 0.594 - 0.127 * (i % 3), -0.128], 0.013, 2);
+      } else m.blade(a, b, 0.038, ice ? 3 - i % 2 : i % 2 ? 4 : 1, fire && i % 2 ? 0.79 : ice ? 0.15 : 0, s * 0.016);
+    }
+    if (fire) {
+      for (let i = 0; i < 3; i++) {
+        const x = s * (0.21 + i * 0.046);
+        m.joint("flare", x, 0.741, -0.05, arm, s, i);
+        m.blade([x, 0.74, -0.06], [x + s * 0.055, 0.951 - 0.045 * i, -0.033], 0.032, 4, 0.69, 0.019);
+        m.blade([x, 0.763, -0.079], [x + s * 0.029, 0.883 - 0.031 * i, -0.069], 0.013, 5, 0.76, -5e-3);
+      }
+    }
+    if (moss) {
+      for (let j = 0; j < 7; j++) {
+        const t = j * TAU3 / 7;
+        m.scale([s * 0.291, 0.712, -0.126], [s * 0.291 + 0.086 * Math.sin(t), 0.712 + 0.086 * Math.cos(t), -0.148], 0.032, 3);
+      }
+      m.orb(s * 0.291, 0.712, -0.141, 0.029, 0.029, 0.021, 5, 0.54, 5);
+    }
+    m.joint("forearm", s * 0.325, 0.496, 0, arm, s);
+    m.rock(s * 0.352, 0.408, -0.01, 0.106, 0.123, 0.106, 1);
+    m.rock(s * 0.356, 0.368, -0.02, 0.119, 0.03, 0.113, 4, 0.54);
+    m.rock(s * 0.367, 0.304, -0.038, 0.133, 0.105, 0.126, 0);
+    for (let k = -1; k <= 1; k++) {
+      m.rock(s * (0.363 + k * 0.065), 0.297, -0.124, 0.046, 0.072, 0.049, 1 + (k === 0 ? 1 : 0), 0, 5);
+      m.blade([s * (0.363 + k * 0.065), 0.279, -0.171], [s * (0.369 + k * 0.065), 0.331, -0.164], 8e-3, 4, 0.53);
+      if (fire) {
+        m.blade([s * (0.338 + k * 0.057), 0.255, -0.17], [s * (0.365 + k * 0.062), 0.286, -0.178], 6e-3, 4, 0.89);
+        m.blade([s * (0.408 + k * 0.06), 0.307, 0.019], [s * (0.432 + k * 0.06), 0.436, 0.019], 0.013, 4, 0.75);
+      }
+      if (ice) m.blade([s * (0.39 + k * 0.043), 0.322, -0.016], [s * (0.536 + k * 0.064), 0.62 - 0.058 * k, -0.015], 0.045, k ? 2 : 3, 0.17);
+      if (moss) m.blade([s * (0.339 + k * 0.058), 0.267, -0.137], [s * (0.34 + k * 0.054), 0.143, -0.117], 0.021, 2);
+    }
+    if (sun) for (const y of [0.361, 0.419, 0.461]) m.rock(s * 0.351, y, -0.01, 0.114, 0.014, 0.114, 3, 0.13);
+    m.rock(s * 0.265, 0.322, -0.054, 0.05, 0.063, 0.06, 2, 0, 5);
+    const leg = m.joint("hip", s * 0.086, 0.4, 0, trunk, s);
+    m.rock(s * 0.111, 0.318, 0, 0.09, 0.104, 0.092, 1);
+    m.joint("knee", s * 0.126, 0.234, 0, leg, s);
+    m.rock(s * 0.129, 0.219, -0.014, 0.088, 0.068, 0.091, 2);
+    m.rod([s * 0.128, 0.18, 0.01], [s * 0.146, 0.072, 0], 0.077, 0.091, 0);
+    m.rock(s * 0.14, 0.125, -0.039, 0.071, 0.073, 0.066, 1);
+    m.rock(s * 0.148, 0.059, -0.035, 0.115, 0.059, 0.144, 1);
+    m.blade([s * 0.121, 0.182, -0.098], [s * 0.144, 0.263, -0.09], 0.017, 4, 0.65);
+    for (let i = 0; i < 3; i++) {
+      const x = s * (0.455 + 0.034 * (i % 2)), y = 0.53 + i * 0.128;
+      m.joint("shard", x, y, 0, trunk, s, 2 * i + s);
+      m.rock(x, y, 0, 0.027, 0.033, 0.031, 1, 0, 5);
+      m.blade([x, y - 0.027, -0.017], [x, y + 0.028, -0.027], 9e-3, 4, 0.85);
+    }
+  }
+}
+function antlers(m, s) {
+  const limb3 = [[0.06, 0.716, -0.331], [0.138, 0.768, -0.311], [0.26, 0.829, -0.245], [0.28, 0.915, -0.176], [0.251, 0.99, -0.109]];
+  for (let i = 1; i < limb3.length; i++) {
+    const a = limb3[i - 1], b = limb3[i];
+    m.rod([a[0] * s, a[1], a[2]], [b[0] * s, b[1], b[2]], 0.033 - 58e-4 * i, 0.028 - 6e-3 * i, 3, 0.06);
+    const x = s * (b[0] - 0.043), y = b[1] + 0.072, z = b[2] - 0.058;
+    if (i < 4) {
+      m.rod([s * b[0], b[1], b[2]], [x, y, z], 0.014, 5e-3, 3);
+      m.blade([x, y - 6e-3, z], [x + 3e-3, y + 0.037, z - 0.014], 9e-3, 5, 0.6);
+      m.blade([s * b[0], b[1], b[2]], [s * (b[0] + 0.075), b[1] + 0.061, b[2] - 0.037], 0.016, 2);
+    }
+  }
+}
+function beast(m, place) {
+  const hart = place === "prairie", wolf = place === "snow";
+  const y = hart ? 0.398 : 0.417, headY = hart ? 0.68 : 0.633;
+  const body = m.joint("body", 0, y, 0);
+  m.orb(0, y + 0.02, 0, 0.158, 0.145, 0.312, 1);
+  m.orb(0, y + 0.052, -0.167, 0.177, 0.173, 0.172, hart ? 1 : 2);
+  m.orb(0, y, 0.205, 0.147, 0.128, 0.142, 1);
+  m.loft([0, y + 5e-3, -0.185], [0, headY, -0.338], 0.124, 0.119, [[0, 1], [0.38, 1.2], [1, 0.71]], 1);
+  for (const s of sides) {
+    for (let i = 0; i < 6; i++) {
+      const z = -0.255 + 0.089 * i;
+      m.blade(
+        [s * 0.084, y + 0.172, z],
+        [s * (0.2 - i * 6e-3), y - 0.033, z + 0.095],
+        0.058,
+        hart ? 2 : wolf ? 2 + i % 2 : 1,
+        0,
+        -0.024,
+        [s, 0, 0]
+      );
+      if (wolf || hart) {
+        m.blade(
+          [s * 0.08, y + 0.135, z],
+          [s * 0.154, y + 0.22 + 0.029 * Math.sin(i), z + 0.116],
+          0.035,
+          hart ? 2 : 3,
+          0.08,
+          0,
+          [s, 0, 0]
+        );
+        m.blade([s * 0.155, y + 0.025, z], [s * 0.165, y + 0.104, z + 0.045], 0.018, hart ? 3 : 1, 0.16, 0, [s, 0, 0]);
+      } else {
+        for (let k = 0; k < 3; k++) {
+          const a = [s * (0.171 + 0.017 * (1 - k)), y + 0.123 - 0.049 * k, z + 0.023 * k];
+          m.blade(a, add3(a, [0, 0.021, 0.029]), 9e-3, 3, 0.23, 0, [s, 0, 0]);
+        }
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      m.blade(
+        [s * (0.025 + i * 0.022), y + 0.163, -0.299],
+        [s * (0.061 + i * 0.032), y - 0.034 + 0.026 * i, -0.343],
+        0.032,
+        hart ? 2 + i % 2 : wolf ? 3 : 2
+      );
+    }
+    for (const back of [0, 1]) {
+      const z = back ? 0.19 : -0.186, hip = m.joint("hip", s * 0.1, y, z, body, s, back);
+      m.orb(s * 0.115, y - 0.033, z, 0.084, 0.142, 0.105, 1);
+      const kneeZ = z + (back ? 0.047 : -0.022);
+      m.rod([s * 0.113, y - 0.044, z], [s * 0.116, 0.2, kneeZ], 0.064, 0.038, 1);
+      m.joint("knee", s * 0.116, 0.2, kneeZ, hip, s, back);
+      m.rod([s * 0.116, 0.202, kneeZ], [s * 0.12, 0.073, z + 6e-3], 0.035, hart ? 0.018 : 0.032, 0);
+      m.rod([s * 0.12, 0.106, z + 0.012], [s * 0.12, 0.084, z + 9e-3], 0.038, 0.034, 3, 0.22);
+      m.rock(s * 0.12, 0.044, z - 0.024, hart ? 0.038 : 0.059, 0.044, hart ? 0.061 : 0.086, 0, 0, 6);
+      if (!hart) for (let k = -1; k <= 1; k++) m.blade([s * 0.12 + k * 0.028, 0.049, z - 0.063], [s * 0.12 + k * 0.028, 0.011, z - 0.14], 0.012, 3, 0, 0, [0, 1, 0]);
+    }
+  }
+  const skull = m.joint("neck", 0, headY - 0.046, -0.306, body);
+  m.orb(0, headY, -0.355, 0.117, 0.11, 0.118, 1);
+  m.rock(0, headY - 0.04, -0.452, 0.073, 0.065, hart ? 0.109 : 0.089, hart ? 1 : 2);
+  m.rock(0, headY - 0.036, hart ? -0.552 : -0.529, 0.055, 0.033, 0.037, 0);
+  eyes(m, headY + 9e-3, -0.453, 0.062, 0.032, 0.012);
+  for (const s of sides) {
+    m.blade([s * 0.061, headY + 0.052, -0.318], [s * (hart ? 0.208 : 0.128), headY + (hart ? 0.092 : wolf ? 0.208 : 0.117), -0.277], 0.047, 0);
+    m.blade([s * 0.073, headY + 0.076, -0.345], [s * (hart ? 0.193 : 0.116), headY + (hart ? 0.082 : wolf ? 0.17 : 0.108), -0.31], 0.023, 3, 0.14);
+    m.blade([s * 0.027, headY + 0.011, -0.446], [s * 0.119, headY + 0.075, -0.408], 0.021, 3);
+    if (hart) {
+      antlers(m, s);
+      m.blade([s * 0.018, 0.752, -0.423], [s * 0.083, 0.823, -0.368], 0.022, 2);
+      m.blade([s * 0.067, 0.613, -0.432], [s * 0.088, 0.582, -0.443], 8e-3, 4, 0.58);
+    } else {
+      for (let k = 0; k < 4; k++) m.blade(
+        [s * 0.082, headY + 0.04 - 0.026 * k, -0.398],
+        [s * (0.187 - 9e-3 * k), headY - 0.038 - 0.038 * k, -0.286],
+        0.032,
+        wolf ? 3 - k % 2 : 2
+      );
+      m.rod([s * 0.049, headY - 0.064, -0.498], [s * 0.054, headY - (wolf ? 0.138 : 0.208), -0.536], 0.019, 3e-3, 5, 0.12);
+      if (!wolf) m.blade([s * 0.052, headY + 0.043, -0.362], [s * 0.087, headY + 0.212, -0.25], 0.032, 4, 0.25);
+    }
+  }
+  m.blade([0, headY + 0.015, -0.467], [0, headY + 0.112, -0.385], 0.024, 4, 0.83);
+  m.joint("jaw", 0, headY - 0.055, -0.402, skull);
+  m.rock(0, headY - 0.084, -0.462, 0.057, 0.025, 0.078, 0);
+  let tail2 = body;
+  const n = hart ? 1 : wolf ? 4 : 6;
+  for (let i = 0; i < n; i++) {
+    const z = 0.28 + 0.098 * i, h = y + 0.055 + (hart ? 7e-3 : wolf ? -0.036 : 0.04) * i;
+    tail2 = m.joint("tail", 0, h, z, tail2, 1, i);
+    const r = hart ? 0.046 : wolf ? 0.075 - 9e-3 * i : 0.023;
+    if (!hart && !wolf) {
+      m.rod([0, h, z], [0, h + 0.04, z + 0.098], 0.026, 0.022, 1);
+      m.rock(0, h + 0.04, z + 0.098, r, r, r, i === n - 1 ? 3 : 1, 0, 5);
+    } else m.orb(0, h, z + 0.043, r, r, 0.102, i === n - 1 ? 3 : 1);
+    if (wolf) m.blade([0, h, z], [0, h - 0.105, z + 0.113], 0.046, 2, 0, 0, [1, 0, 0]);
+  }
+}
+function scorpion(m) {
+  const body = m.joint("body", 0, 0.25, 0);
+  for (let i = 0; i < 5; i++) {
+    const z = -0.283 + 0.132 * i;
+    m.rock(0, 0.255, z, 0.204 - 0.013 * i, 0.124 - 6e-3 * i, 0.122, 1 + i % 2);
+    m.blade([0, 0.329, z - 0.052], [0, 0.44 - i * 0.01, z + 0.075], 0.046, 3, 0.18);
+    for (const s of sides) m.blade([s * 0.186, 0.261, z], [s * 0.204, 0.39, z + 0.087], 0.029, 2);
+  }
+  eyes(m, 0.291, -0.387, 0.078, 0.046);
+  for (const s of sides) {
+    for (let i = 0; i < 4; i++) {
+      const z = -0.184 + 0.104 * i;
+      m.joint("leg", s * 0.126, 0.24, z, body, s, i);
+      const a = [s * 0.13, 0.24, z], b = [s * (0.366 + 0.032 * Math.sin(i)), 0.312, z + z * 0.31];
+      const c = [s * (0.47 + 0.042 * Math.sin(i)), 0.027, z + z * 0.93];
+      m.rod(a, b, 0.047, 0.032, 1);
+      m.rock(...b, 0.044, 0.042, 0.044, 3, 0, 5);
+      m.rod(b, c, 0.043, 6e-3, 0);
+      m.blade(b, [c[0], 2e-3, c[2]], 0.025, 2);
+    }
+    m.joint("pincer", s * 0.163, 0.27, -0.273, body, s);
+    m.rod([s * 0.16, 0.26, -0.26], [s * 0.361, 0.21, -0.414], 0.054, 0.081, 1);
+    m.rock(s * 0.365, 0.263, -0.454, 0.121, 0.109, 0.146, 2);
+    for (const k of sides) {
+      const x = s * (0.365 + k * 0.069), b = [x + s * k * 0.042, 0.31 + 0.068 * k, -0.644];
+      m.rod([x, 0.263, -0.482], b, 0.058, 0.041, 1);
+      m.blade(b, [s * (0.365 + k * 0.028), 0.298 + 0.026 * k, -0.747], 0.029, 3, 0.12, 0, [0, 1, 0]);
+      m.rod([x, 0.306, -0.547], [b[0], 0.317, -0.64], 0.011, 8e-3, 4, 0.7);
+    }
+  }
+  const arch = [[0.261, 0.251], [0.347, 0.426], [0.534, 0.508], [0.721, 0.488], [0.864, 0.353], [0.892, 0.178], [0.843, 0.046]];
+  let parent = body;
+  for (let i = 1; i < arch.length; i++) {
+    const a = [0, ...arch[i - 1]], b = [0, ...arch[i]];
+    parent = m.joint("tail", ...a, parent, 0, i);
+    m.rod(a, b, 0.086 - 5e-3 * i, 0.066 - 5e-3 * i, 0);
+    m.rock(...b, 0.077, 0.078, 0.087, 1 + i % 2);
+    m.rock(...add3(a, add3(b, a, -1), 0.38), 0.065, 0.066, 0.063, 4, 0.52, 6);
+  }
+  m.blade([0, 0.843, 0.046], [0, 0.582, -0.044], 0.069, 3, 0.3);
+  m.blade([0, 0.812, -0.013], [0, 0.599, -0.058], 0.031, 5, 0.81);
+}
+function astral(m, place) {
+  const sun = place === "desert", ice = place === "snow", bloom = place === "jungle";
+  const y = ice ? 0.567 : 0.5, body = m.joint("body", 0, y, 0);
+  const xy = (t, r, z) => [Math.sin(t) * r, y + Math.cos(t) * r, z];
+  m.orb(0, y, 0, 0.196, 0.197, 0.17, 0, 0, 11);
+  m.halo(y, -0.041, 0.191, 0.012, 4, 0.83);
+  for (const s of sides) {
+    m.blade([s * 7e-3, y - 0.055, -0.17], [s * 0.167, y + 0.112, -0.106], 0.065, 1);
+    m.blade([s * 0.026, y - 0.132, -0.111], [s * 0.181, y + 9e-3, -0.092], 0.042, 2);
+    m.blade([s * 0.025, y - 0.074, -0.154], [s * 0.139, y - 0.028, -0.14], 8e-3, 4, 0.63);
+    if (ice) {
+      m.joint("fan", s * 0.148, y, 0, body, s);
+      for (let k = 0; k < 5; k++) {
+        m.blade([s * 0.153, y - 0.042 * k, -0.023], [s * (0.346 - 0.053 * k), 0.214 - 0.047 * k, 0.114], 0.046, 2 + k % 2, 0.16, 0.055 * s);
+      }
+      m.id = body;
+    }
+  }
+  eyes(m, y - 8e-3, -0.188, 0.081, 0.063, 0.027);
+  m.blade([0, y + 0.019, -0.18], [0, y + 0.158, -0.118], 0.024, 3);
+  m.blade([0, y + 0.044, -0.19], [0, y + 0.128, -0.15], 0.012, 4, 0.92);
+  const count = sun ? 12 : ice ? 6 : bloom ? 7 : 8;
+  for (let k = 0; k < 2; k++) {
+    m.joint("orbit", 0, y, 0, body, k ? 1 : -1, k);
+    const z = k ? 0.056 : -9e-3;
+    if (sun || k === 1) m.halo(y, z, k ? 0.32 : 0.254, k ? 5e-3 : 9e-3, 3, k ? 0.25 : 0.53);
+    for (let i = 0; i < count; i++) {
+      const t = (i + 0.5 * k) * TAU3 / count;
+      const r = (k ? 0.352 : ice ? 0.421 : 0.491) * (i % 2 === 0 ? 1 : 0.89);
+      const end = t + (bloom ? 0.29 : sun ? 0.02 : 0.16) * (k ? -1 : 1);
+      const w = bloom ? 0.117 : sun ? 0.041 : ice ? 0.066 : 0.062;
+      if (bloom) {
+        m.scale(xy(t, 0.145, z), xy(end, r, z + 0.08), w, k ? 2 : 3);
+        m.scale(xy(t, 0.189, z - 0.036), xy(end, r * 0.899, z + 0.038), w * 0.68, k ? 1 : 2);
+      } else {
+        m.blade(xy(t, 0.145, z), xy(end, r, z), w, k ? 2 : sun ? 3 : 1, k ? 0.09 : 0, w * 0.58);
+        m.blade(xy(t, 0.189, z - 0.036), xy(end, r * 0.969, z - 0.012), w * 0.33, k ? 1 : 2, 0, w * 0.45);
+      }
+      m.blade(xy(t, 0.193, z - 0.054), xy(end, r * 0.88, z - 0.019), w * 0.087, 4, 0.76, bloom ? 0 : w * 0.41);
+      if (!k) m.blade(xy(t + 0.21, 0.169, z + 0.052), xy(end + 0.131, r * 0.78, z + 0.079), w * 0.42, 2, 0.09);
+      if (ice) for (const s of sides) m.blade(xy(t, 0.29, z), xy(t + s * 0.214, 0.37, z), 0.019, 4, 0.41);
+    }
+  }
+  if (ice) for (let i = -3; i <= 3; i++) {
+    m.blade([i * 0.032, 0.442, 0.052], [i * 0.061, 0.016 + 0.042 * Math.abs(i), 0.036], 0.036, 2, 0.24, 0.025);
+    m.blade([i * 0.032, 0.36, 0.03], [i * 0.06, 0.044 + 0.042 * Math.abs(i), 0.018], 8e-3, 4, 0.56, 0.019);
+  }
+  const belt = m.joint("orbit", 0, y, 0, body, 1, 2);
+  for (let i = 0; i < 11; i++) {
+    const p = xy((i + 0.17) * TAU3 / 11, 0.36 + 0.09 * (i % 3) * 0.5, i % 2 ? 0.08 : -0.096);
+    m.joint("shard", ...p, belt, i % 2 ? -1 : 1, i);
+    if (!sun) m.rock(...p, 0.022, 0.036, 0.026, 1, 0, 5);
+    else m.scale(add3(p, [0, -0.035, 0]), add3(p, [0, 0.035, 0]), 0.018, 3, 0.16);
+    m.blade(add3(p, [0, -0.032, -0.018]), add3(p, [0, 0.035, -0.022]), 8e-3, 4, 0.89);
+  }
+}
+
+// src/gpu/wgsl/boss.js
+var BOSS = (
+  /* wgsl */
+  `
+${FRAME}
+${SKY}
+struct BossUniforms {
+  root: vec4f, light: vec4f, state: vec4f,
+  pose: array<mat4x4f,${MAX_JOINTS}>,
+}
+@group(1) @binding(0) var<uniform> B: BossUniforms;
+struct BossVertex {
+  @builtin(position) pos: vec4f,
+  @location(0) world: vec3f,
+  @location(1) normal: vec3f,
+  @location(2) paint: vec4f,
+}
+@vertex fn vs(@location(0) p:vec4f,@location(1) n:vec3f,@location(2) ink:vec4f)->BossVertex{
+  var o:BossVertex;
+  let bone=B.pose[u32(p.w)];
+  let local=(bone*vec4f(p.xyz,1.)).xyz;
+  o.world=B.root.xyz+local*B.root.w;
+  o.pos=toClipWhole(o.world,B.root.xyz);
+  o.normal=(bone*vec4f(n,0.)).xyz;
+  o.paint=vec4f(ink.rgb*ink.rgb,ink.a);
+  return o;
+}
+@fragment fn fs(v:BossVertex)->@location(0) vec4f{
+  let delta=F.cam.xyz-v.world;
+  let dist=max(length(delta),.001);
+  let view=delta/dist;
+  let n=v.normal;
+  let lit=F.sunColor.rgb*F.sunColor.a;
+  let sun=clamp(.18+.82*dot(n,F.sunDir.xyz),0.,1.);
+  let facet=max(0.,dot(n,normalize(view+F.sunDir.xyz+vec3f(.0001))));
+  let shine=facet*facet*facet*facet;
+  let rim=1.-clamp(dot(n,view),0.,1.);
+  let bounce=mix(vec3f(.079,.062,.055),F.skyTop.rgb*.67,.5+.5*n.y);
+  let pulse=B.light.w*(.96+.04*sin(7.*B.state.z+4.*v.world.y));
+  let paint=v.paint.rgb;
+  var c=paint*(bounce+lit*sun)+lit*shine*shine*shine*.13;
+  ${lantern ? "c=localLit(c,paint,localSkyAt(v.world.xz),n.y);" : ""}
+  c+=sunLamp(v.world,n,paint,false);
+  // Narrow, luminous silhouettes remain legible against night and storms.
+  c+=pulse*(B.light.rgb*(.024+.067*B.state.y+.21*rim*rim*rim)+v.paint.a*(paint*2.8+B.light.rgb*.44));
+  c+=B.state.x*(vec3f(.62,.29,.14)+paint);
+  return vec4f(airBetween(c,v.world,view,dist),1.);
+}
+`
+);
+
+// src/gpu/boss.js
+var BossDraw = class {
+  constructor(engine2) {
+    this.engine = engine2;
+    this.pose = new BossPose();
+    this.visible = false;
+  }
+  async load(format, depth) {
+    const { device, lFrame } = this.engine;
+    const uniforms = layout(device, "boss pose", [L.ubo(0, "vf")]);
+    this.pipeline = await renderPipeline(device, "biome guardian", [lFrame, uniforms], BOSS, {
+      buffers: [{ arrayStride: 32, attributes: [
+        { shaderLocation: 0, offset: 0, format: "float32x4" },
+        { shaderLocation: 1, offset: 16, format: "float32x3" },
+        { shaderLocation: 2, offset: 28, format: "unorm8x4" }
+      ] }],
+      targets: [{ format }],
+      depth,
+      cullMode: "back"
+    });
+    this.uniforms = uniforms;
+  }
+  _select(b) {
+    const { device } = this.engine;
+    if (!this.ubo) {
+      this.ubo = uniformBuffer(device, "guardian pose", POSE_FLOATS);
+      this.group = bindGroup(device, "guardian", this.uniforms, [this.ubo]);
+      this.shadow = new Float32Array(8);
+      this.shadowBuffer = device.createBuffer({
+        label: "guardian shadow",
+        size: 32,
+        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
+      });
+    }
+    this.mesh?.destroy();
+    const { vertices, joints: joints2, light } = buildBoss(b.biome, b.index);
+    this.rig = { joints: joints2, light, biome: b.biome, index: b.index };
+    this.mesh = device.createBuffer({
+      label: b.id,
+      size: vertices.byteLength,
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
+    });
+    device.queue.writeBuffer(this.mesh, 0, vertices);
+    this.count = vertices.length / 8;
+    this.pose.time = this.pose.step = 0;
+  }
+  prepare(encounters2, cam, dt) {
+    this.visible = false;
+    const b = encounters2?.boss;
+    if (!b || !encounters2.active) return;
+    const h = b.height;
+    if ((b.x - cam.x) * cam.dx + (b.y + 0.5 * h - cam.y) * cam.dy + (b.z - cam.z) * cam.dz < -1.6 * h) return;
+    if (this.rig?.biome !== b.biome || this.rig?.index !== b.index) this._select(b);
+    const queue = this.engine.device.queue;
+    this.pose.write(this.ubo.data, this.rig, b, dt);
+    queue.writeBuffer(this.ubo, 0, this.ubo.data);
+    const v = this.shadow;
+    v[0] = b.x;
+    v[1] = b.z;
+    v[2] = h * 0.77;
+    v[3] = b.yaw;
+    v[4] = b.index === 1 ? h * 0.49 : h * 0.28;
+    v[5] = h * 0.29;
+    v[6] = b.index === 2 ? 0.17 : 0.4;
+    v[7] = 0;
+    queue.writeBuffer(this.shadowBuffer, 0, v);
+    this.visible = true;
+  }
+  draw(pass, c) {
+    if (!this.visible) return;
+    pass.setPipeline(this.pipeline);
+    pass.setBindGroup(1, this.group);
+    pass.setVertexBuffer(0, this.mesh);
+    pass.draw(this.count);
+    c.draws++;
+    c.tris += this.count / 3;
+  }
+  drawShadow(pass, c) {
+    if (!this.visible) return;
+    const folk2 = this.engine.folk;
+    pass.setPipeline(folk2.pShadows);
+    pass.setBindGroup(1, folk2._group());
+    pass.setVertexBuffer(0, this.shadowBuffer);
+    pass.draw(108);
+    c.draws++;
+    c.tris += 36;
+  }
+  destroy() {
+    this.mesh?.destroy();
+    this.ubo?.destroy();
+    this.shadowBuffer?.destroy();
+    this.visible = false;
+    this.rig = this.mesh = this.ubo = this.group = this.shadowBuffer = null;
+  }
+};
+
+// src/game/keep.js
+var MAX_STONES = 176;
+var N2 = 14;
+var R = 2.42;
+var H = 0.84;
+var TAU4 = 2 * Math.PI;
+var clamp9 = (x, a, b) => Math.max(a, Math.min(b, x));
+var Keep = class {
+  constructor() {
+    this.blocks = Array.from({ length: MAX_STONES }, () => ({}));
+    this.pile = new Float32Array(32 * 32);
+    this.reset();
+  }
+  reset() {
+    this.n = this.bound = this.age = this.moving = this.courses = 0;
+    this.pile.fill(0);
+  }
+  raise(map2, x, z, angle) {
+    this.reset();
+    this.x = x;
+    this.z = z;
+    this.y = map2.solidAt(x, z);
+    this.courses = 12;
+    for (let j = 0; j < 12; j++) {
+      const band = j === 0 || j === 8 || j === 10;
+      for (let i = 0; i < N2; i++) {
+        if (j === 11 && i % 2) continue;
+        if ((j === 5 || j === 6 || j === 9) && (i === 0 || i === 7)) continue;
+        const a = angle + (i + (j % 2 && j < 10 ? 0.5 : 0)) * TAU4 / N2;
+        const b = this.blocks[this.n++];
+        b.x = x + Math.sin(a) * R;
+        b.z = z + Math.cos(a) * R;
+        b.y = this.y + (j + 0.5) * H;
+        b.row = j;
+        b.yaw = a;
+        b.pitch = 0;
+        b.vx = b.vy = b.vz = b.spin = 0;
+        b.state = 0;
+        b.delay = 0;
+        b.w = band ? 1.25 : 1.11;
+        b.h = H - 0.024;
+        b.d = band ? 1.04 : 0.68;
+        b.tint = band ? -0.15 : 0.72 + 0.26 * (0.5 + 0.5 * Math.sin(i * 23.5 + j * 74.3));
+        if (j === 0) {
+          const foot = Math.min(this.y, map2.solidAt(b.x, b.z)) - 0.24;
+          b.h += this.y - foot;
+          b.y -= (this.y - foot) * 0.5;
+        }
+      }
+    }
+    this.bound = this.n;
+  }
+  shift(dx, dz) {
+    if (!this.n) return;
+    this.x -= dx;
+    this.z -= dz;
+    for (let i = 0; i < this.n; i++) {
+      const b = this.blocks[i];
+      b.x -= dx;
+      b.z -= dz;
+    }
+  }
+  // Test the original masonry cylinder, not the surrounding air.
+  ray(cam, limit2) {
+    if (!this.bound) return 0;
+    const x = cam.x - this.x, z = cam.z - this.z, a = cam.dx ** 2 + cam.dz ** 2;
+    const h = x * cam.dx + z * cam.dz, d = h * h - a * (x * x + z * z - 8.41);
+    if (d < 0 || a < 1e-5) return 0;
+    const near = Math.max(0.2, (-h - Math.sqrt(d)) / a), far = Math.min(limit2, (-h + Math.sqrt(d)) / a);
+    const top = this.y + this.courses * H;
+    const t = cam.dy < 0 ? Math.max(near, (top - cam.y) / cam.dy) : near;
+    const y = cam.y + t * cam.dy;
+    return t <= far && y >= this.y - 0.35 && y <= top + 0.01 ? t : 0;
+  }
+  breakAt(x, y, z, r, blade2 = false) {
+    if (!this.n) return 0;
+    const row = clamp9(Math.floor((y - this.y) / H), 0, 11);
+    const hits = this.bound && Math.hypot(this.x - x, this.z - z) <= r + 2.9 && y < this.y + this.courses * H + r && y >= this.y - r;
+    const bottom = blade2 ? row : clamp9(Math.floor((y - this.y - r) / H), 0, 11);
+    let count = 0;
+    for (let i = 0; i < this.n; i++) {
+      const b = this.blocks[i], whole = b.state === 0;
+      const dx = b.x - x, dz = b.z - z, dist = Math.hypot(dx, dz, b.y - y);
+      if (whole ? !hits || b.row < bottom : dist > r + 1) continue;
+      if (whole) this.bound--;
+      const k = i * 0.618034 % 1, force = blade2 ? 1.7 : 2 + 13 * Math.max(0, 1 - dist / (r + 3));
+      b.vx = dx * force / Math.max(1, dist) + Math.sin(i * 7.5) * 1.7;
+      b.vz = dz * force / Math.max(1, dist) + Math.cos(i * 2.4) * 1.7;
+      b.vy = (0.35 + 0.85 * k) * force;
+      b.spin = (k - 0.5) * force;
+      b.delay = whole ? (b.row - bottom) * (blade2 ? 0.047 : 0.021) : 0;
+      b.state = 1;
+      count++;
+    }
+    if (hits) this.courses = Math.min(this.courses, bottom);
+    if (count) {
+      this.moving = 1;
+      this.pile.fill(0);
+    }
+    return count;
+  }
+  step(dt, map2, loop, player2, powers2) {
+    if (!this.n) return;
+    this.age += dt;
+    const dx = player2.x - this.x, dz = player2.z - this.z, d = Math.hypot(dx, dz);
+    if (d > 280) {
+      this.reset();
+      return;
+    }
+    if (this.bound && d < 3.26 && player2.y < this.y + this.courses * H && player2.y > this.y - 2) {
+      player2.x = this.x + (d ? dx / d : 1) * 3.26;
+      player2.z = this.z + (d ? dz / d : 0) * 3.26;
+    }
+    if (this.bound === this.n) return;
+    if (!this.moving && !loop.life) {
+      let disturbed = false;
+      if (powers2?.b) {
+        for (let j = 3; j < 96; j += 12) if (powers2.b[j] === 4 || powers2.b[j] === 1) {
+          disturbed = true;
+          break;
+        }
+      }
+      if (!disturbed) return;
+    }
+    this.moving = 0;
+    for (let i = 0; i < this.n; i++) {
+      const b = this.blocks[i];
+      if (!b.state) continue;
+      if (loop.life > 0 && Math.abs(b.y - loop.y) < 1.1 && (b.x - loop.x) ** 2 + (b.z - loop.z) ** 2 < loop.r * loop.r && b.vy <= 0) {
+        b.y = loop.top;
+        b.vy = Math.max(-26, b.vy);
+        b.spin += 0.4;
+        b.state = 1;
+      }
+      const field = powers2?.b;
+      if (field) for (let j = 0; j < 96; j += 12) {
+        const kind = field[j + 3];
+        if (kind !== 4 && kind !== 1) continue;
+        const x = field[j] - b.x, z = field[j + 1] - b.z, r = field[j + 2], s = Math.hypot(x, z);
+        if (s >= r || r <= 0) continue;
+        const f = dt * (1 - s / r) * Math.min(38, Math.abs(field[j + 6]));
+        if (kind === 4 && field[j + 7] === 2) {
+          b.vx += x * f * 0.34;
+          b.vz += z * f * 0.34;
+          b.vy += f * (1 + clamp9((field[j + 10] + 3 - b.y) * 0.32, -2, 2));
+          b.state = 1;
+        } else if (kind === 1 && f > dt * 13) {
+          b.vx += f * (field[j + 7] === 1 ? z / (s || 1) : field[j + 4]);
+          b.vz += f * (field[j + 7] === 1 ? -x / (s || 1) : field[j + 5]);
+          b.state = 1;
+        }
+      }
+      if (b.state !== 1) continue;
+      this.moving++;
+      if ((b.delay -= dt) > 0) continue;
+      b.vy -= 16 * dt;
+      b.x += b.vx * dt;
+      b.z += b.vz * dt;
+      b.y += b.vy * dt;
+      b.pitch += dt * b.spin;
+      b.yaw += dt * b.spin * 0.43;
+      const cx = Math.floor(b.x - this.x + 16), cz = Math.floor(b.z - this.z + 16);
+      const cell = cx < 0 || cz < 0 || cx >= 32 || cz >= 32 ? -1 : cz * 32 + cx;
+      const floor2 = map2.solidAt(b.x, b.z) + b.h * 0.48 + (cell >= 0 ? this.pile[cell] : 0);
+      if (b.y < floor2 && b.vy < 0) {
+        b.y = floor2;
+        b.vx *= 0.6;
+        b.vz *= 0.6;
+        b.spin *= 0.58;
+        b.vy *= -0.26;
+        if (b.vy < 0.7 && Math.abs(b.vx) + Math.abs(b.vz) < 1.4) {
+          b.state = 2;
+          b.vy = b.vx = b.vz = 0;
+          if (cell >= 0) this.pile[cell] = Math.min(2.4, this.pile[cell] + 0.42);
+        }
+      }
+    }
+  }
+};
+
+// src/gpu/arcana.js
+var STONE_START = 40;
+var VECTORS = STONE_START + MAX_STONES * 3;
+var COMMON = FRAME + /*wgsl*/
+`
+struct Book { rows: array<vec4f, ${VECTORS}> }
+@group(1) @binding(0) var<uniform> book:Book;
+fn quadCorner(k:u32)->vec2f{
+  return vec2f(select(-1.,1.,k==1u||k==4u||k==5u),select(-1.,1.,k==2u||k==3u||k==5u));
+}
+`;
+var BLOCK = COMMON + /*wgsl*/
+`
+struct Out { @builtin(position) p:vec4f, @location(0) normal:vec3f,
+  @location(1) uv:vec2f, @location(2) ink:vec2f }
+fn turn(v:vec3f,a:vec2f,b:vec2f)->vec3f{
+  let w=vec3f(v.x,v.y*a.y-v.z*a.x,v.y*a.x+v.z*a.y);
+  return vec3f(w.x*b.y+w.z*b.x,w.y,w.z*b.y-w.x*b.x);
+}
+@vertex fn vs(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out{
+  let k=${STONE_START}u+ii*3u;
+  let p=book.rows[k];let extent=book.rows[k+1u];let spin=book.rows[k+2u];
+  let uv=quadCorner(vi%6u);let axis=vi/12u;let face=select(-1.,1.,vi%12u>=6u);
+  var n=vec3f(0,0,face);var plane=vec3f(uv,face);
+  if(axis==1u){n=n.zxy;plane=plane.zxy;}else if(axis==2u){n=n.yzx;plane=plane.yzx;}
+  var o:Out;
+  o.p=toClipWhole(p.xyz+turn(.5*plane*extent.xyz,spin.xy,spin.zw),p.xyz);
+  o.uv=uv;o.normal=turn(n,spin.xy,spin.zw);o.ink=vec2f(p.w,extent.w);return o;
+}
+@fragment fn fs(o:Out)->@location(0) vec4f{
+  let rim=1.-max(abs(o.uv.x),abs(o.uv.y));
+  let grain=fract(52.982*fract(dot(o.uv,vec2f(3.04,8.702))));
+  let iron=o.ink.x<0.;
+  let stone=select(vec3f(.44,.35,.26)*o.ink.x,vec3f(.145,.125,.104),iron);
+  let key=clamp(dot(o.normal,F.sunDir.xyz),0.,1.);
+  let sky=vec3f(.115)+F.skyTop.rgb*(.48+.26*o.normal.y);
+  let light=sky+F.sunColor.rgb*(.86*F.sunColor.a*key);
+  let seam=select(0.,1.,iron&&abs(o.uv.y)<.075);
+  let col=stone*light*(.68+.34*smoothstep(.0,.088,rim)+.08*grain);
+  return vec4f(col+vec3f(1.,.42,.068)*(.58*seam+o.ink.y*.15),1.);
+}
+`;
+var SEALS = COMMON + /*wgsl*/
+`
+struct Out { @builtin(position) p:vec4f,@location(0) uv:vec2f,@location(1) @interpolate(flat) runeInfo:vec4f }
+@vertex fn vs(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out{
+  let p=book.rows[ii*2u];let q=book.rows[ii*2u+1u];
+  let uv=quadCorner(vi);
+  let view=normalize(F.cam.xyz-p.xyz+vec3f(.0001,0,0));
+  let side=normalize(vec3f(view.z,0,-view.x)+vec3f(.00001,0,0));
+  let lift=cross(view,side);
+  let ofs=select(uv.x*side+uv.y*lift,vec3f(uv.x,0,uv.y),q.w>.5);
+  var o:Out;o.uv=uv;o.runeInfo=q;o.p=toClipWhole(p.xyz+ofs*p.w,p.xyz);return o;
+}
+fn stroke(d:f32,w:f32)->f32{return 1.-smoothstep(w*.32,w,abs(d));}
+@fragment fn fs(o:Out)->@location(0) vec4f{
+  let r=length(o.uv);
+  let w=clamp(fwidth(r),.006,.055);
+  if(r>=1.){discard;}
+  let mode=o.runeInfo.x;let t=F.cam.w;
+  let a=atan2(o.uv.y,o.uv.x+.000001);
+  let tint=select(select(vec3f(1.,.46,.09),vec3f(.19,.7,1.),o.runeInfo.y>.5),vec3f(1.,.105,.035),o.runeInfo.y>1.5);
+  var col=vec3f(0.);var opacity=0.;
+  if(mode==2. || mode==4.){
+    let n=o.uv*6.;
+    let lava=sin(n.x*2.+t*3.+cos(n.y*2.+t))+sin(n.y*2.3-t*3.+sin(n.x*1.7+t));
+    let bands=abs(lava+sin(n.x*3.+n.y*2.-t)*.65);
+    let rad=r+.032*lava+.018*sin(a*17.+t*5.);
+    let core=1.-smoothstep(.55,.72,rad);
+    let plasma=1.-smoothstep(0.,.34,bands);
+    col=tint*((1.-r)*(1.-r)*1.8+core*(.8+.54*bands)+plasma*3.*core)+mix(tint,vec3f(1.),.45)*plasma*core;
+    opacity=core*.96;
+    if(mode==4.){col*=.86;opacity*=.45;}
+  }else if(mode==1.){
+    let p=vec2f(a*4.4563+t,sqrt(max(0.,1.-r*r))*8.);
+    let grid=stroke(fract(p.x+p.y)-.5,.066)+stroke(fract(p.x-p.y)-.5,.066);
+    let edge=stroke(r-.935,.045);
+    col=tint*(edge*2.2+.38*grid*r+.24*r*r);opacity=.1*r+.25*edge;
+  }else{
+    let phase=a+t*.62;
+    let fold=abs(fract(phase*1.9098593)-.5);
+    let rays=stroke(fold,.038)*smoothstep(.25,.75,r);
+    let mark=stroke(abs(r-.77)+.21*fold-.078,w+.013);
+    let star=stroke(r-(.52+.15*cos(phase*6.)),w+.01);
+    let rings=stroke(r-.944,w+.014)+stroke(r-.906,w)+stroke(r-.66,w)+stroke(r-.25,w+.01);
+    if(mode==3.){
+      let d=r-.85-.033*sin(phase*8.)-.025*sin(a*13.-2.*t);
+      col=tint*(2.8*stroke(d,w+.032)+.24*mark+.45*stroke(d,.17)+.07);
+      opacity=(1.-smoothstep(.67,.94,r))*.8;
+    }else{
+      col=tint*(1.3*rings+.76*mark+.44*star+.46*rays+.09)*(1.-smoothstep(.95,1.,r));
+      opacity=.15*(1.-r);
+    }
+  }
+  return vec4f(col,opacity)*o.runeInfo.z;
+}
+`;
+var ArcanaDraw = class {
+  constructor(engine2) {
+    this.e = engine2;
+    this.stones = this.n = 0;
+  }
+  async load(format, depth) {
+    const d = this.e.device, l = layout(d, "arcana", [L.ubo(0, "v")]);
+    this.ubo = uniformBuffer(d, "arcana", 4 * VECTORS);
+    this.bg = bindGroup(d, "arcana", l, [this.ubo]);
+    const blend = { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } };
+    this.block = await renderPipeline(d, "stone keep", [this.e.lFrame, l], BLOCK, { targets: [{ format }], depth });
+    this.seal = await renderPipeline(d, "spell seals", [this.e.lFrame, l], SEALS, { targets: [{ format, blend }], depth: { ...depth, depthWriteEnabled: false } });
+  }
+  destroy() {
+    this.ubo?.destroy();
+  }
+  prepare(game, cam) {
+    this.stones = this.n = 0;
+    if (!game) return;
+    const d = this.ubo.data;
+    const rightX = Math.cos(cam.yaw), rightZ = Math.sin(cam.yaw);
+    const slopeX = 1 / Math.abs(cam.proj[0]), slopeY = 1 / Math.abs(cam.proj[5]);
+    for (let i = 0; i < game.count; i++) {
+      const f = game.effects[i], x = f.x - cam.x, y = f.y - cam.y, z = f.z - cam.z;
+      if (x * cam.dx + y * cam.dy + z * cam.dz < -f.r) continue;
+      const o = this.n++ * 8;
+      d[o] = f.x;
+      d[o + 1] = f.y;
+      d[o + 2] = f.z;
+      d[o + 3] = f.r;
+      d[o + 4] = f.type;
+      d[o + 5] = f.tint;
+      d[o + 6] = f.alpha;
+      d[o + 7] = f.flat ? 1 : 0;
+    }
+    const k = game.keep;
+    for (let i = 0; i < k.n; i++) {
+      const b = k.blocks[i], x = b.x - cam.x, y = b.y - cam.y, z = b.z - cam.z;
+      const along = x * cam.dx + y * cam.dy + z * cam.dz;
+      if (along < -1.5 || x * x + y * y + z * z > 260 * 260) continue;
+      const upDist = cam.dy * (rightX * z - rightZ * x) + (rightZ * cam.dx - rightX * cam.dz) * y;
+      if (Math.abs(rightX * x + rightZ * z) > along * slopeX + 3 || Math.abs(upDist) > along * slopeY + 3) continue;
+      const o = STONE_START * 4 + 12 * this.stones++;
+      const up = Math.max(0, 1 - (k.age - b.row * 0.025) * 4);
+      d[o] = b.x;
+      d[o + 1] = b.y - up * up * 1.7;
+      d[o + 2] = b.z;
+      d[o + 3] = b.tint;
+      d[o + 4] = b.w;
+      d[o + 5] = b.h;
+      d[o + 6] = b.d;
+      d[o + 7] = Math.min(1, up);
+      d[o + 8] = Math.sin(b.pitch);
+      d[o + 9] = Math.cos(b.pitch);
+      d[o + 10] = Math.sin(b.yaw);
+      d[o + 11] = Math.cos(b.yaw);
+    }
+    if (this.n || this.stones) this.e.device.queue.writeBuffer(this.ubo, 0, d, 0, this.stones ? STONE_START * 4 + 12 * this.stones : 8 * this.n);
+  }
+  solid(pass, c) {
+    if (this.stones) {
+      pass.setPipeline(this.block);
+      pass.setBindGroup(1, this.bg);
+      pass.draw(36, this.stones);
+      c.draws++;
+      c.tris += 12 * this.stones;
+    }
+  }
+  draw(pass, c) {
+    if (this.n) {
+      pass.setPipeline(this.seal);
+      pass.setBindGroup(1, this.bg);
+      pass.draw(6, this.n);
+      c.draws++;
+      c.tris += 2 * this.n;
+    }
   }
 };
 
@@ -41898,12 +43150,12 @@ ${grains ? grainDraw(dense) : ""}
 var PARTICLE_DRAW = particleDrawShader(false);
 
 // src/gpu/palette.js
-var clamp8 = (x) => Math.max(0, Math.min(1, x));
-var ease2 = (x) => {
-  const t = clamp8(x);
+var clamp10 = (x) => Math.max(0, Math.min(1, x));
+var ease3 = (x) => {
+  const t = clamp10(x);
   return t * t * (3 - 2 * t);
 };
-var byte = (x) => Math.round(255 * clamp8(x));
+var byte = (x) => Math.round(255 * clamp10(x));
 function gradePalette(lut, n, biome) {
   if (n !== 32 || lut?.length !== 4 * n * n * n) return false;
   const forest = biome === "jungle", cold = biome === "snow";
@@ -41915,17 +43167,17 @@ function gradePalette(lut, n, biome) {
     const blue = b * step2 + old * lut[i + 2] / 255;
     const y = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
     const range = Math.max(red, green, blue) - Math.min(red, green, blue);
-    const leaf = ease2((green - red + 0.018) / 0.19) * ease2((green - blue) / 0.26);
-    const vivid = ease2((range - 0.19) / 0.58);
-    const dark = 1 - ease2((y - 0.14) / 0.31);
+    const leaf = ease3((green - red + 0.018) / 0.19) * ease3((green - blue) / 0.26);
+    const vivid = ease3((range - 0.19) / 0.58);
+    const dark = 1 - ease3((y - 0.14) / 0.31);
     const chroma = 1 - 0.12 * vivid - 0.18 * dark - leaf * (forest ? 0.19 : 0.16);
-    const shoulder = ease2((y - 0.72) / 0.28);
+    const shoulder = ease3((y - 0.72) / 0.28);
     const middle = y * (1 - y);
-    const trim = softGrade ? 0.147 * ease2((y - 0.075) / 0.34) : 0;
+    const trim = softGrade ? 0.147 * ease3((y - 0.075) / 0.34) : 0;
     const tone = y + middle * (0.115 * (2 * y - 1) - leaf * (forest ? 0.24 : 0.21) - 0.055 * shoulder + 0.12 * dark - trim);
-    const cool = middle * (1 - ease2((y - 0.16) / 0.39));
-    const warm = middle * ease2((y - 0.35) / 0.39) * (1 - shoulder) * (cold ? 0.48 : 0.62 + 0.38 * ease2(range / 0.14));
-    const shade = leaf * middle * (1 - ease2((y - 0.38) / 0.4));
+    const cool = middle * (1 - ease3((y - 0.16) / 0.39));
+    const warm = middle * ease3((y - 0.35) / 0.39) * (1 - shoulder) * (cold ? 0.48 : 0.62 + 0.38 * ease3(range / 0.14));
+    const shade = leaf * middle * (1 - ease3((y - 0.38) / 0.4));
     lut[i] = byte(tone + (red - y) * chroma + 0.063 * warm - 0.029 * cool - 0.075 * shade);
     lut[i + 1] = byte(tone + (green - y) * chroma + 0.011 * warm + 7e-3 * cool);
     lut[i + 2] = byte(tone + (blue - y) * chroma - 0.052 * warm + 0.061 * cool + 0.104 * shade);
@@ -41934,11 +43186,11 @@ function gradePalette(lut, n, biome) {
 }
 
 // src/gpu/forest-light.js
-function readAtlas(buf, magic, version, n, size = 512) {
+function readAtlas(buf, magic2, version, n, size = 512) {
   let off = 64 + n * 12;
   if (!buf || buf.length < off) return null;
   const v = new DataView(buf.buffer, buf.byteOffset, buf.length);
-  if (v.getUint32(0, true) !== magic || v.getUint32(4, true) !== version || v.getUint32(12, true) !== size || v.getUint32(16, true) !== n || n === 15 && v.getUint32(20, true) !== 8) return null;
+  if (v.getUint32(0, true) !== magic2 || v.getUint32(4, true) !== version || v.getUint32(12, true) !== size || v.getUint32(16, true) !== n || n === 15 && v.getUint32(20, true) !== 8) return null;
   const layers = [];
   for (let t = 0; t < n; t++) {
     const row = [];
@@ -42043,8 +43295,8 @@ function atmosphere(bytes, device) {
 }
 async function woodland(read, file, tag, version, size, count, fallback) {
   const b = await read("./assets/aaa/" + file, false);
-  const magic = tag.charCodeAt(0) | tag.charCodeAt(1) << 8 | tag.charCodeAt(2) << 16 | tag.charCodeAt(3) << 24;
-  return readAtlas(b, magic, version, count, size) ? b : fallback();
+  const magic2 = tag.charCodeAt(0) | tag.charCodeAt(1) << 8 | tag.charCodeAt(2) << 16 | tag.charCodeAt(3) << 24;
+  return readAtlas(b, magic2, version, count, size) ? b : fallback();
 }
 function lightingPacks(read, prefer, gpuLight2 = false) {
   const used = [], colab = [];
@@ -42091,7 +43343,7 @@ var plane = 64 * 64 * 4;
 var step = plane * 6;
 var bank = step * 16;
 var heights = [5, 20, 50, 100, 200, 300];
-var clamp9 = (x) => Math.max(0, Math.min(1, x));
+var clamp11 = (x) => Math.max(0, Math.min(1, x));
 var mix3 = (a, b, t) => a + (b - a) * t;
 var FRONT_BYTES = 2 * bank;
 var SURFACE_OFFSET = 3 * 512 * 512 * 4;
@@ -42129,7 +43381,7 @@ var Front = class {
     const i = Math.min(62, u | 0), j = Math.min(62, v | 0);
     let layer3 = 0;
     while (layer3 < 4 && y > heights[layer3 + 1]) layer3++;
-    const h = clamp9((y - heights[layer3]) / (heights[layer3 + 1] - heights[layer3]));
+    const h = clamp11((y - heights[layer3]) / (heights[layer3 + 1] - heights[layer3]));
     const pos = 4 * (j * 64 + i) + layer3 * plane;
     for (let k = storm >= 1 ? 1 : 0; k <= 1; k++) {
       const offset = pos + k * bank;
@@ -42151,7 +43403,7 @@ var Front = class {
     if (Math.abs(time - this.last) < 0.2 && Math.abs(weather2 - this.wet) < 0.04) return false;
     this.last = time;
     this.wet = weather2;
-    const a = this.bytes, f = this.frac, field = this.surface, w = clamp9(weather2);
+    const a = this.bytes, f = this.frac, field = this.surface, w = clamp11(weather2);
     const start = w >= 1 ? bank : 0, lo = start + this.lo, hi = start + this.hi;
     if (w === 1 || w === 0) {
       for (let i = 0; i < plane; i++) field[i] = mix3(a[lo + i], a[hi + i], f) + 0.5;
@@ -43502,7 +44754,7 @@ var GpuTimer = class {
 };
 
 // src/gpu/unit.js
-var N2 = 512;
+var N3 = 512;
 var CODE = (
   /* wgsl */
   `
@@ -43511,7 +44763,7 @@ var CODE = (
 @group(0) @binding(2) var oA : texture_storage_2d<rgba16float, write>;
 @group(0) @binding(3) var oB : texture_storage_2d<rgba16float, write>;
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
-  let p = vec2i(id.xy); let m = vec2i(${N2 - 1});
+  let p = vec2i(id.xy); let m = vec2i(${N3 - 1});
   if (p.x > m.x || p.y > m.y) { return; }
   let pL = max(p + vec2i(-1, 0), vec2i(0)); let pR = min(p + vec2i(1, 0), m);
   let pD = max(p + vec2i(0, -1), vec2i(0)); let pU = min(p + vec2i(0, 1), m);
@@ -43529,7 +44781,7 @@ var LoadUnit = class {
   }
   async load() {
     const d = this.device;
-    this.tex = [0, 1, 2, 3].map((i) => texture2D(d, "load unit " + i, N2, N2, "rgba16float", USE.sim));
+    this.tex = [0, 1, 2, 3].map((i) => texture2D(d, "load unit " + i, N3, N3, "rgba16float", USE.sim));
     const lay = layout(d, "load unit", [L.tex(0, "c"), L.tex(1, "c"), L.store(2, "rgba16float"), L.store(3, "rgba16float")]);
     this.pipeline = await computePipeline(d, "load unit", [lay], CODE);
     this.groups = [
@@ -43544,7 +44796,7 @@ var LoadUnit = class {
     pass.setPipeline(this.pipeline);
     for (let i = 0; i < n; i++) {
       pass.setBindGroup(0, this.groups[this.flip]);
-      pass.dispatchWorkgroups(N2 / 8, N2 / 8);
+      pass.dispatchWorkgroups(N3 / 8, N3 / 8);
       this.flip = 1 - this.flip;
     }
     pass.end();
@@ -45034,7 +46286,7 @@ var Cuts = class {
   // (LINE and SHAFT with half >= 6.5 m, clipped to the window) and rings and edges (LEVEL), into lod.cut and the
   // land's uniform, written only when it changed. None: count 0, the land exactly as before. No garbage.
   lodCuts(sw, lod, cam) {
-    const c = lod.cut, N3 = (c.length - 4) / 8, bestD = this._lodD || (this._lodD = new Float64Array(N3)), tmp = this._lodT || (this._lodT = new Float32Array(c.length));
+    const c = lod.cut, N4 = (c.length - 4) / 8, bestD = this._lodD || (this._lodD = new Float64Array(N4)), tmp = this._lodT || (this._lodT = new Float32Array(c.length));
     tmp.fill(0);
     tmp[1] = c[1];
     tmp[2] = c[2];
@@ -45049,11 +46301,11 @@ var Cuts = class {
           if (kind === K_SHAFT) this._lodAdd(r[o + R_X0], r[o + R_Z0], r[o + R_X0], r[o + R_Z0], half, 0);
           else if (this._segClip(r[o + R_X0], r[o + R_Z0], r[o + R_X1], r[o + R_Z1], f, seg)) this._lodAdd(seg[0], seg[1], seg[2], seg[3], half, 0);
         } else if (kind === K_LEVEL) {
-          const cx = r[o + R_X0], cz = r[o + R_Z0], R = half, a0 = r[o + R_A0], sw2 = r[o + R_A1];
-          if (R < 2 * this.size) this._lodAdd(cx, cz, cx, cz, R, 1);
+          const cx = r[o + R_X0], cz = r[o + R_Z0], R2 = half, a0 = r[o + R_A0], sw2 = r[o + R_A1];
+          if (R2 < 2 * this.size) this._lodAdd(cx, cz, cx, cz, R2, 1);
           if (Math.abs(sw2) < 6.2831) for (let e = 0; e < 2; e++) {
             const ang = e === 0 ? a0 : a0 + sw2;
-            if (this._segClip(cx, cz, cx + Math.cos(ang) * R, cz + Math.sin(ang) * R, 0, seg)) this._lodAdd(seg[0], seg[1], seg[2], seg[3], 0, 0);
+            if (this._segClip(cx, cz, cx + Math.cos(ang) * R2, cz + Math.sin(ang) * R2, 0, seg)) this._lodAdd(seg[0], seg[1], seg[2], seg[3], 0, 0);
           }
         }
       }
@@ -45075,13 +46327,13 @@ var Cuts = class {
   }
   // (one cut into lodCuts' list: the LOD_CUTS nearest the eye are kept)
   _lodAdd(ax, az, bx, bz, r, kind) {
-    const cam = this._lodCam, tmp = this._lodT, bestD = this._lodD, N3 = bestD.length;
+    const cam = this._lodCam, tmp = this._lodT, bestD = this._lodD, N4 = bestD.length;
     const dx = bx - ax, dz = bz - az, L22 = dx * dx + dz * dz, t = L22 > 1e-6 ? Math.min(1, Math.max(0, ((cam.x - ax) * dx + (cam.z - az) * dz) / L22)) : 0;
     const d = Math.hypot(cam.x - ax - dx * t, cam.z - az - dz * t);
-    let slot = this._lodN < N3 ? this._lodN++ : -1;
+    let slot = this._lodN < N4 ? this._lodN++ : -1;
     if (slot < 0) {
       let far = 0;
-      for (let i = 1; i < N3; i++) if (bestD[i] > bestD[far]) far = i;
+      for (let i = 1; i < N4; i++) if (bestD[i] > bestD[far]) far = i;
       if (bestD[far] <= d) return;
       slot = far;
     }
@@ -45315,9 +46567,9 @@ var Cuts = class {
         u = u2;
       }
     } else if (kind === K_SHAFT) {
-      const x = r[o + R_X0], z = r[o + R_Z0], gy = this._ground(x, z), R = half;
-      const dist = Math.max(1, Math.hypot(cam.x - x, cam.y - gy, cam.z - z)), hair = (f & F_PENDING) !== 0 || 2 * R < 2 * pxAt1m * dist;
-      if (!this._seen(x - R - 2, Math.min(gy - depth, r[o + R_A0]) - 60, z - R - 2, x + R + 2, gy + 40, z + R + 2)) return;
+      const x = r[o + R_X0], z = r[o + R_Z0], gy = this._ground(x, z), R2 = half;
+      const dist = Math.max(1, Math.hypot(cam.x - x, cam.y - gy, cam.z - z)), hair = (f & F_PENDING) !== 0 || 2 * R2 < 2 * pxAt1m * dist;
+      if (!this._seen(x - R2 - 2, Math.min(gy - depth, r[o + R_A0]) - 60, z - R2 - 2, x + R2 + 2, gy + 40, z + R2 + 2)) return;
       for (let q = 0; q < 4; q++) this._push(i, q, 0, (hair ? P_HAIR : 0) | P_SHAFT, 0, 0, 0, 0);
     } else if (kind === K_LEVEL) {
       if (f & F_PENDING) return;
@@ -45325,33 +46577,33 @@ var Cuts = class {
         this.capDirty = false;
         this._capTiles();
       }
-      const cx = r[o + R_X0], cz = r[o + R_Z0], R = Math.min(half, 3 * this.size), y = r[o + R_Y], a0 = r[o + R_A0], sw2 = r[o + R_A1];
+      const cx = r[o + R_X0], cz = r[o + R_Z0], R2 = Math.min(half, 3 * this.size), y = r[o + R_Y], a0 = r[o + R_A0], sw2 = r[o + R_A1];
       const full = Math.abs(sw2) >= 6.2831;
       const nt = this.capN, T = CAP_TILE;
-      const ti0 = Math.max(0, Math.floor((cx - R) / T)), tj0 = Math.max(0, Math.floor((cz - R) / T)), ti1 = Math.min(nt - 1, Math.floor((cx + R) / T)), tj1 = Math.min(nt - 1, Math.floor((cz + R) / T));
+      const ti0 = Math.max(0, Math.floor((cx - R2) / T)), tj0 = Math.max(0, Math.floor((cz - R2) / T)), ti1 = Math.min(nt - 1, Math.floor((cx + R2) / T)), tj1 = Math.min(nt - 1, Math.floor((cz + R2) / T));
       for (let tj = tj0; tj <= tj1; tj++) for (let ti = ti0; ti <= ti1; ti++) {
         if (this.capMax[tj * nt + ti] <= y + 0.1) continue;
         const x0 = ti * T, z0 = tj * T;
         const nx = Math.max(x0, Math.min(cx, x0 + T)), nz = Math.max(z0, Math.min(cz, z0 + T));
-        if (Math.hypot(nx - cx, nz - cz) > R) continue;
-        if (!full && !this._tileInSweep(cx, cz, R, a0, sw2, x0, z0, T)) continue;
+        if (Math.hypot(nx - cx, nz - cz) > R2) continue;
+        if (!full && !this._tileInSweep(cx, cz, R2, a0, sw2, x0, z0, T)) continue;
         if (!this._seen(x0, y - 1, z0, x0 + T, y + 1, z0 + T)) continue;
         this._push(i, x0, z0, P_CAP, 0, 0, 0);
       }
-      if (R < 2 * this.size) {
-        const sweep = full ? Math.PI * 2 : Math.abs(sw2), dir = sw2 < 0 ? -1 : 1;
+      if (R2 < 2 * this.size) {
+        const sweep2 = full ? Math.PI * 2 : Math.abs(sw2), dir = sw2 < 0 ? -1 : 1;
         let a = 0;
-        while (a < sweep - 1e-5) {
-          const ang = a0 + dir * a, px = cx + Math.cos(ang) * R, pz = cz + Math.sin(ang) * R, gy = this._ground(px, pz);
+        while (a < sweep2 - 1e-5) {
+          const ang = a0 + dir * a, px = cx + Math.cos(ang) * R2, pz = cz + Math.sin(ang) * R2, gy = this._ground(px, pz);
           const dist = Math.max(1, Math.hypot(cam.x - px, cam.y - gy, cam.z - pz));
-          const len2 = Math.min(24, Math.max(1.5, dist * k)), da = Math.min(sweep - a, len2 / R);
-          if (px > -R && pz > -R && px < this.size + R && pz < this.size + R && gy > y - 50 && this._seen(px - len2, y - 1, pz - len2, px + len2, gy + 50, pz + len2)) this._push(i, a, a + da, P_ARC, 0, 0, 0);
+          const len2 = Math.min(24, Math.max(1.5, dist * k)), da = Math.min(sweep2 - a, len2 / R2);
+          if (px > -R2 && pz > -R2 && px < this.size + R2 && pz < this.size + R2 && gy > y - 50 && this._seen(px - len2, y - 1, pz - len2, px + len2, gy + 50, pz + len2)) this._push(i, a, a + da, P_ARC, 0, 0, 0);
           a += da;
         }
       }
       if (!full) for (let e = 0; e < 2; e++) {
         const ang = e === 0 ? a0 : a0 + sw2, ex = Math.cos(ang), ez = Math.sin(ang);
-        const seg = this._segClip(cx, cz, cx + ex * R, cz + ez * R, 0, this._seg || (this._seg = new Float64Array(4)));
+        const seg = this._segClip(cx, cz, cx + ex * R2, cz + ez * R2, 0, this._seg || (this._seg = new Float64Array(4)));
         if (!seg) continue;
         let t = (seg[0] - cx) * ex + (seg[1] - cz) * ez;
         const tEnd = (seg[2] - cx) * ex + (seg[3] - cz) * ez;
@@ -45375,11 +46627,11 @@ var Cuts = class {
   }
   // does any part of the square (x0, z0, side T) lie within the sweep of the sector about (cx, cz)? (its corners and
   // middle, or a radial edge crossing it)
-  _tileInSweep(cx, cz, R, a0, sw, x0, z0, T) {
+  _tileInSweep(cx, cz, R2, a0, sw, x0, z0, T) {
     for (let j = 0; j <= 2; j++) for (let i = 0; i <= 2; i++) if (this._inSweep(x0 + T * i / 2, z0 + T * j / 2, cx, cz, a0, sw)) return true;
     for (let e = 0; e < 2; e++) for (let s = 0; s <= 16; s++) {
       const ang = e === 0 ? a0 : a0 + sw;
-      const t = R * s / 16, x = cx + Math.cos(ang) * t, z = cz + Math.sin(ang) * t;
+      const t = R2 * s / 16, x = cx + Math.cos(ang) * t, z = cz + Math.sin(ang) * t;
       if (x >= x0 && x <= x0 + T && z >= z0 && z <= z0 + T) return true;
     }
     return false;
@@ -45410,9 +46662,9 @@ var GATHER_HEAL = 0.04;
 var GATHER_STAY = 8;
 var GATHER_MEND = 100;
 var STORMS = STORM_SLOTS;
-var editBound = (b, keep, lose, add3) => {
+var editBound = (b, keep, lose, add4) => {
   let v = b > 0 ? Math.max(0, b * keep - lose) : 0;
-  if (add3 > 0) v += Math.min(1, add3) * (1 - v);
+  if (add4 > 0) v += Math.min(1, add4) * (1 - v);
   return v > 0 ? Math.min(1, Math.floor(v * 2048 + 0.01) / 2048) : 0;
 };
 var MAX_CANVAS_PIXELS = 3e6;
@@ -45853,6 +47105,20 @@ var Engine = class {
     }
     this.folk = new FolkDraw(this);
     await this.folk.load(map2, this.hdrFormat, depthState);
+    if (arcana) {
+      this.bossDraw = new BossDraw(this);
+      this.arcanaDraw = new ArcanaDraw(this);
+      try {
+        await this.bossDraw.load(this.hdrFormat, depthState);
+        await this.arcanaDraw.load(this.hdrFormat, depthState);
+      } catch (error) {
+        this.bossDraw.destroy();
+        this.arcanaDraw.destroy();
+        this.bossDraw = this.arcanaDraw = null;
+        (this.gpuNotes ||= []).push("Arcana disabled \xB7 " + String(error).slice(0, 160));
+        console.warn("Arcana disabled", error);
+      }
+    }
     this.swordDetail = 0;
     this.cuts = new Cuts(this);
     await this.cuts.load(this.hdrFormat, depthState);
@@ -46357,6 +47623,8 @@ var Engine = class {
     this.swordfx?.prepare(sw, cam, scene2.player);
     this.waterBalls?.prepare(scene2.world.waterBalls);
     if (this.parts.folk) this.folk.prepare(cam, h);
+    this.bossDraw?.prepare(scene2.arcana?.encounters, cam, scene2.playerDt || 1 / 30);
+    this.arcanaDraw?.prepare(scene2.arcana, cam);
     pm[1] = performance.now();
     const c = this.counts;
     c.passes = 0;
@@ -46485,6 +47753,8 @@ var Engine = class {
       c.tris += this.flowers.tris;
     }
     if (this.parts.folk) this.folk.drawSolid(mp, c);
+    this.bossDraw?.draw(mp, c);
+    this.arcanaDraw?.solid(mp, c);
     if (this.parts.folk) this.folk.drawFar(mp, c);
     if (this.parts.sword !== false) {
       this.folk.drawCut?.(mp, c);
@@ -46505,6 +47775,7 @@ var Engine = class {
     }
     if (this.parts.folk) this.folk.drawGround(mp, c);
     if (this.parts.folk) this.folk.drawShadows(mp, c);
+    this.bossDraw?.drawShadow(mp, c);
     if (this.parts.plants && this.plants.count && nInst && this.parts.trees !== false && this.parts.treeShadows !== false) this.plants.drawShadows(mp, c);
     if (this.parts.plants && this.plants.count && nInst) this.plants.drawCutout(mp, c, this.parts);
     if (this.parts.sky) {
@@ -46547,6 +47818,7 @@ var Engine = class {
       c.tris += STREAK_N * STREAK_SEG * 2;
     }
     if (this.swordfx && this.parts.sword !== false) this.swordfx.draw(mp, c);
+    this.arcanaDraw?.draw(mp, c);
     if (this.parts.figure) this.traveller?.drawLight(mp, this.sim.schedule * Sim.CYCLE + this.sim.phase, c);
     if (scene2.hole && scene2.hole[3] > 0) {
       mp.setPipeline(this.pHole);
@@ -46724,11 +47996,11 @@ var Engine = class {
     this._shaftOn = k > 0;
     if (!this._shaftOn && !this._glowOn) return;
     const sw = Math.max(1, Math.ceil(w / 4)), sh = Math.max(1, Math.ceil(h / 4));
-    const q = this.shaftUBO.data, sc = sky.sunColor, H = sky.skyHorizon, Mi = sky.skyMid || H;
+    const q = this.shaftUBO.data, sc = sky.sunColor, H2 = sky.skyHorizon, Mi = sky.skyMid || H2;
     const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     q.set(cam.invViewProj, 0);
     q[18] = this._shaftOn ? 1 : 0;
-    q[19] = Math.max(0.05, 0.5 * (lum(H) + lum(Mi)) + 0.25 * lum(sc));
+    q[19] = Math.max(0.05, 0.5 * (lum(H2) + lum(Mi)) + 0.25 * lum(sc));
     q[20] = sw;
     q[21] = sh;
     q[22] = 1 / sw;
@@ -46866,16 +48138,16 @@ var Engine = class {
   // The clouds' and the sky's uniforms (F.sky, see the list at the top of wgsl/clouds.js), and the history's own.
   _skyUniforms(u, scene2, hwv, hhv, cwv, chv) {
     const cam = scene2.camera, sky = scene2.sky, cl = sky.clouds || {}, wsky = scene2.world.sky || {}, fx2 = this.skyFx;
-    const W = this.histW, H = this.histH, wpos = this.worldPos, wx = wpos ? wpos[0] : u[380], wz = wpos ? wpos[1] : u[381];
+    const W = this.histW, H2 = this.histH, wpos = this.worldPos, wx = wpos ? wpos[0] : u[380], wz = wpos ? wpos[1] : u[381];
     if (!this._groundAt || this._groundAt[0] !== wx || this._groundAt[1] !== wz) {
       this._groundTo = this._cloudGroundAt();
       this._groundAt = [wx, wz];
     }
     this.groundMean += (this._groundTo - this.groundMean) * Math.min(1, (scene2.dt || 1 / 30) / CLOUD_GROUND_EASE);
     u[384] = hwv / W;
-    u[385] = hhv / H;
+    u[385] = hhv / H2;
     u[386] = (hwv - 0.5) / W;
-    u[387] = (hhv - 0.5) / H;
+    u[387] = (hhv - 0.5) / H2;
     const driftX = this.cloudDrift[0], driftZ = this.cloudDrift[1];
     this._skyPowers(scene2.world);
     this._cloudBody(scene2, cl, wsky, wx, wz);
@@ -46886,7 +48158,7 @@ var Engine = class {
     u[388] = ox;
     u[389] = oz;
     u[390] = 1 / (W * SHADOW_TEXEL);
-    u[391] = 1 / (H * SHADOW_TEXEL);
+    u[391] = 1 / (H2 * SHADOW_TEXEL);
     const dr = this.cloudDrift;
     u[392] = mod3(dr[0], 32768);
     u[393] = mod3(dr[1], 32768);
@@ -46924,7 +48196,7 @@ var Engine = class {
     r[23] = fresh ? 0 : 1;
     if (smoothClouds || skyfix) reprojectCloud(r, shiftX, shiftZ, dr[0] - driftX, dr[1] - driftZ, skyfix ? u[67] : 0);
     r[24] = W;
-    r[25] = H;
+    r[25] = H2;
     r[26] = cwv;
     r[27] = chv;
     r[28] = ox;
@@ -47040,10 +48312,10 @@ var Engine = class {
     const cam = scene2.camera, cp = this._cpData, fs = this.skyFx.storms, sd = this.cloudSeeds, base = this.cloudBase;
     let g = 0;
     for (let k2 = 0; k2 < 3; k2++) {
-      const o = 40 + k2 * 4, H = cp[o + 3];
-      if (!(cp[o + 2] > 0) || !(H > 1)) continue;
-      const Rt = Math.max(Math.min(Math.max(CB.r0 + CB.r * cp[o + 2], CB.rMin), CB.rMax), CB.wide * H);
-      g = Math.max(g, Math.min(1, H / 1200) * (1 - ss4(0.6 * Rt, Rt + 900, Math.hypot(cam.x - cp[o], cam.z - cp[o + 1]))) * (1 - ss4(base + 0.8 * H, base + H, cam.y)));
+      const o = 40 + k2 * 4, H2 = cp[o + 3];
+      if (!(cp[o + 2] > 0) || !(H2 > 1)) continue;
+      const Rt = Math.max(Math.min(Math.max(CB.r0 + CB.r * cp[o + 2], CB.rMin), CB.rMax), CB.wide * H2);
+      g = Math.max(g, Math.min(1, H2 / 1200) * (1 - ss4(0.6 * Rt, Rt + 900, Math.hypot(cam.x - cp[o], cam.z - cp[o + 1]))) * (1 - ss4(base + 0.8 * H2, base + H2, cam.y)));
     }
     for (let i = 0; i < STORMS; i++) {
       const j = i * STORM_FLOATS2;
@@ -47407,24 +48679,24 @@ var Engine = class {
   }
   // A place the Gather or the black hole has left heals (see GATHER_REACH): x, z in the marks' own frame (window
   // metres + ed.ox, ed.oz), the radius healed, and how long it waits first (s). Four at a time: the oldest gives way.
-  _gatherHeal(mx, mz, R, wait) {
+  _gatherHeal(mx, mz, R2, wait) {
     const G5 = this._gath, m = G5.heal[G5.next];
     G5.next = (G5.next + 1) % 4;
     m.mx = mx;
     m.mz = mz;
-    m.R = R;
+    m.R = R2;
     m.wait = wait;
     m.left = GATHER_MEND;
   }
   // One stamp of the powers' marks (see _cloudEdits): x, z window metres, R radius (m), burn, gather and heal per
   // second at its middle. (A method bound once, not a closure made each frame: no garbage per frame.)
-  _editStampAt(x, z, R, burn, gather, heal) {
+  _editStampAt(x, z, R2, burn, gather, heal) {
     const ed = this.cloudEdit, d = this.editUBO.data, T = EDIT_N * EDIT_TEXEL;
     if (ed.n >= EDIT_STAMPS || burn + gather + heal <= 0) return;
     const k = 4 + ed.n * 8;
     d[k] = mod3(x + ed.ox, T);
     d[k + 1] = mod3(z + ed.oz, T);
-    d[k + 2] = R;
+    d[k + 2] = R2;
     d[k + 3] = 0;
     d[k + 4] = burn;
     d[k + 5] = gather;
@@ -47434,10 +48706,10 @@ var Engine = class {
     ed.sg += gather;
     ed.n++;
     const mid = (this.map ? this.map.size : VOL_SPAN / 2) / 2;
-    if (gather > 0 && Math.max(Math.abs(x - mid), Math.abs(z - mid)) < 2960 + 1.25 * R + 1500) this._gatherNearT = this.time;
-    if (heal > 0 && ed.sh === 0 && 0.3 * R >= EDIT_N * EDIT_TEXEL * 0.7072) ed.sh = heal;
+    if (gather > 0 && Math.max(Math.abs(x - mid), Math.abs(z - mid)) < 2960 + 1.25 * R2 + 1500) this._gatherNearT = this.time;
+    if (heal > 0 && ed.sh === 0 && 0.3 * R2 >= EDIT_N * EDIT_TEXEL * 0.7072) ed.sh = heal;
     if (burn + gather <= 0) return;
-    const bx = ed.box, Rm = R * 1.25;
+    const bx = ed.box, Rm = R2 * 1.25;
     if (!ed.has) {
       bx[0] = d[k] - Rm;
       bx[1] = d[k + 1] - Rm;
@@ -47534,8 +48806,8 @@ var Engine = class {
       for (let k = 0; k < STORMS; k++) {
         const q = k * STORM_FLOATS2;
         if (!(fs[q + 3] > 0.02) || !(fs[q + 11] > 0)) continue;
-        const reach2 = fs[q + 9] > 0 || fs[q + 2] >= 5e4 ? 1e9 : fs[q + 2] + fs[j + 2];
-        if (Math.hypot(fs[q] - fs[j], fs[q + 1] - fs[j + 1]) < reach2 && fs[j + 3] * fs[j + 2] > gsc) {
+        const reach3 = fs[q + 9] > 0 || fs[q + 2] >= 5e4 ? 1e9 : fs[q + 2] + fs[j + 2];
+        if (Math.hypot(fs[q] - fs[j], fs[q + 1] - fs[j + 1]) < reach3 && fs[j + 3] * fs[j + 2] > gsc) {
           gsc = fs[j + 3] * fs[j + 2];
           gb = j;
         }
@@ -47588,8 +48860,8 @@ var Engine = class {
   // that the history takes out on the test rig: this says whether it does on the phone. Resolves to null if the read
   // fails (the GPU lost, a size changed under it).
   async cloudProbe() {
-    const dev = this.device, t = this.cloudHist[1 - this.cloudCur], W = this.histW, H = this.histH;
-    const hw = Math.max(1, Math.min(W, Math.round(this.frameUBO.data[384] * W))), hh = Math.max(1, Math.min(H, Math.round(this.frameUBO.data[385] * H)));
+    const dev = this.device, t = this.cloudHist[1 - this.cloudCur], W = this.histW, H2 = this.histH;
+    const hw = Math.max(1, Math.min(W, Math.round(this.frameUBO.data[384] * W))), hh = Math.max(1, Math.min(H2, Math.round(this.frameUBO.data[385] * H2)));
     const bpr = Math.ceil(hw * 8 / 256) * 256;
     const bufs = [0, 1].map(() => dev.createBuffer({ size: bpr * hh, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }));
     try {
@@ -47655,6 +48927,8 @@ var Engine = class {
     this.onPictureResize = null;
     this.traveller?.destroy();
     this.traveller = null;
+    this.bossDraw?.destroy();
+    this.arcanaDraw?.destroy();
     this.cuts?.destroy();
     this.swordfx?.destroy?.();
     this.waterBalls?.destroy();
@@ -47694,7 +48968,7 @@ var COSTING = 1;
 var LADDER = 2;
 var COSTS = 3;
 var ABBA = [1, 0, 0, 1, 1, 0, 0, 1];
-var BLOCK = 30;
+var BLOCK2 = 30;
 var DROP2 = 10;
 var SETTLE_F = 45;
 var SWEEP_F = 60;
@@ -47964,7 +49238,7 @@ var Benchmark = class {
     this.ladder = null;
   }
   get duration() {
-    const costsSecs = (c) => (c.wait ? 25 : 0) + (SETTLE_F + c.parts.length * 8 * BLOCK + (c.sweep ? (this.h.resLevels || 7) * SWEEP_F : 0)) / 30;
+    const costsSecs = (c) => (c.wait ? 25 : 0) + (SETTLE_F + c.parts.length * 8 * BLOCK2 + (c.sweep ? (this.h.resLevels || 7) * SWEEP_F : 0)) / 30;
     return this.script.reduce((a, s) => a + s.dur + (s.cost ? s.parts ? s.parts.length * 1.6 + 1 : 21 : 0) + (s.ladder ? s.ladder.length * (s.rung || 4) : 0) + (s.costs ? costsSecs(s.costs) : 0), 0);
   }
   start() {
@@ -48206,7 +49480,7 @@ var Benchmark = class {
         if (!c.p && !c.b && !c.f) this.legs[c.leg].picture = this.h.pictureInfo?.();
         if (c.f === 0) this.h.setCostPart(c.parts[c.p], ABBA[c.b] === 1);
         if (c.f >= DROP2) this.curTag = c.leg * 128 + c.p * 8 + c.b;
-        if (++c.f >= BLOCK) {
+        if (++c.f >= BLOCK2) {
           c.f = 0;
           if (++c.b >= ABBA.length) {
             this.h.setCostPart(c.parts[c.p], true);
@@ -48666,6 +49940,57 @@ function median2(a) {
 }
 
 // src/audio/sound.js
+var mixKey = "biomes.sound.mix";
+var limit = (n, min, max) => Math.min(max, Math.max(min, n));
+var effects = {
+  guard: [680, 180, 4200, 1200, 0.87, 0.012, 0.5],
+  door: [160, 490, 1100, 3500, 0.84, 0.22, 0.92],
+  loop: [480, 140, 5700, 1300, 0.63, 0.14, 0.71],
+  shear: [260, 960, 6400, 2800, 0.93, 0.023, 0.32],
+  sun: [350, 880, 2400, 6800, 0.68, 0.25, 1.2],
+  bolt: [840, 120, 6800, 940, 1.04, 5e-3, 0.25],
+  lance: [1450, 180, 4900, 730, 0.98, 0.036, 0.44],
+  wave: [190, 650, 860, 3300, 0.87, 0.18, 0.78],
+  keep: [230, 125, 2300, 620, 0.92, 0.052, 0.91],
+  impact: [430, 92, 2350, 590, 1.1, 6e-3, 0.47],
+  shatter: [980, 265, 8400, 2500, 1.05, 7e-3, 0.81],
+  parry: [1750, 500, 7300, 1300, 1.12, 4e-3, 0.41]
+};
+var calls = {
+  "cinder-sentinel": [270, 106, 1200, 380, 1.38, 0.085, 1.35, 7],
+  briarhart: [580, 215, 2010, 710, 1.13, 0.14, 1.1, 5],
+  eclipse: [190, 610, 2640, 800, 1.1, 0.47, 1.05, 2],
+  "sun-colossus": [380, 124, 1750, 470, 1.31, 0.16, 1.25, 5],
+  "dune-reaver": [620, 265, 5430, 2140, 1.05, 0.024, 0.78, 11],
+  "hollow-sun": [870, 184, 850, 3600, 1.07, 0.29, 1.12, 3],
+  "rime-guardian": [345, 119, 4350, 1270, 1.18, 0.09, 1.37, 4],
+  frostfang: [320, 715, 1230, 2080, 1.22, 0.22, 1.18, 3],
+  "aurora-wraith": [880, 370, 2820, 6200, 0.94, 0.38, 1.09, 2],
+  "moss-titan": [236, 92, 895, 255, 1.41, 0.105, 1.43, 9],
+  "thorn-prowler": [442, 156, 1650, 580, 1.26, 0.041, 1.02, 8],
+  "orchid-void": [250, 755, 3920, 850, 1.02, 0.32, 1.08, 4]
+};
+var rustleHz = { prairie: 1800, desert: 3050, jungle: 1250, snow: 3950 };
+function sweep(v, t, pan, start, end, peak, rise, length, pulses, nyquist) {
+  const freq = v.f.frequency, gain = v.g.gain;
+  freq.cancelScheduledValues(t);
+  freq.setValueAtTime(Math.min(start, nyquist), t);
+  freq.exponentialRampToValueAtTime(Math.min(end, nyquist), t + length * 0.82);
+  if (v.pan) v.pan.setTargetAtTime(pan, t, 9e-3);
+  gain.cancelScheduledValues(t);
+  gain.setValueAtTime(Math.max(1e-4, gain.value), t);
+  gain.linearRampToValueAtTime(peak, t + rise);
+  if (pulses) {
+    const span = (length - rise) * 0.67;
+    for (let j = 1; j <= pulses; j++) {
+      const at = t + rise + span * j / pulses, level = peak * (1 - j * 0.58 / pulses);
+      gain.linearRampToValueAtTime(level * 0.25, at - span * (0.28 + Math.random() * 0.28) / pulses);
+      gain.linearRampToValueAtTime(level, at);
+    }
+  }
+  gain.exponentialRampToValueAtTime(1e-4, t + length);
+  gain.linearRampToValueAtTime(0, t + length + 0.01);
+}
 function noiseBuffer(ctx, seconds, kind) {
   const n = Math.floor(ctx.sampleRate * seconds), buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
   let b0 = 0, b1 = 0, b2 = 0, last = 0;
@@ -48709,8 +50034,23 @@ var Sound = class {
     this._biome = "desert";
     this._aaa = null;
     this._aaaLoading = false;
+    this.mix = { nature: 1, monsters: 1, spells: 1 };
+    this._motion = this._growlAt = 0;
+    try {
+      const saved = JSON.parse(localStorage.getItem(mixKey));
+      for (const k in this.mix) if (Number.isFinite(saved?.[k])) this.mix[k] = limit(saved[k], 0, 1);
+    } catch {
+    }
   }
-  // (_boom: when the thunder now rolling ends, and how loud it began)
+  setMix(group, value) {
+    if (!Object.hasOwn(this.mix, group) || !Number.isFinite(value)) return;
+    this.mix[group] = limit(value, 0, 1);
+    if (this.bus) this.bus[group].gain.setTargetAtTime(this.mix[group], this.ctx.currentTime, 0.015);
+    try {
+      localStorage.setItem(mixKey, JSON.stringify(this.mix));
+    } catch {
+    }
+  }
   setBiome(id) {
     this._biome = id || "desert";
     this._applyBiomeReverb();
@@ -48723,7 +50063,17 @@ var Sound = class {
       return;
     }
     try {
-      this.reverb.buffer = this._aaa.irs[idx];
+      const impulse = this._aaa.irs[idx];
+      if (this.reverb.buffer !== impulse) {
+        if (this.reverb.buffer) {
+          this.compressor.disconnect(this.reverb);
+          this.reverb.disconnect();
+          this.reverb = this.ctx.createConvolver();
+          this.compressor.connect(this.reverb);
+          this.reverb.connect(this.revWet);
+        }
+        this.reverb.buffer = impulse;
+      }
       const wet = { desert: 0.28, prairie: 0.16, snow: 0.3, jungle: 0.22 }[this._biome] || 0.2;
       this.revWet.gain.setTargetAtTime(wet, this.ctx.currentTime, 0.25);
     } catch (e) {
@@ -48748,18 +50098,21 @@ var Sound = class {
       const sr = dv.getUint32(12, true), irLen = dv.getUint32(16, true), irCount = dv.getUint32(20, true);
       const loopLen = dv.getUint32(24, true), loopCount = dv.getUint32(28, true);
       const irBytes = irCount * irLen * 4, loopBytes = loopCount * loopLen * 2;
+      if (irCount !== 4 || loopCount !== 3 || sr < 8e3 || sr > 96e3 || !irLen || irLen > sr * 4 || !loopLen || loopLen > sr * 30) return;
       if (buf.byteLength < 64 + irBytes + loopBytes || !this.ctx) return;
       const ctx = this.ctx;
       let off = 64;
       const irs = [];
       for (let k = 0; k < irCount; k++) {
-        const ab = ctx.createBuffer(2, irLen, sr);
-        const L3 = ab.getChannelData(0), R = ab.getChannelData(1);
+        const n = Math.round(irLen * ctx.sampleRate / sr);
+        const ab = ctx.createBuffer(2, n, ctx.sampleRate);
+        const L3 = ab.getChannelData(0), R2 = ab.getChannelData(1);
         const pcm = new Int16Array(buf.buffer, buf.byteOffset + off, irLen * 2);
         off += irLen * 4;
-        for (let i = 0; i < irLen; i++) {
-          L3[i] = pcm[i * 2] / 32768;
-          R[i] = pcm[i * 2 + 1] / 32768;
+        for (let i = 0; i < n; i++) {
+          const t = i * sr / ctx.sampleRate, u = Math.floor(t), f = t - u, a = 2 * u, b = 2 * Math.min(u + 1, irLen - 1);
+          L3[i] = (pcm[a] * (1 - f) + pcm[b] * f) / 32768;
+          R2[i] = (pcm[a + 1] * (1 - f) + pcm[b + 1] * f) / 32768;
         }
         irs.push(ab);
       }
@@ -48798,7 +50151,7 @@ var Sound = class {
   // Must be called from a tap (browsers only let sound start from a touch).
   start() {
     if (this.ctx) {
-      if (this.ctx.state !== "running" && this.enabled) this._run(true);
+      if (this.ctx.state !== "running" && this.enabled && !this.held) this._run(true);
       return;
     }
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -48811,9 +50164,16 @@ var Sound = class {
     out.release.value = 0.25;
     this.master = ctx.createGain();
     this.master.gain.value = 0.7;
-    this._out = out;
+    this.bus = {};
+    for (const name in this.mix) {
+      const g = this.bus[name] = ctx.createGain();
+      g.gain.value = this.mix[name];
+      g.connect(out);
+    }
+    this._out = this.bus.nature;
     out.connect(this.master);
     this.master.connect(ctx.destination);
+    this.compressor = out;
     this.reverb = ctx.createConvolver();
     this.revWet = ctx.createGain();
     this.revWet.gain.value = 0;
@@ -48822,7 +50182,7 @@ var Sound = class {
     this.revWet.connect(this.master);
     this._loadAudioPack();
     const bufs = { white: noiseBuffer(ctx, 3, "white"), pink: noiseBuffer(ctx, 4, "pink"), brown: noiseBuffer(ctx, 4, "brown"), crackle: crackleBuffer(ctx, 4) };
-    const voice = (name, buf, type, freq, q) => {
+    const voice = (name, buf, type, freq, q, group = "nature", spatial = false) => {
       const src = ctx.createBufferSource();
       src.buffer = bufs[buf];
       src.loop = true;
@@ -48833,33 +50193,42 @@ var Sound = class {
       f.Q.value = q;
       const g = ctx.createGain();
       g.gain.value = 0;
+      const stereo = spatial && ctx.createStereoPanner ? ctx.createStereoPanner() : null;
       src.connect(f);
       f.connect(g);
-      g.connect(out);
+      if (stereo) {
+        g.connect(stereo);
+        stereo.connect(this.bus[group]);
+      } else g.connect(this.bus[group]);
       src.start();
-      this.v[name] = { f, g, src };
+      this.v[name] = { f, g, src, pan: stereo?.pan };
       return this.v[name];
     };
     voice("wind", "pink", "bandpass", 420, 0.7);
     voice("whistle", "white", "bandpass", 1700, 9);
-    voice("water", "white", "bandpass", 1300, 0.8);
+    voice("water", "white", "bandpass", 1300, 0.8, "nature", true);
     voice("waterLow", "brown", "lowpass", 300, 0.5);
     voice("rain", "white", "highpass", 3200, 0.4);
     voice("fire", "brown", "lowpass", 520, 0.6);
     voice("crackle", "crackle", "highpass", 900, 0.5);
     voice("slide", "brown", "lowpass", 130, 0.8);
     voice("steam", "white", "bandpass", 5200, 1.2);
-    voice("pWind", "pink", "bandpass", 700, 1.6);
-    voice("pWater", "white", "bandpass", 800, 1.1);
-    voice("pFire", "white", "bandpass", 2300, 0.9);
+    voice("rustle", "pink", "bandpass", 1600, 0.95, "nature", true);
+    voice("pWind", "pink", "bandpass", 700, 1.6, "spells");
+    voice("pWater", "white", "bandpass", 800, 1.1, "spells");
+    voice("pFire", "white", "bandpass", 2300, 0.9, "spells");
     voice("stepA", "white", "bandpass", 900, 1);
     voice("stepB", "white", "bandpass", 900, 1);
-    voice("tap", "pink", "bandpass", 600, 1);
+    voice("tap", "pink", "bandpass", 600, 1, "spells");
+    voice("body", "pink", "bandpass", 350, 1.1, "monsters", true);
+    voice("rasp", "pink", "bandpass", 1600, 1.8, "monsters", true);
+    voice("swell", "pink", "bandpass", 550, 1.5, "spells", true);
+    voice("edge", "white", "bandpass", 2600, 1.3, "spells", true);
     voice("boom", "brown", "lowpass", 180, 0.7);
     voice("crack", "white", "bandpass", 2600, 0.8);
     const hum = ctx.createGain();
     hum.gain.value = 0;
-    hum.connect(out);
+    hum.connect(this.bus.spells);
     this.humOsc = [55, 57.4, 110.6].map((hz, i) => {
       const o = ctx.createOscillator();
       o.type = i === 2 ? "triangle" : "sine";
@@ -48880,7 +50249,7 @@ var Sound = class {
       const g = ctx.createGain();
       g.gain.value = 0;
       o.connect(g);
-      g.connect(out);
+      g.connect(this.bus.spells);
       o.start();
       return { o, g };
     };
@@ -48888,6 +50257,7 @@ var Sound = class {
     this.ring2 = ring2("triangle", 1320, 0);
     this.sub = ring2("sine", 46, 0);
     this.swordLoop = "";
+    if (!this.enabled || this.held) this._run(false);
   }
   // (a refusal to start or stop is never an error: Safari refuses while a call or another app holds the sound)
   _run(on) {
@@ -48901,7 +50271,7 @@ var Sound = class {
   setEnabled(on) {
     this.enabled = on;
     if (!this.ctx) return;
-    this._run(on);
+    this._run(on && !this.held);
   }
   pause(on) {
     this.held = on;
@@ -48937,6 +50307,17 @@ var Sound = class {
   update(s) {
     if (!this.ctx || this.ctx.state !== "running") return;
     const w = Math.min(s.wind, 60);
+    const t = this.ctx.currentTime;
+    if (t >= this._motion) {
+      this._motion = t + 0.2;
+      const gust = 0.53 + 0.32 * Math.sin(t * 0.87) + 0.15 * Math.sin(t * 2.6);
+      const pan = 0.58 * Math.sin(t * 0.47) + 0.17 * Math.sin(t * 1.28);
+      const wind = Number.isFinite(w) ? limit(w / 14, 0, 1) : 0;
+      this._g("rustle", wind * (0.02 + 0.105 * gust), 0.16);
+      this._f("rustle", (rustleHz[this._biome] || 1800) * (0.72 + 0.48 * gust), 0.16);
+      if (this.v.rustle.pan) this._to(this.v.rustle.pan, pan, 0.2);
+      if (this.v.water.pan) this._to(this.v.water.pan, -0.28 * pan, 0.35);
+    }
     this._g("wind", Math.min(0.9, 0.035 + w * w * 11e-4 + s.storm * 0.01));
     this._f("wind", 260 + w * 16);
     this._g("whistle", Math.min(0.12, Math.max(0, w - 14) * 6e-3));
@@ -48961,6 +50342,64 @@ var Sound = class {
     this._to(this.humOsc[0].frequency, 55 * lift, 0.2);
     this._to(this.humOsc[1].frequency, 57.4 * lift, 0.2);
     this._to(this.humOsc[2].frequency, 110.6 * lift, 0.2);
+  }
+  _effect(body, edge, profile, strength, pan) {
+    if (!this.enabled || this.held || this.ctx?.state !== "running" || !profile || !Number.isFinite(strength) || strength <= 0 || !Number.isFinite(pan)) return;
+    const t = this.ctx.currentTime, top = this.ctx.sampleRate * 0.45;
+    const k = limit(strength, 0, 1) * profile[4], side = limit(pan, -1, 1);
+    const scale = 0.95 + Math.random() * 0.1, rise = profile[5], length = profile[6];
+    sweep(body, t, side, profile[0] * scale, profile[1] * scale, k, rise, length, profile[7], top);
+    sweep(edge, t, side, profile[2] * scale, profile[3] * scale, k * 0.42, rise * 0.68, length * 0.78, profile[7], top);
+  }
+  spell(key2, strength = 1, pan = 0) {
+    if (this.mix.spells && Object.hasOwn(effects, key2))
+      this._effect(this.v.swell, this.v.edge, effects[key2], strength, pan);
+  }
+  // Only action edges schedule automation. Repeated frames of a charge do
+  // not retrigger a growl. Keep stereo tied to the listener's current yaw.
+  encounter(encounters2, player2, camera2) {
+    if (!this.enabled || this.held || this.ctx?.state !== "running" || !this.mix.monsters) return;
+    const b = encounters2.boss;
+    if (!b) {
+      this._actor = null;
+      return;
+    }
+    const fresh = b !== this._actor, changed = fresh || b.action !== this._action;
+    const t = this.ctx.currentTime;
+    const pain = !fresh && b.hp < this._health - 5 && t >= this._growlAt;
+    this._actor = b;
+    this._health = b.hp;
+    this._action = b.action;
+    if (!changed && !encounters2.impact && !pain) return;
+    const yaw = camera2?.yaw ?? player2.yaw ?? 0;
+    const x = b.x - player2.x, z = b.z - player2.z;
+    const distance = Math.hypot(x, b.y - player2.y, z);
+    const pan = (x * Math.cos(yaw) + z * Math.sin(yaw)) / Math.max(distance, 1);
+    const level = 1 / (1 + distance / 38);
+    const call = calls[b.id];
+    if (encounters2.status === "won" || b.action === "defeated") {
+      this._effect(this.v.body, this.v.rasp, effects.shatter, level, pan);
+    } else if (encounters2.impact) {
+      const profile = b.attack === "beam" ? effects.bolt : b.attack === "ring" ? effects.wave : effects.impact;
+      const mark = encounters2.warning;
+      const dx = mark.x - player2.x, dz = mark.z - player2.z, r = Math.hypot(dx, dz);
+      this._effect(
+        this.v.body,
+        this.v.rasp,
+        profile,
+        encounters2.hit ? 1 : 1 / (1 + r / 24),
+        (dx * Math.cos(yaw) + dz * Math.sin(yaw)) / Math.max(r, 2)
+      );
+    } else if (fresh || b.action === "windup" && changed) {
+      this._effect(this.v.body, this.v.rasp, call, fresh ? 0.75 * level : level, pan);
+      this._growlAt = t + 0.85;
+    } else if (changed && b.action === "attack") {
+      const profile = b.index === 1 ? effects.shear : b.index === 2 ? effects.lance : effects.keep;
+      this._effect(this.v.body, this.v.rasp, profile, level, pan);
+    } else if (pain) {
+      this._effect(this.v.body, this.v.rasp, call, level * 0.42, pan);
+      this._growlAt = t + 0.7;
+    }
   }
   _hit(name, hz, q, peak, dur) {
     const v = this.v[name], t = this.ctx.currentTime;
@@ -49046,7 +50485,7 @@ var Sound = class {
     else if (i === 7) this._hit("tap", 3e3, 2, 0.35, 0.5);
     else if (i === 8) {
       this._hit("tap", 5200, 9, 0.55, 0.09);
-      const t = this.ctx.currentTime, v = this.v.stepA;
+      const t = this.ctx.currentTime, v = this.v.tap;
       v.f.frequency.setValueAtTime(3600, t + 0.32);
       v.f.Q.setValueAtTime(9, t + 0.32);
       v.g.gain.setValueAtTime(1e-4, t + 0.32);
@@ -49087,15 +50526,15 @@ var Sound = class {
     } else if (what === "heavy") {
       this._bell(392, 0.4 * p, 3.2);
       this._ring(this.sub, 41, 0.6 * p, 2);
-      this.thunder(0, p, 1);
+      this.spell("impact", p);
     } else if (what === "thrust") {
       this._bell(520, 0.3 * p, 1.4);
-      this._hit("boom", 120, 0.8, 0.8 * p, 0.35);
+      this.spell("impact", 0.8 * p);
     } else if (what === "sheath") this._hit("tap", 4200, 6, 0.6 * p, 0.06);
     else if (what === "parry") {
       this._bell(1800, 0.25 * p, 0.6);
-      this._hit("crack", 3e3, 1.2, 0.4 * p, 0.08);
-    } else if (what === "tick") this._hit("stepA", 4800, 8, 0.12 * p, 0.04);
+      this.spell("parry", 0.55 * p);
+    } else if (what === "tick") this._hit("tap", 4800, 8, 0.12 * p, 0.04);
     else if (what === "whoosh") this.whoosh(p);
     else if (what === "fly" || what === "ward" || what === "swarm") {
       const g = this.ring2.g.gain, hz = what === "fly" ? 1760 : what === "ward" ? 1480 : 990;
@@ -49112,9 +50551,9 @@ var Sound = class {
     } else if (what === "rift") {
       this._ring(this.sub, 33, 0.7 * p, 6);
       this._ring(this.ring2, 2960, 0.05 * p, 6);
-      this._hit("boom", 70, 0.6, 0.7 * p, 1.2);
+      this.spell("door", 0.8 * p);
     } else if (what === "seal") {
-      this._hit("boom", 110, 0.8, 0.9 * p, 0.5);
+      this.spell("guard", p);
       this._bell(587, 0.35 * p, 2.4);
     } else if (what === "stop") {
       const v = this.ring2;
@@ -49154,6 +50593,1070 @@ var Sound = class {
     v.g.gain.setValueAtTime(1e-4, t);
     v.g.gain.linearRampToValueAtTime(0.7 * strength, t + 0.12);
     v.g.gain.exponentialRampToValueAtTime(1e-4, t + 0.55);
+  }
+};
+
+// src/game/encounters.js
+var elements = ["", "Wind", "Fire", "Water", "Gravity", "Ice", "Storm"];
+var forms = ["giant", "beast", "astral"];
+var heights2 = [4.5, 6, 8.2];
+var health = [220, 280, 350];
+var reach2 = [5, 14, 21];
+function roster(biome, rows) {
+  return rows.map(([name, weak, element, primary, secondary], index) => ({
+    biome,
+    index,
+    id: name.toLowerCase().replaceAll(" ", "-"),
+    name,
+    form: forms[index],
+    height: heights2[index],
+    radius: heights2[index] * 0.32,
+    maxHp: health[index],
+    weakness: elements[weak],
+    weak,
+    element,
+    primary,
+    secondary
+  }));
+}
+var BOSSES = {
+  prairie: roster("prairie", [
+    ["Cinder Sentinel", 3, 2, "Cinder stomp", "Falling embers"],
+    ["Briarhart", 2, 1, "Antler rush", "Briar vault"],
+    ["Eclipse", 6, 6, "Eclipse ray", "Umbra pulse"]
+  ]),
+  desert: roster("desert", [
+    ["Sun Colossus", 5, 1, "Dune quake", "Solar hammer"],
+    ["Dune Reaver", 3, 2, "Pincer rush", "Stinger dive"],
+    ["Hollow Sun", 4, 2, "Solar lance", "Corona wave"]
+  ]),
+  snow: roster("snow", [
+    ["Rime Guardian", 2, 5, "Glacier stomp", "Icefall"],
+    ["Frostfang", 6, 5, "Frost rush", "Winter pounce"],
+    ["Aurora Wraith", 2, 5, "Aurora ray", "Polar wave"]
+  ]),
+  jungle: roster("jungle", [
+    ["Moss Titan", 1, 3, "Root quake", "Monsoon hammer"],
+    ["Thorn Prowler", 5, 1, "Talon rush", "Canopy dive"],
+    ["Orchid Void", 6, 3, "Orchid lance", "Petal wave"]
+  ])
+};
+var moves = {
+  stomp: { tell: 1.65, duration: 0.32, r: 10, damage: 22, push: 10 },
+  meteor: { tell: 1.3, duration: 0.54, r: 4.8, damage: 19, push: 7 },
+  dash: { tell: 1.28, duration: 0.62, r: 2.3, damage: 17, push: 10 },
+  leap: { tell: 1.05, duration: 0.78, r: 4.7, damage: 21, push: 8 },
+  beam: { tell: 1.23, duration: 0.34, r: 1.85, damage: 14, push: 5 },
+  ring: { tell: 1.35, duration: 2.3, r: 35, damage: 17, push: 7 }
+};
+function lineDistance(x, z, ax, az, bx, bz) {
+  const dx = bx - ax, dz = bz - az;
+  const u = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+  return Math.hypot(x - ax - dx * u, z - az - dz * u);
+}
+function arc(sword2, x, y, z, r, width, sweep2 = TAU) {
+  sword2._fxNow(FX_ARC, 0.4, 2, width, x, y, z, r, -Math.PI / 2, sweep2, width);
+}
+function floor(map2, sw, x, z) {
+  const h = map2.solidAt(x, z);
+  return sw?.floorAt ? sw.floorAt(x, z, h) : h;
+}
+var Encounters = class {
+  constructor() {
+    this.warning = { active: false, kind: "", name: "", x: 0, y: 0, z: 0, r: 0, progress: 0 };
+    this.reset();
+  }
+  reset() {
+    this.active = false;
+    this.status = "idle";
+    this.boss = null;
+    this.playerHp = 100;
+    this.guard = 0;
+    this.warning.active = false;
+    this.hit = this.parry = this.impact = false;
+    this._age = this._turn = this._volley = this._frost = this._blade = this._burst = 0;
+    this._ax = this._az = this._ix = this._iy = this._iz = 0;
+  }
+  start(biome, index, player2, map2) {
+    const spec = BOSSES[biome]?.[index];
+    if (!spec || !Number.isInteger(index) || !map2 || !player2) return false;
+    this.reset();
+    const b = this.boss = {
+      ...spec,
+      hp: spec.maxHp,
+      phase: 1,
+      hurt: 0,
+      speed: 0,
+      action: "approach",
+      attack: "",
+      progress: 0,
+      x: 0,
+      y: 0,
+      z: 0,
+      yaw: 0
+    };
+    const distance = 18 + index * 4;
+    let best = Infinity;
+    for (const delta of [0, 0.33, -0.33, 0.7, -0.7, 1.4, -1.4, Math.PI]) {
+      const a = (player2.yaw || 0) + delta;
+      const x = player2.x + Math.sin(a) * distance, z = player2.z - Math.cos(a) * distance;
+      if (map2.inside && !map2.inside(x, z, b.radius + 1)) continue;
+      const y = map2.solidAt(x, z);
+      const wet = index !== 2 && map2.layers && map2._bilinear(map2.layers, x, z, 4, 3) > 0.5;
+      const ridge = map2.solidAt((player2.x + x) / 2, (player2.z + z) / 2) > (player2.y + y + b.height) / 2;
+      const cost = Math.abs(delta) + (wet ? 2 : 0) + (ridge ? 1.1 : 0);
+      if (cost < best) {
+        best = cost;
+        b.x = x;
+        b.y = y + (index === 2 ? 2.5 : 0);
+        b.z = z;
+        b.yaw = a + Math.PI;
+      }
+    }
+    if (!Number.isFinite(best)) {
+      this.reset();
+      return false;
+    }
+    this.active = true;
+    this.status = "fight";
+    this._setAction("approach", 2);
+    return true;
+  }
+  shift(dx, dz) {
+    if (!this.boss) return;
+    this.boss.x -= dx;
+    this.boss.z -= dz;
+    this.warning.x -= dx;
+    this.warning.z -= dz;
+    this._ax -= dx;
+    this._az -= dz;
+    this._ix -= dx;
+    this._iz -= dz;
+  }
+  _setAction(action, seconds) {
+    this.boss.action = action;
+    this.boss.progress = 0;
+    this._elapsed = 0;
+    this._duration = seconds;
+  }
+  _damage(amount) {
+    const b = this.boss;
+    const dealt = Math.min(b.hp, amount * (b.action === "recover" ? 1.4 : 1));
+    b.hp -= dealt;
+    b.hurt = Math.min(1, b.hurt + dealt * 0.18);
+    b.phase = b.hp <= b.maxHp / 3 ? 3 : b.hp <= 2 * b.maxHp / 3 ? 2 : 1;
+    if (b.hp <= 0) {
+      this.warning.active = false;
+      this._burst = b.speed = 0;
+      this._setAction("defeated", 0.76);
+    }
+    return dealt;
+  }
+  // Sphere versus upright cylinder, including the suspended astral body.
+  strike(x, y, z, radius, damage) {
+    if (!this.active || !this.boss.hp || !Number.isFinite(damage) || damage <= 0 || !(radius >= 0)) return 0;
+    const b = this.boss, dxz = Math.max(0, Math.hypot(x - b.x, z - b.z) - b.radius);
+    return Math.hypot(dxz, y - clamp(y, b.y, b.y + b.height)) <= radius ? this._damage(damage) : 0;
+  }
+  // Read the actual player strokes, including moving and released spells.
+  // A whole-map brush has less leverage than aiming at the creature itself.
+  _counter(dt, player2, powers2) {
+    const b = this.boss, sw = powers2.sword, a = powers2.b;
+    let dps = 0, heal = 0;
+    for (let i = 0; i < a.length; i += 12) {
+      const k = a[i + 3], s = a[i + 6], mode = a[i + 7], r = a[i + 2];
+      if (!k || !s || r <= 0) continue;
+      if (k === 9 && Math.hypot(player2.x - a[i], player2.z - a[i + 1]) <= r) {
+        heal = Math.max(heal, Math.min(1, s) * (mode === 4 ? 11 : 4));
+      }
+      if (k > 6 || k === 2 && mode === 3) continue;
+      const d = k === 2 || k === 3 || k === 5 ? lineDistance(b.x, b.z, a[i], a[i + 1], a[i + 8], a[i + 9]) : Math.hypot(b.x - a[i], b.z - a[i + 1]);
+      if (d > r + b.radius) continue;
+      if (k === 6) continue;
+      let force = 0;
+      if (k === 1) force = s / 45;
+      if (k === 2) force = mode === 2 ? 0.9 : s / 2150;
+      if (k === 3) force = s / 1.7;
+      if (k === 4) force = s / (mode === 2 ? 29 : 4);
+      if (k === 5) {
+        force = s * 1.25;
+        this._frost = 0.45;
+      }
+      const mult = (k === b.weak ? 1.75 : 1) * Math.min(1, 65 / r);
+      dps += Math.min(1, force) * (k === 2 ? 14 : 11) * mult;
+    }
+    this.playerHp = Math.min(100, this.playerHp + heal * dt);
+    const hole = powers2.hole;
+    if (hole?.on && Math.hypot(b.x - hole.x, b.z - hole.z) < hole.reach) dps += 14;
+    let damage = Math.min(dps, 28) * dt;
+    this._blade = Math.max(0, this._blade - dt);
+    if (this._blade === 0 && sw?.cuts?.(b.x, b.y, b.y + b.height, b.z, b.radius)) {
+      this._blade = 0.24;
+      damage += 24;
+    }
+    for (let k = 0; k < powers2.thunder.length; k++) {
+      const t = powers2.thunder[k];
+      if (Math.hypot(b.x - t.x, b.z - t.z) <= b.radius + (t.hit || 5)) {
+        damage += (b.weak === 6 ? 32 : 19) * Math.min(1.2, t.power || 1);
+        break;
+      }
+    }
+    if (damage > 0) this._damage(damage);
+  }
+  _prepare(player2, map2, sw) {
+    const b = this.boss, w = this.warning;
+    const d = Math.hypot(player2.x - b.x, player2.z - b.z);
+    const secondary = this._turn % 2 === 1;
+    const kind = b.index === 0 ? d > 9 || secondary ? "meteor" : "stomp" : b.index === 1 ? secondary ? "leap" : "dash" : secondary ? "ring" : "beam";
+    const move = moves[kind], centred = kind === "stomp" || kind === "ring";
+    this._ax = b.x;
+    this._az = b.z;
+    w.kind = b.attack = kind;
+    w.active = true;
+    w.r = move.r;
+    w.progress = 0;
+    w.name = kind === "meteor" || kind === "leap" || kind === "ring" ? b.secondary : b.primary;
+    w.x = centred ? b.x : player2.x;
+    w.z = centred ? b.z : player2.z;
+    if (kind === "dash" && d > 0.1) {
+      w.x += (player2.x - b.x) / d * 4;
+      w.z += (player2.z - b.z) / d * 4;
+    }
+    if (kind === "dash" || kind === "leap") {
+      const t = Math.min(1, 36 / (d + 4));
+      w.x = clamp(lerp(b.x, w.x, t), b.radius, map2.size - b.radius);
+      w.z = clamp(lerp(b.z, w.z, t), b.radius, map2.size - b.radius);
+    }
+    w.y = floor(map2, sw, w.x, w.z);
+    if (kind === "beam") w.y = player2.y + 1;
+    if (kind === "meteor" && player2.flying) w.y = player2.y;
+    b.yaw = Math.atan2(player2.x - b.x, b.z - player2.z);
+    this._struck = false;
+    this._setAction("windup", move.tell * (1 - 0.08 * (b.phase - 1)));
+  }
+  _tell(sw) {
+    const b = this.boss, w = this.warning, u = w.progress = b.progress;
+    const y = w.y + 0.45;
+    if (w.kind === "dash" || w.kind === "beam") {
+      const beam = w.kind === "beam";
+      sw._fxNow(FX_SLASH, 0.68, 2, 0.07, b.x, b.y + (beam ? b.height * 0.57 : 0.7), b.z, w.x, y, w.z);
+    }
+    const r = w.kind === "ring" ? 3 + u * 3 : w.r;
+    arc(sw, w.x, y, w.z, r, 0.24);
+    arc(sw, w.x, y + 0.1, w.z, r * 0.86, 0.32, TAU * u);
+    if (w.kind === "meteor") {
+      const h = y + 20 - 10 * u;
+      sw._fxNow(FX_SLASH, 0.4, 2, 0.33, w.x, h + 3, w.z, w.x, h, w.z);
+    }
+  }
+  _impact(x, y, z, kind, player2, sw, swept = false) {
+    const b = this.boss, w = this.warning, move = moves[kind];
+    this._struck = this.impact = true;
+    this._ix = x;
+    this._iy = y;
+    this._iz = z;
+    this._burst = 0.42;
+    const d = Math.hypot(player2.x - x, player2.z - z), h = player2.y - y;
+    if (kind === "beam") {
+      const by = b.y + b.height * 0.57;
+      const dx = x - b.x, dy = y - by, dz = z - b.z;
+      const px = player2.x - b.x, py = player2.y + 1 - by, pz = player2.z - b.z;
+      const t = clamp((px * dx + py * dy + pz * dz) / (dx * dx + dy * dy + dz * dz || 1), 0, 1);
+      if (Math.hypot(px - t * dx, py - t * dy, pz - t * dz) > move.r) return;
+    } else {
+      if (!swept && d > move.r) return;
+      if ((kind === "stomp" || kind === "ring") && h > 1.1) return;
+      if (kind === "meteor" && Math.abs(h) > 5) return;
+      if ((kind === "dash" || kind === "leap") && h > 3) return;
+    }
+    if (this.guard > 0 || sw.ward?.[3]) {
+      this.parry = true;
+      sw._fxNow(FX_SLASH, 0.18, 1, 0.32, player2.x, player2.y + 1, player2.z, b.x, b.y + b.height * 0.5, b.z);
+      this._damage(this.guard > 0 ? 32 : 14);
+      return;
+    }
+    this.hit = true;
+    this.playerHp = Math.max(0, this.playerHp - move.damage - (b.phase - 1) * 2);
+    player2.vx += (d > 0.1 ? (player2.x - x) / d : Math.sin(b.yaw)) * move.push;
+    player2.vz += (d > 0.1 ? (player2.z - z) / d : -Math.cos(b.yaw)) * move.push;
+    if (!player2.flying) {
+      player2.vy = Math.max(player2.vy, move.push * 0.5);
+      player2.onGround = false;
+    }
+    if (this.playerHp <= 0) {
+      this.status = "lost";
+      this.active = w.active = false;
+    }
+  }
+  _attack(player2, map2, sw) {
+    const b = this.boss, w = this.warning, k = w.kind, u = b.progress;
+    const ox = b.x, oz = b.z;
+    if (k === "dash" || k === "leap") {
+      const f = smoothstep(0, 1, u);
+      b.x = lerp(this._ax, w.x, f);
+      b.z = lerp(this._az, w.z, f);
+      const ground = floor(map2, sw, b.x, b.z);
+      b.y = ground + (k === "leap" ? Math.sin(u * Math.PI) * 4.5 : 0);
+      if (k === "dash") {
+        sw._fxNow(FX_SPARKS, u * 0.65, 2, 1, b.x, b.y + 0.5, b.z, this._ax, b.y, this._az);
+        if (!this._struck && lineDistance(player2.x, player2.z, ox, oz, b.x, b.z) <= w.r)
+          this._impact(b.x, ground, b.z, k, player2, sw, true);
+      }
+    } else if (k === "ring") {
+      const r = w.r * u, d = Math.hypot(player2.x - w.x, player2.z - w.z);
+      arc(sw, w.x, w.y + 0.38, w.z, r, 1.1);
+      if (!this._struck && d <= r + 0.55) this._impact(w.x, floor(map2, sw, player2.x, player2.z), w.z, k, player2, sw, true);
+    } else if (k === "beam") {
+      sw._fxNow(FX_SLASH, 0.16 + u * 0.54, 2, 0.55, b.x, b.y + b.height * 0.57, b.z, w.x, w.y, w.z);
+      if (!this._struck) this._impact(w.x, w.y, w.z, k, player2, sw);
+    } else if (k === "meteor") {
+      const y = w.y + 10 * (1 - u * u);
+      sw._fxNow(FX_SLASH, 0.2, 2, 0.7, w.x, y + 5, w.z, w.x, y, w.z);
+    }
+    if (u >= 1 && !this._struck && k !== "ring") this._impact(w.x, w.y, w.z, k, player2, sw);
+  }
+  // Borrow an empty pulse slot after Powers.update. It clears/replaces this
+  // transient brush next frame. Never evict a player spell or overwrite aim.
+  _aftermath(dt, powers2) {
+    const b = this.boss, w = this.warning, sw = powers2.sword;
+    const x = this._ix, y = this._iy, z = this._iz, t = 1 - this._burst / 0.42;
+    const r = Math.min(9, w.r + 1.7);
+    sw._fxNow(FX_RING, t, 2, 1.1, x, y, z, r, 0, 0);
+    sw._fxNow(FX_SPARKS, t, 2, 1.3, x, y, z, x, y + 3, z);
+    for (let s = 7; s >= 1; s--) if (!powers2.b[s * 12 + 3]) {
+      const element = b.element;
+      const force = element === 1 ? 45 : element === 2 ? 3600 : element === 3 ? 1.5 : element === 5 ? 3 : 1;
+      powers2._set(s, x, z, r, element, 0, 0, force * (1 - t), element === 1 ? 1 : 0, x, z, y, element === 5 ? 1.25 : 1);
+      break;
+    }
+    this._burst -= dt;
+  }
+  update(dt, player2, map2, powers2) {
+    this.hit = this.impact = this.parry = false;
+    if (!this.active || dt <= 0) return;
+    const b = this.boss, sw = powers2.sword;
+    if (b.action === "defeated") {
+      this._elapsed += dt;
+      b.progress = Math.min(1, this._elapsed / this._duration);
+      b.hurt = 1 - b.progress;
+      if (b.progress >= 1) {
+        this.status = "won";
+        this.active = false;
+      }
+      return;
+    }
+    const dx = player2.x - b.x, dz = player2.z - b.z, d = Math.hypot(dx, dz);
+    if (d > 180 || Math.abs(b.y - player2.y) > 140) {
+      this.reset();
+      return;
+    }
+    b.hurt = Math.max(0, b.hurt - dt * 2.4);
+    this._frost = Math.max(0, this._frost - dt);
+    this._counter(dt, player2, powers2);
+    if (!b.hp) return;
+    const clock2 = powers2.timeAt(b.x, b.z);
+    const step2 = dt * clamp(clock2.scale - 0.65 * clock2.rewind, 0.15, 1.35) * (this._frost > 0 ? 0.72 : 1);
+    const ox = b.x, oz = b.z;
+    this._age += step2;
+    this._elapsed += step2;
+    b.progress = Math.min(1, this._elapsed / this._duration);
+    if (b.action === "approach") {
+      b.yaw += wrapAngle(Math.atan2(dx, -dz) - b.yaw) * Math.min(1, step2 * 9);
+      const v = clamp((d - reach2[b.index]) * 1.6, -3, 6 + b.index) * step2 / (d || 1);
+      const side = Math.sin(this._age * 0.88) * (b.index + 0.4) * step2 / (d || 1);
+      b.x = clamp(b.x + dx * v - dz * side, b.radius, map2.size - b.radius);
+      b.z = clamp(b.z + dz * v + dx * side, b.radius, map2.size - b.radius);
+      b.y = floor(map2, sw, b.x, b.z) + (b.index === 2 ? 2.5 + 0.55 * Math.sin(this._age * 2) : 0);
+      if (b.progress >= 1) this._prepare(player2, map2, sw);
+    } else if (b.action === "windup") {
+      this._tell(sw);
+      if (b.progress >= 1) {
+        this.warning.active = false;
+        this._setAction("attack", moves[b.attack].duration);
+      }
+    } else if (b.action === "attack") {
+      this._attack(player2, map2, sw);
+      if (this.active && b.hp > 0 && b.progress >= 1) {
+        if (b.attack === "beam" && ++this._volley < b.phase) this._prepare(player2, map2, sw);
+        else {
+          this._turn++;
+          this._volley = 0;
+          this._setAction("recover", 1.4 - 0.15 * b.phase);
+        }
+      }
+    } else if (b.action === "recover" && b.progress >= 1) {
+      this._setAction("approach", 2.15 - 0.28 * b.phase);
+    }
+    if (!b.hp) return;
+    b.speed = Math.hypot(b.x - ox, b.z - oz) / dt;
+    if (this._burst > 0) this._aftermath(dt, powers2);
+  }
+};
+
+// src/game/arcana.js
+var TAU5 = 2 * Math.PI;
+var clamp12 = (x, a, b) => Math.min(b, Math.max(a, x));
+var DELAY = { guard: 3.8, door: 0.28, loop: 0.75, keep: 1.5, shear: 1.3, sun: 2.4, bolt: 1.9, lance: 0.39, wave: 2.1 };
+var SIGIL = 0;
+var SHIELD = 1;
+var STAR = 2;
+var RUPTURE = 3;
+var FLARE = 4;
+var WARM = 0;
+var BLUE = 1;
+var CRIMSON = 2;
+var gesture = { guard: 3, door: 9, loop: 9, keep: 7, shear: 4, sun: 11, bolt: 5, lance: 8, wave: 1 };
+var idle = { sel: 0, area: 0.35, cast: { pressed: false, down: false, released: false, heldMs: 0, mag: 0, dx: 0, dy: 0, peak: 0, cancelled: false } };
+var ordinaryInput = (input) => input.spell ? idle : input;
+var Arcana = class {
+  constructor(encounters2, sound2) {
+    this.encounters = encounters2;
+    this.sound = sound2;
+    this.keep = new Keep();
+    this.cool = {};
+    this.effects = Array.from({ length: 20 }, () => ({}));
+    this.loop = {};
+    this.sun = {};
+    this.aim = {};
+    this.wave = {};
+    this.burst = {};
+    this.reset();
+  }
+  reset() {
+    this.keep.reset();
+    this.encounters.reset();
+    for (const k in DELAY) this.cool[k] = 0;
+    this.key = "";
+    this.held = "";
+    this.charge = 0;
+    this.count = 0;
+    this.loop.life = this.sun.life = this.wave.life = this.burst.life = this.time = 0;
+    this.message = "";
+    this.feedback = 0;
+    this.warped = false;
+    this.tap = -1;
+    this.quick = false;
+  }
+  shift(dx, dz) {
+    this.encounters.shift(dx, dz);
+    this.keep.shift(dx, dz);
+    for (const q of [this.loop, this.sun, this.wave, this.burst]) if (q.life > 0) {
+      q.x -= dx;
+      q.z -= dz;
+    }
+    if (this.sun.life > 0) {
+      this.sun.ax -= dx;
+      this.sun.az -= dz;
+    }
+  }
+  _show(type, x, y, z, r, tint2, alpha = 1, flat2 = true) {
+    if (this.count === this.effects.length) return;
+    const o = this.effects[this.count++];
+    o.type = type;
+    o.x = x;
+    o.y = y;
+    o.z = z;
+    o.r = r;
+    o.tint = tint2;
+    o.alpha = alpha;
+    o.flat = flat2;
+  }
+  _say(msg) {
+    this.message = msg;
+    this.feedback = 1.45;
+  }
+  _sound(key2, q = 1) {
+    this.sound?.spell(key2, q, 0);
+  }
+  // Use the sight ray for masonry. A bounded cone around the reticle
+  // accommodates the difference between the chase camera and the hand.
+  _target(key2, p, c, m, pw, folk2, plants, area) {
+    const a = this.aim, en = this.encounters, b = en.boss;
+    const free = key2 === "door" || key2 === "keep" || key2 === "loop";
+    const t = free ? c.aim : pw.sword.aimAt(c, m, folk2, plants);
+    const max = key2 === "door" ? 260 : key2 === "loop" ? 48 : key2 === "keep" ? 64 : 150;
+    const len2 = Math.hypot(c.dx, c.dz) || 1;
+    const range = t?.hit ? Math.hypot(t.x - p.x, t.z - p.z) : Infinity;
+    const reach3 = Number.isFinite(range) ? clamp12(range, 4, max) : key2 === "loop" ? 7 : key2 === "keep" ? 18 : 35;
+    a.x = clamp12(p.x + c.dx / len2 * reach3, 12, m.size - 12);
+    a.z = clamp12(p.z + c.dz / len2 * reach3, 12, m.size - 12);
+    a.y = m.solidAt(a.x, a.z);
+    a.ux = c.dx / len2;
+    a.uz = c.dz / len2;
+    if (free) return;
+    if (t.hit && range <= max) {
+      a.x = t.x;
+      a.y = t.y;
+      a.z = t.z;
+    }
+    const hit = this.keep.ray(c, Math.min(max, t.hit ? t.dist + 0.1 : max));
+    if (hit) {
+      a.x = c.x + hit * c.dx;
+      a.y = c.y + hit * c.dy;
+      a.z = c.z + hit * c.dz;
+      return;
+    }
+    if (en.active) {
+      const x = b.x - c.x, z = b.z - c.z, y = b.y + b.height * 0.52 - c.y;
+      const along = x * c.dx + z * c.dz + y * c.dy, across = Math.abs(x * a.uz - z * a.ux);
+      if (along > 0 && along < max && across < b.radius + 1.3 + along * 0.105 && Math.abs(y - along * c.dy) < b.height + along * 0.22 && (!t.hit || t.dist > along - b.radius - 3)) {
+        a.x = b.x;
+        a.y = b.y + b.height * 0.5;
+        a.z = b.z;
+      }
+    }
+  }
+  _rift(p, pw, m, a, area) {
+    const list = pw._ends;
+    if (list.length === 2) list.length = 0;
+    let x = a.x, z = a.z, di = 0, dj = 0;
+    const size = m.cell || 1;
+    if (list.length) {
+      const entry = list[0];
+      di = Math.round((x - entry.x) / size);
+      dj = Math.round((z - entry.z) / size);
+      if (Math.hypot(di, dj) * size < 6) {
+        this._say("Aim further from the first gate");
+        return;
+      }
+      x = entry.x + di * size;
+      z = entry.z + dj * size;
+    } else pw._pr = 1.8 + 2.5 * area;
+    const yaw = Math.atan2(p.x - x, z - p.z);
+    list.push({ x, z, yaw, open: 0, di, dj });
+    pw._plife = 45;
+    pw.portalGen++;
+    pw._portals(0);
+    this._say(list.length === 1 ? "Aim at the exit and cast again" : "Rift linked \xB7 walk through");
+  }
+  _fracture(x, y, z, r, blade2, pw, m, folk2) {
+    const stones = this.keep.breakAt(x, y, z, r, blade2);
+    const ground = m.solidAt(x, z);
+    let cut = blade2;
+    if (!cut && folk2) for (const h of folk2.houses) {
+      if (h.damage < 0.7 && Math.hypot(h.x - x, h.z - z) < r + h.rad && Math.abs(h.y - y) < r + h.hh) {
+        cut = true;
+        break;
+      }
+    }
+    if (cut) pw.sword._level(x, z, r, ground + clamp12(y - ground, 0.95, 3), 0, TAU5, 0, 1, 1, 0);
+    if (stones || cut) this._sound("shatter", Math.min(1, 0.35 + stones / 75));
+  }
+  _impact(pw, m, folk2, x, y, z, r, power, sky) {
+    const floor2 = m.solidAt(x, z);
+    this.encounters.strike(x, y, z, r, power * (sky ? 44 : 56));
+    if (sky) pw._strike(x, z, power, 0, 0.45, power > 0.8 ? "giant" : null);
+    else {
+      pw._pulse(1.45, x, z, r, 2, 0, 0, 5200 * power, 1, floor2, 1);
+      pw._pulse(0.65, x, z, r * 1.8, 15, 0, 0, 0.65 * power, 0, floor2, 0, void 0, void 0, 34);
+    }
+    this._fracture(x, y, z, r, false, pw, m, folk2);
+    pw.sword._fxAdd(FX_RING, 0.57, sky ? 1 : 2, 1.2, x, floor2 + 0.45, z, 1.7 * r, 0, 0);
+    pw.sword._fxAdd(FX_SPARKS, 0.65, 2, 1.2, x, y, z, x, y + r, z);
+    Object.assign(this.burst, { x, y: Math.max(y, floor2 + 0.8), z, r, life: 0.56, sky });
+    this._sound("impact", power);
+  }
+  _cast(key2, p, pw, m, folk2, area, q) {
+    const a = this.aim, x = a.x, y = a.y, z = a.z, sw = pw.sword, en = this.encounters;
+    this.cool[key2] = DELAY[key2];
+    this.tap = gesture[key2];
+    this._sound(key2, q);
+    if (key2 === "guard") {
+      en.guard = 1.5;
+      return;
+    }
+    if (key2 === "door") {
+      this._rift(p, pw, m, a, area);
+      return;
+    }
+    if (key2 === "loop") {
+      Object.assign(this.loop, { life: 30, x, y, z, r: 1.6 + area * 1.45, top: y + 8 + 8 * area });
+      this._say("Walk into the blue seal \xB7 steer out to escape");
+      return;
+    }
+    if (key2 === "keep") {
+      if (Math.hypot(p.x - x, p.z - z) < 6 || Math.abs(m.solidAt(x + 2, z) - m.solidAt(x - 2, z)) > 3) {
+        this._say("Aim at open ground at least 6 m away");
+        this.cool.keep = 0;
+        return;
+      }
+      this.keep.raise(m, x, z, Math.atan2(-a.ux, -a.uz));
+      return;
+    }
+    if (key2 === "sun") {
+      Object.assign(this.sun, {
+        ax: p.x + a.ux * 5 - a.uz * 3,
+        ay: p.y + 4,
+        az: p.z + a.uz * 5 + a.ux * 3,
+        x,
+        y,
+        z,
+        power: q,
+        r: 4 + q * 5 + area * 2,
+        life: 0.76
+      });
+    } else if (key2 === "bolt") {
+      this._impact(pw, m, folk2, x, y, z, 3 + 4 * q + 2 * area, q, true);
+    } else if (key2 === "wave") {
+      Object.assign(this.wave, { life: 1.45, x: p.x, y: p.y, z: p.z, ux: a.ux, uz: a.uz, hit: false, area });
+    } else if (key2 === "shear") {
+      const r = 4 + area * 5;
+      sw._fxAdd(FX_SLASH, 0.36, 2, 0.65, x - a.uz * r, y - 1, z + a.ux * r, x + a.uz * r, y + 1, z - a.ux * r);
+      sw._fxAdd(FX_SPARKS, 0.48, 2, 0.9, x - a.uz * r, y, z + a.ux * r, x + a.uz * r, y, z - a.ux * r);
+      this._fracture(x, y, z, r, true, pw, m, folk2);
+      en.strike(x, y, z, r, 21);
+    } else if (key2 === "lance") {
+      sw._fxAdd(FX_SLASH, 0.26, 1, 0.33, p.x - a.uz * 0.39, p.y + 1.35, p.z + a.ux * 0.39, x, y, z);
+      sw._fxAdd(FX_SPARKS, 0.3, 1, 0.6, x, y, z, x, y + 1, z);
+      en.strike(x, y, z, 1.5 + area, 9);
+      this.keep.breakAt(x, y, z, 1.2, true);
+      pw._pulse(0.2, x, z, 1.4, 6, 0, 0, 0.28, 0, y, 1);
+    }
+  }
+  _travel(dt, p, pw, m, folk2) {
+    const s = this.sun, w = this.wave, l = this.loop, b = this.burst;
+    if (b.life > 0) {
+      b.life -= dt;
+      const k = Math.max(0, b.life / 0.56);
+      this._show(FLARE, b.x, b.y, b.z, b.r * (1.12 - k * 0.7), b.sky ? BLUE : WARM, k * k, false);
+    }
+    if (s.life > 0) {
+      s.life -= dt;
+      const k = Math.min(1, 1 - s.life / 0.76);
+      const x = s.ax + (s.x - s.ax) * k, y = s.ay + (s.y - s.ay) * k + 24 * k * (1 - k), z = s.az + (s.z - s.az) * k;
+      this._show(STAR, x, y, z, 0.34 * s.r, WARM, 1, false);
+      if (s.life <= 0) this._impact(pw, m, folk2, x, y, z, s.r, s.power, false);
+    }
+    if (w.life > 0) {
+      w.life -= dt;
+      const r = 2.6 + (1.45 - w.life) * (1.6 + 1.5 * w.area);
+      w.x += dt * w.ux * 21;
+      w.z += dt * w.uz * 21;
+      w.y = m.solidAt(w.x, w.z);
+      if (!w.hit) w.hit = this.encounters.strike(w.x, w.y + 1.6, w.z, r, 32) > 0;
+      for (let j = -1; j <= 1; j++) {
+        const x = w.x + j * w.uz * r * 0.84, z = w.z - j * w.ux * r * 0.84;
+        this._show(FLARE, x, m.solidAt(x, z) + 0.75, z, r * 0.62, WARM, 0.72, false);
+      }
+      for (let j = 7; j > 0; j--) if (!pw.b[j * 12 + 3]) {
+        pw._set(j, w.x, w.z, r, 2, 0, 0, 5800, 1, w.x, w.z, w.y, 1);
+        break;
+      }
+    }
+    if (l.life > 0) {
+      l.life = Math.max(0, l.life - dt);
+      const alpha = Math.min(1, l.life * 2);
+      this._show(RUPTURE, l.x, l.y + 0.23, l.z, l.r, BLUE, alpha);
+      this._show(RUPTURE, l.x, l.top, l.z, l.r, BLUE, alpha);
+      this._show(SIGIL, l.x, l.y + 1.25, l.z, l.r * 1.02, BLUE, alpha * 0.8);
+      for (let j = 0; j < 8; j++) {
+        const k = (this.time * 0.55 + j * 0.375) % 1, angle = j * 2.4 + k * 1.6;
+        const x = l.x + Math.cos(angle) * l.r * 0.9, z = l.z + Math.sin(angle) * l.r * 0.9;
+        this._show(FLARE, x, l.y + 1.2 + (1 - k * k) * (l.top - l.y - 1.2), z, 0.12 + 0.11 * k, BLUE, alpha, false);
+      }
+      if (!p.flying && p.vy <= 0 && (p.x - l.x) ** 2 + (p.z - l.z) ** 2 < l.r * l.r && p.y <= l.y + 0.53 && p.y >= l.y - 1) {
+        p.y = l.top - 0.14;
+        p.vy = clamp12(p.vy, -27, -2);
+        p.onGround = false;
+        this.warped = true;
+        this._sound("loop", 0.48);
+      }
+    }
+  }
+  update(dt, input, p, c, m, pw, folk2, plants) {
+    const key2 = input.spell || "", pad = input.cast, en = this.encounters;
+    this.count = 0;
+    this.time += dt;
+    this.feedback -= dt;
+    this.warped = false;
+    this.tap = -1;
+    for (const k in this.cool) if (this.cool[k] > 0) this.cool[k] = Math.max(0, this.cool[k] - dt);
+    en.guard = Math.max(0, en.guard - dt);
+    if (this.quick && !this.cool.guard && en.active) this._cast("guard", p, pw, m, folk2, 0, 1);
+    this.quick = false;
+    if (this.key !== key2 || pad.cancelled) {
+      this.held = "";
+      this.charge = 0;
+      this.key = key2;
+      this.feedback = 0;
+    }
+    if (key2 && DELAY[key2] && !pad.cancelled) {
+      const area = clamp12(input.area ?? 0.5, 0, 1);
+      if ((pad.pressed || key2 === "lance" && pad.down) && !this.cool[key2]) this.held = key2;
+      if (this.held) {
+        this._target(key2, p, c, m, pw, folk2, plants, area);
+        const charged = key2 === "sun" || key2 === "bolt";
+        if (charged && pad.down && !pad.released) {
+          this.charge = Math.min(1, this.charge + dt / 1.6);
+          const a = this.aim;
+          this._show(SIGIL, a.x, m.solidAt(a.x, a.z) + 0.35, a.z, 2.8 + this.charge * 4, key2 === "bolt" ? BLUE : WARM);
+          if (key2 === "sun") this._show(STAR, p.x + a.ux * 5 - a.uz * 3, p.y + 3.8, p.z + a.uz * 5 + a.ux * 3, 0.7 + this.charge * 1.85, WARM, 1, false);
+          else this._show(SIGIL, a.x, a.y + 7, a.z, 2 + this.charge * 3, BLUE);
+        } else {
+          this._cast(key2, p, pw, m, folk2, area, charged ? 0.4 + 0.6 * this.charge : 1);
+          this.held = "";
+          this.charge = 0;
+        }
+      }
+    }
+    this._travel(dt, p, pw, m, folk2);
+    this.keep.step(dt, m, this.loop, p, pw);
+    en.update(dt, p, m, pw);
+    if (en.guard > 0) this._show(SHIELD, p.x, p.y + 1, p.z, 1.6, WARM, Math.min(1, en.guard * 4), false);
+    if (en.parry) {
+      const b = en.boss, y = b.y + b.height * 0.54;
+      for (let i = -1; i <= 1; i += 2) pw.sword._fxAdd(FX_SLASH, 0.43, 2, 0.85, b.x + 3 * c.dz, y + 3 * i, b.z - 3 * c.dx, b.x - 3 * c.dz, y - 3 * i, b.z + 3 * c.dx);
+      this._say("Counter");
+      this._sound("parry");
+      en.guard = 0;
+    }
+    if (en.active) {
+      const b = en.boss, w = en.warning;
+      if (w.active) {
+        this._show(SIGIL, w.x, w.y + 0.25, w.z, Math.min(9, w.r), CRIMSON, 0.55 + 0.4 * w.progress);
+        if (b.index === 2) {
+          for (let i = 0; i < 3; i++) {
+            const angle = i * TAU5 / 3 + this.time * 0.7;
+            this._show(SIGIL, b.x + Math.cos(angle) * 5, b.y + 3 + Math.sin(angle) * 4, b.z + Math.sin(angle) * 2, 1.4, CRIMSON, 0.85, false);
+          }
+        }
+      }
+      if (b.action === "attack" && w.kind === "meteor") this._show(STAR, w.x, w.y + 10 * (1 - b.progress * b.progress), w.z, 2, CRIMSON, 1, false);
+      if (en.impact) this.keep.breakAt(w.x, w.y, w.z, w.r);
+    }
+    return this.feedback > 0 ? this.message : "";
+  }
+  get pose() {
+    return this.held ? gesture[this.held] : -1;
+  }
+};
+
+// src/ui/arcana.js
+var book = glyph('<path d="M16 10C12 7 7 6 3 7v18c4-1 9 0 13 3 4-3 9-4 13-3V7c-4-1-9 0-13 3Zm0 1v17"/><path d="m16 1 1.5 4.5L22 7l-4.5 1.5L16 13l-1.5-4.5L10 7l4.5-1.5Z" fill="currentColor"/>');
+var helm = glyph('<path d="M10 12 4 8 2 3l1 10 5 3 1 8 5 4V17l-5-2 7 1 7-1-5 2v11l5-4 1-8 5-3 1-10-2 5-6 4M9 11l7-6 7 6"/>');
+var close = glyph('<path d="M8 8l16 16M24 8 8 24"/>');
+var speaker = glyph('<path d="M4 12h6l7-7v22l-7-7H4ZM21 11q5 5 0 10m4-14q8 9 0 18"/>');
+var crest2 = {
+  giant: '<path d="m20 29-9-8-3-12 14 9 10-9 10 9 14-9-3 12-9 8M16 25l2 19 10 9V34l-8-4 12 2 12-2-8 4v19l10-9 2-19M19 46 6 50l5-11 5-2m29 9 13 4-5-11-5-2"/><path d="m32 14 5 9-5 5-5-5Z" fill="currentColor"/>',
+  beast: '<path d="M21 25 10 17 8 7m6 13-8-2M18 23l-2-13m27 15 11-8 2-10m-6 13 8-2m-12 5 2-13M22 26l-11-2 6 10 4 1 2 8 6 10h6l6-10 2-8 4-1 6-10-11 2-10-5Z"/><path d="m23 32 6 4-5-1Zm18 0-6 4 5-1ZM29 46h6l-3 3Z" fill="currentColor"/>',
+  astral: '<circle cx="32" cy="31" r="17"/><path d="M32 4v9m0 36v10M5 31h9m36 0h9M13 12l6 6m26 26 6 6M13 50l6-6m26-26 6-6M9 31Q32 6 55 31 32 56 9 31Z"/><path d="m32 21 3 7 6 3-6 3-3 7-3-7-6-3 6-3Z" fill="currentColor"/>'
+};
+var places = { prairie: "Prairie", desert: "Dune desert", snow: "Snow mountain", jungle: "Jungle" };
+var progressKey = "biomesss.guardians.v1";
+function emblem(form) {
+  return `<svg aria-hidden="true" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9">
+    <circle cx="32" cy="32" r="29" opacity=".35" stroke-width=".8" stroke-dasharray="1 3"/>${crest2[form]}</svg>`;
+}
+var ArcanaUI = class {
+  constructor({ touch: touch2, shell: shell2, encounters: encounters2, sound: sound2, onStart, onWithdraw, onGuard }) {
+    this.touch = touch2;
+    this.sound = sound2;
+    this.shell = shell2;
+    this.fight = encounters2;
+    this.start = onStart;
+    this.withdraw = onWithdraw;
+    this.wins = /* @__PURE__ */ new Set();
+    try {
+      const saved = JSON.parse(localStorage.getItem(progressKey));
+      if (Array.isArray(saved)) for (const profiles of Object.values(BOSSES)) {
+        for (const b of profiles) if (saved.includes(b.id)) this.wins.add(b.id);
+      }
+    } catch {
+    }
+    this.hud = document.getElementById("hud");
+    const bar = this.bar = document.createElement("div");
+    bar.id = "arcana";
+    bar.hidden = true;
+    bar.innerHTML = `<div class="ac-dock">
+        <button id="spellBtn" title="Spellbook (Q)" aria-label="Spellbook" aria-haspopup="dialog"><i>${book}</i><span>Spells</span></button>
+        <button id="bossBtn" title="Bosses (B)" aria-label="Bosses" aria-haspopup="dialog"><i>${helm}</i><span>Bosses</span></button>
+      </div>
+      <section class="ac-battle" hidden aria-label="Boss battle">
+        <div class="ac-health"><strong></strong><span class="ac-phase"></span><span class="ac-value"></span></div>
+        <div class="ac-track" role="meter" aria-label="Boss health" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+        <div class="ac-health ac-me"><span>You</span><div class="ac-track" role="meter" aria-label="Your health" aria-valuemin="0" aria-valuemax="100"><i></i></div><span class="ac-value"></span></div>
+        <div class="ac-danger" role="status"></div>
+      </section>`;
+    this.hud.appendChild(bar);
+    this.guard = document.createElement("button");
+    this.guard.id = "quick-guard";
+    this.guard.hidden = true;
+    this.guard.title = "Riposte (R)";
+    this.guard.innerHTML = spellByKey.get("guard").icon + "<span>Guard</span>";
+    this.guard.onclick = () => onGuard?.();
+    bar.appendChild(this.guard);
+    this.bins = new Uint32Array(201);
+    this.frames = this.ms = this.late = 0;
+    this.spellButton = bar.querySelector("#spellBtn");
+    this.bossButton = bar.querySelector("#bossBtn");
+    this.spellButton.onclick = () => this.open("spells");
+    this.bossButton.onclick = () => this.open("bosses");
+    this.battle = bar.querySelector(".ac-battle");
+    this.name = bar.querySelector("strong");
+    this.danger = bar.querySelector(".ac-danger");
+    this.phase = bar.querySelector(".ac-phase");
+    this.health = [...bar.querySelectorAll(".ac-track")].map((track, i) => ({ track, fill: track.firstElementChild, label: bar.querySelectorAll(".ac-value")[i], value: -1 }));
+    const sheet = this.sheet = document.createElement("dialog");
+    sheet.id = "arcana-sheet";
+    sheet.setAttribute("aria-label", "Spellbook and boss challenges");
+    sheet.innerHTML = `<header><nav aria-label="Choose a page">
+        <button data-page="spells">Spells</button><button data-page="powers">Powers</button><button data-page="bosses">Bosses</button>
+      </nav><span class="ac-place"></span><button data-page="mix" aria-label="Sound levels" title="Sound levels">${speaker}</button>
+      <button data-do="close" aria-label="Close">${close}</button></header>
+      <div class="ac-content"></div><footer></footer>`;
+    document.body.appendChild(sheet);
+    this.pages = sheet.querySelectorAll("[data-page]");
+    this.pages[3].hidden = !sound2?.setMix;
+    this.content = sheet.querySelector(".ac-content");
+    this.footer = sheet.querySelector("footer");
+    sheet.onclick = (e) => this._click(e);
+    sheet.oninput = (e) => {
+      const slider = e.target;
+      if (slider.type !== "range") return;
+      this.sound.setMix(slider.name, slider.valueAsNumber / 100);
+      slider.nextElementSibling.textContent = slider.value + "%";
+    };
+    sheet.oncancel = (e) => {
+      e.preventDefault();
+      this.close();
+    };
+    window.addEventListener("keydown", (e) => {
+      if (!this.biome || this.shell.menuOpen || e.altKey || e.metaKey || e.ctrlKey || e.repeat) return;
+      const k = e.key.toLowerCase();
+      if (k === "r" && !sheet.open && this.fight.active) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        onGuard?.();
+        return;
+      }
+      if (k === "q" || k === "b" && this.options.length) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const page = k === "b" ? "bosses" : "spells";
+        if (sheet.open && this.page === page) this.close();
+        else this.open(page);
+      } else if (sheet.open && this.page === "spells" && /^[1-9]$/.test(k)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this._equip(SPELLS[Number(k) - 1]);
+      }
+    }, true);
+  }
+  enter(biome) {
+    if (this.sheet.open) this.close(false);
+    this.biome = biome;
+    this.options = BOSSES[biome] || [];
+    this.bar.hidden = !biome;
+    this.bossButton.hidden = this.pages[2].hidden = !this.options.length;
+    this.hud.classList.toggle("ac-enabled", !!biome);
+    this.hud.classList.remove("ac-fighting");
+    this.battle.hidden = true;
+    this.guard.hidden = true;
+    this.status = this.boss = this.key = null;
+    this.touch.setSpell("");
+    this._selection("", 0);
+  }
+  open(page = "spells") {
+    if (!this.biome || this.shell.menuOpen) return;
+    if (!this.sheet.open) {
+      this.shell.onMenu("pause");
+      this.touch.setEnabled(false);
+      this.touch.cast.pressed = false;
+    }
+    const active2 = this.fight.status === "fight";
+    const result = this.status === "won" || this.status === "lost";
+    if (result) page = "bosses";
+    this.page = page;
+    for (const button of this.pages) {
+      button.setAttribute("aria-pressed", String(button.dataset.page === page));
+      button.disabled = result;
+    }
+    this.sheet.querySelector(".ac-place").textContent = places[this.biome] || "Practice";
+    this.content.className = "ac-content ac-" + page;
+    let html = "";
+    let help;
+    if (page === "mix") {
+      for (const group of ["nature", "monsters", "spells"]) {
+        const level = Math.round((this.sound.mix[group] ?? 1) * 100);
+        html += `<label>${group[0].toUpperCase() + group.slice(1)}
+          <input type="range" min="0" max="100" name="${group}" value="${level}">
+          <output>${level}%</output></label>`;
+      }
+      help = this.sound.enabled ? "Sound resumes when you return to play." : "Sound is muted in the pause menu.";
+    } else if (page === "spells") {
+      for (const [index, s] of SPELLS.entries()) {
+        html += `<button style="--tone:${s.tint}" data-spell="${s.key}" aria-pressed="${this.touch.spell === s.key}">
+          <i>${s.icon}</i><span><b>${s.name}</b><small>${s.tip}</small></span><kbd>${index + 1}</kbd></button>`;
+      }
+      help = "Choose a spell, then use the large pad or E to cast.";
+    } else if (page === "powers") {
+      for (let i = 0; i < NAMES.length; i++) {
+        if (i === LIGHT && !this.touch.elLight) continue;
+        const cls = i === SWORD ? "sword" : i === LIGHT ? "sun" : POWERS[i];
+        html += `<button data-power="${i}" class="tc-${cls}" aria-pressed="${!this.touch.spell && this.touch.sel === i}">
+          <i>${this.touch._icons[i]}</i><b>${NAMES[i]}</b></button>`;
+      }
+      help = "Tap, hold or slide on the large pad. The right slider changes size.";
+    } else if (active2 || result) {
+      const b = this.fight.boss;
+      const victory = this.status === "won";
+      const title = active2 ? "Fight paused" : victory ? "Victory" : "Defeat";
+      const profile = BOSSES[b.biome][b.index];
+      this.content.className = "ac-content ac-outcome";
+      html = `<div class="ac-crest">${emblem(profile.form)}</div>
+        <div><span class="ac-kicker">${title}</span><h2>${b.name}</h2>
+        <p>${active2 ? "Weak to " + profile.weakness : victory ? "Defeated in " + places[b.biome] : "Try " + profile.weakness + " against this boss."}</p>
+        <div class="ac-actions">
+        <button data-do="${active2 ? "close" : "retry"}">${active2 ? "Resume" : victory ? "Fight again" : "Try again"}</button>
+        <button data-do="leave">${active2 ? "Withdraw" : "Return to world"}</button></div></div>`;
+      help = this._progress();
+      if (this.frames > 10) {
+        let n = 0, p95 = 0;
+        for (; p95 < 200; p95++) {
+          n += this.bins[p95];
+          if (n >= this.frames * 0.95) break;
+        }
+        help = (this.frames * 1e3 / this.ms).toFixed(1) + " fps \xB7 p95 " + p95 + (p95 === 200 ? "+" : "") + " ms \xB7 " + this.late + " late";
+      }
+    } else {
+      this.options.forEach((profile, index) => {
+        const won = this.wins.has(profile.id);
+        html += `<button data-boss="${index}">
+          <i>${emblem(profile.form)}</i><b>${profile.name}</b><small>Weak to ${profile.weakness}</small>
+          <span>${won ? "\u2713 Rematch" : "Challenge"}</span></button>`;
+      });
+      help = this._progress();
+    }
+    this.content.innerHTML = html;
+    this.footer.textContent = help;
+    if (!this.sheet.open) this.sheet.showModal();
+    (this.content.querySelector('[aria-pressed="true"]') || this.content.querySelector("button,input"))?.focus({ preventScroll: true });
+  }
+  _progress() {
+    const count = this.options.filter((p) => this.wins.has(p.id)).length;
+    return `${count} / ${this.options.length} defeated here    \xB7    ${this.wins.size} / ${Object.values(BOSSES).flat().length} worldwide`;
+  }
+  _equip(spell) {
+    if (!this.touch.setSpell(spell.key)) return;
+    this.close();
+    this.shell.toast(spell.name + " \xB7 " + spell.tip, 2400);
+  }
+  _click(e) {
+    const button = e.target.closest("button");
+    if (!button) {
+      if (e.target === this.sheet) {
+        const { left, right, top, bottom } = this.sheet.getBoundingClientRect();
+        if (e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom) this.close();
+      }
+      return;
+    }
+    const d = button.dataset;
+    if (d.page) return this.open(d.page);
+    if (d.spell) return this._equip(spellByKey.get(d.spell));
+    if (d.power !== void 0) {
+      const i = Number(d.power);
+      const t = this.touch;
+      if (i === SWORD) t.setSword(true);
+      else {
+        t.setSel(i);
+        if (i < POWERS.length) t.setPage(Math.floor(i / 5));
+      }
+    }
+    if (d.boss !== void 0 || d.do === "retry") {
+      if (this.start(d.do === "retry" ? this.boss.index : Number(d.boss)) === false) {
+        this.close();
+        this.shell.toast("Move to open ground and try the challenge again.");
+        return;
+      }
+    }
+    if (d.do === "leave" && this.fight.active) this.withdraw();
+    this.close();
+  }
+  close(resume = true) {
+    if (!this.sheet.open) return;
+    if (this.fight.status === "lost" || this.fight.status === "won") this.withdraw();
+    this.sheet.close();
+    this.touch.setEnabled(true);
+    document.activeElement?.blur();
+    if (resume) this.shell.onMenu("resume");
+  }
+  _selection(key2, cooldown) {
+    const pad = this.touch.elPad;
+    if (key2 !== this.key) {
+      this.key = key2;
+      const s = spellByKey.get(key2);
+      this.spellButton.firstElementChild.innerHTML = s?.icon || book;
+      this.spellButton.lastElementChild.textContent = s?.name || "Spells";
+      this.spellButton.setAttribute("aria-label", s ? "Spellbook, " + s.name + " equipped" : "Spellbook");
+      this.spellButton.style.color = s?.tint || "";
+    }
+    const tenths = key2 ? Math.max(0, Math.ceil(10 * cooldown)) : 0;
+    if (this.cool !== tenths) {
+      this.cool = tenths;
+      pad.dataset.wait = tenths ? (tenths / 10).toFixed(1) : "";
+    }
+  }
+  _hp(meter, percent) {
+    const value = Math.min(100, Math.max(0, Math.ceil(percent)));
+    if (meter.value === value) return;
+    meter.value = value;
+    meter.fill.style.transform = "scaleX(" + value * 0.01 + ")";
+    meter.track.setAttribute("aria-valuenow", value);
+    meter.label.textContent = value + "%";
+  }
+  update(key2 = this.touch.spell, cooldown = 0, guardCooldown = 0, interval = 0) {
+    if (!this.biome) return;
+    this._selection(key2, cooldown);
+    const f = this.fight, b = f.boss;
+    if (f.status !== this.status || this.boss !== b) {
+      this.status = f.status;
+      this.boss = b;
+      this.battle.hidden = !f.active;
+      this.guard.hidden = !f.active;
+      if (f.active) {
+        this.bins.fill(0);
+        this.frames = this.ms = this.late = 0;
+      }
+      this.hud.classList.toggle("ac-fighting", !!f.active);
+      this.parryUntil = 0;
+      if (b) this.name.textContent = b.name;
+      if (b && (f.status === "won" || f.status === "lost")) {
+        if (f.status === "won" && !this.wins.has(b.id)) {
+          this.wins.add(b.id);
+          try {
+            localStorage.setItem(progressKey, JSON.stringify([...this.wins]));
+          } catch {
+          }
+        }
+        this.open("bosses");
+        return;
+      }
+    }
+    if (!f.active || !b) return;
+    if (interval > 0) {
+      this.ms += interval;
+      this.frames++;
+      if (interval > 41.7) this.late++;
+      this.bins[Math.min(200, Math.round(interval))]++;
+    }
+    const tenth = Math.ceil(guardCooldown * 10);
+    if (tenth !== this.guardWait) {
+      this.guardWait = tenth;
+      this.guard.disabled = tenth > 0;
+      this.guard.lastElementChild.textContent = tenth ? (tenth / 10).toFixed(1) : "Guard";
+    }
+    this._hp(this.health[0], 100 * b.hp / b.maxHp);
+    this._hp(this.health[1], f.playerHp);
+    if (this.lastPhase !== b.phase) {
+      this.lastPhase = b.phase;
+      this.phase.textContent = "Phase " + b.phase;
+    }
+    if (f.parry) this.parryUntil = performance.now() + 650;
+    const alert = f.parry || this.parryUntil > performance.now() ? "Reflected" : f.warning?.active ? f.warning.name : f.guard > 0 ? "Guard up" : "";
+    if (this.lastAlert !== alert) {
+      this.lastAlert = alert;
+      this.danger.textContent = alert;
+    }
   }
 };
 
@@ -49982,25 +52485,25 @@ function layout2(v, place) {
   let yardR = 0;
   if (v.plan === "square") {
     if (B2.well) house(4, 0, 0, 0, -1, r() * 6.3);
-    const R = 12 + n * 1.9;
+    const R2 = 12 + n * 1.9;
     for (let i = 0; i < n; i++) {
       const a = (i + 0.5) / n * Math.PI * 2 + (r() - 0.5) * 0.45;
-      for (let t = 0, rr2 = R + r() * 6; t < 5; t++, rr2 += 5) if (house(home(), Math.cos(a) * rr2, Math.sin(a) * rr2, 0, 0)) break;
+      for (let t = 0, rr2 = R2 + r() * 6; t < 5; t++, rr2 += 5) if (house(home(), Math.cos(a) * rr2, Math.sin(a) * rr2, 0, 0)) break;
     }
     if (B2.barn >= 0) for (let k = 0; k < (v.size === 2 ? 2 : 1); k++) {
-      const a = r() * 6.3, rr2 = R + 16;
+      const a = r() * 6.3, rr2 = R2 + 16;
       house(B2.barn, Math.cos(a) * rr2, Math.sin(a) * rr2, 0, 0);
     }
-    yardR = R + 6;
+    yardR = R2 + 6;
     for (const h of houses) if (h.style !== 4) {
       const f = [h.x + Math.sin(h.yaw) * (h.d / 2 + 1), h.z - Math.cos(h.yaw) * (h.d / 2 + 1)];
       path([f[0] * 0.25, f[1] * 0.25], f, 1.6, h);
     }
-    path(P(-R - 140 - r() * 80, 0), P(-R * 0.4, 0), 3.2);
-    path(P(R * 0.4, 0), P(R + 120 + r() * 100, 0), 3.2);
+    path(P(-R2 - 140 - r() * 80, 0), P(-R2 * 0.4, 0), 3.2);
+    path(P(R2 * 0.4, 0), P(R2 + 120 + r() * 100, 0), 3.2);
     const nf = prairie ? v.size === 2 ? 7 : 4 : 0;
     for (let i = 0, t = 0; i < nf && t < 40; t++) {
-      const a = r() * Math.PI * 2, d0 = R + 30 + r() * 70, hl = 18 + r() * 22, hw = 12 + r() * 18;
+      const a = r() * Math.PI * 2, d0 = R2 + 30 + r() * 70, hl = 18 + r() * 22, hw = 12 + r() * 18;
       const [u, s] = [Math.cos(a) * d0, Math.sin(a) * d0];
       if (Math.abs(s) < hw + 5) continue;
       const [x, z] = P(u, s);
@@ -50149,10 +52652,10 @@ function checkLayout2(lay, r, x0, z0) {
   for (const e of lay.fenceAll) e.ok = e.f.ok;
   lay.fences = lay.fenceAll.filter((e) => e.ok);
   lay.fenceOk = lay.fences.length > 0;
-  let R = 20;
-  for (const f of lay.fields) R = Math.max(R, Math.hypot(f.x, f.z) + Math.hypot(f.hl, f.hw));
-  for (const p of lay.paths) R = Math.max(R, Math.hypot(p.ax, p.az), Math.hypot(p.bx, p.bz));
-  lay.R = R;
+  let R2 = 20;
+  for (const f of lay.fields) R2 = Math.max(R2, Math.hypot(f.x, f.z) + Math.hypot(f.hl, f.hw));
+  for (const p of lay.paths) R2 = Math.max(R2, Math.hypot(p.ax, p.az), Math.hypot(p.bx, p.bz));
+  lay.R = R2;
 }
 
 // src/game/errands.js
@@ -50251,11 +52754,11 @@ function planErrand(c, X, r) {
       const a = pick(st, r), ang = r() * 6.283;
       steps.push({ x: a.x + Math.cos(ang) * 4, z: a.z + Math.sin(ang) * 4, work: pick([P.BACK, P.HIPS], r), dur: rr(r, 8, 16), fx: a.x, fz: a.z, near: 1.5 });
     } else if (kind === "watch") {
-      const R = X.R + 6, a0 = r() * 6.283, dir = r() < 0.5 ? 1 : -1, n = 3 + Math.floor(r() * 2);
+      const R2 = X.R + 6, a0 = r() * 6.283, dir = r() < 0.5 ? 1 : -1, n = 3 + Math.floor(r() * 2);
       for (let k = 0; k < n; k++) {
-        const a = a0 + dir * k * rr(r, 0.6, 1), x = v.lx + Math.cos(a) * R, z = v.lz + Math.sin(a) * R;
+        const a = a0 + dir * k * rr(r, 0.6, 1), x = v.lx + Math.cos(a) * R2, z = v.lz + Math.sin(a) * R2;
         if (X.wet(x, z) > 0.1) continue;
-        steps.push({ x, z, work: pick([P.BACK, P.HIPS, 0], r), dur: rr(r, 4, 8), fx: v.lx + Math.cos(a) * (R + 40), fz: v.lz + Math.sin(a) * (R + 40) });
+        steps.push({ x, z, work: pick([P.BACK, P.HIPS, 0], r), dur: rr(r, 4, 8), fx: v.lx + Math.cos(a) * (R2 + 40), fz: v.lz + Math.sin(a) * (R2 + 40) });
       }
     } else if (kind === "play") {
       const n = 4 + Math.floor(r() * 3);
@@ -50288,9 +52791,9 @@ var LIFE = 600;
 var TOPPLE = 0.6;
 var LEAN2 = 1.45;
 var hyp2 = (a, b) => Math.sqrt(a * a + b * b);
-var clamp10 = (x, a, b) => x < a ? a : x > b ? b : x;
-var ease3 = (t) => {
-  const k = clamp10(t, 0, 1);
+var clamp13 = (x, a, b) => x < a ? a : x > b ? b : x;
+var ease4 = (t) => {
+  const k = clamp13(t, 0, 1);
   return k * k * (3 - 2 * k);
 };
 function setYaw(M, yaw) {
@@ -50564,9 +53067,9 @@ var FolkCut = class {
     this._made = this.serial;
     for (const c of F.creatures) {
       if (c.gone || c.hidden) continue;
-      const B2 = this._body[c.kind] || this._body[0], s = c.scale, H = (this._lying(c) ? Math.max(B2.width, 0.4) : B2.height) * s;
+      const B2 = this._body[c.kind] || this._body[0], s = c.scale, H2 = (this._lying(c) ? Math.max(B2.width, 0.4) : B2.height) * s;
       const r = (c.K.person ? 0.3 : 0.5 * Math.max(B2.width, B2.length * 0.7)) * s;
-      if (!eventHits(ev, k, c.x, c.y, c.y + H, c.z, r)) continue;
+      if (!eventHits(ev, k, c.x, c.y, c.y + H2, c.z, r)) continue;
       if (level && c.y >= ev[o + V_Y] - 0.02) continue;
       eventPlane(ev, k, c.x, c.y + B2.middle * s, c.z, c.seed, pl);
       this._cutCreature(c, pl, ev, k, ev[o + V_DELAY]);
@@ -50623,8 +53126,8 @@ var FolkCut = class {
     const F = this.folk, B2 = this._body[c.kind] || this._body[0], s = c.scale;
     const cx = c.x, cy = c.y + B2.middle * s, cz = c.z;
     const dc = pl[0] * cx + pl[1] * cy + pl[2] * cz + pl[3], side = c.K.person ? 0.25 : 0.5 * Math.max(B2.width, B2.length);
-    const reach2 = (hyp2(pl[0], pl[2]) * side + Math.abs(pl[1]) * B2.height * 0.5) * s;
-    if (Math.abs(pl[1]) < 0.7 && Math.abs(dc) > reach2 * 0.95) pl[3] -= dc;
+    const reach3 = (hyp2(pl[0], pl[2]) * side + Math.abs(pl[1]) * B2.height * 0.5) * s;
+    if (Math.abs(pl[1]) < 0.7 && Math.abs(dc) > reach3 * 0.95) pl[3] -= dc;
     F._swallowed(c);
     this.hurt.push(c);
     this.stats.cut++;
@@ -50759,9 +53262,9 @@ var FolkCut = class {
   // How a half moves (by the plane's lie; k: the way its own side lies from the plane, world, unit), and where its
   // middle is in its frame
   _settle(q, kx, ky, kz, dx, dz, delay, y0) {
-    const s = q.s, pl = q.pl, H = q.H;
+    const s = q.s, pl = q.pl, H2 = q.H;
     const kfx = -pl[0], kfy = -pl[1], kfz = -pl[2];
-    const hx = q.person ? 0.25 : this._body[q.kind].width * 0.5, hz = q.person ? 0.15 : this._body[q.kind].length * 0.5, hy = H * 0.5;
+    const hx = q.person ? 0.25 : this._body[q.kind].width * 0.5, hz = q.person ? 0.15 : this._body[q.kind].length * 0.5, hy = H2 * 0.5;
     const Rk = Math.abs(kfx) * hx + Math.abs(kfy) * hy + Math.abs(kfz) * hz;
     const sc = -(pl[0] * 0 + pl[1] * hy + pl[2] * 0 + pl[3]);
     const off = Math.max(0.05, (Rk - sc) * 0.5);
@@ -50860,7 +53363,7 @@ var FolkCut = class {
     C2[10] = c.action;
     C2[11] = c.actionT;
     C2[12] = c.look;
-    C2[13] = clamp10(c.heat, 0, 1);
+    C2[13] = clamp13(c.heat, 0, 1);
     C2[14] = c.char;
     C2[15] = 0;
     C2[16] = c.frozen;
@@ -50913,23 +53416,23 @@ var FolkCut = class {
     for (let side = 0; side < 2; side++) {
       const q = side ? b : a, sg = side ? -1 : 1;
       q.h = h;
-      const R = q.row;
-      R[0] = h.x;
-      R[1] = h.y;
-      R[2] = h.z;
-      R[3] = h.yaw;
-      R[4] = h.w;
-      R[5] = h.d;
-      R[6] = h.hh;
-      R[7] = h.style;
-      R[8] = h.seed;
-      R[9] = 0;
-      R[10] = Math.max(h.char, h.burnt);
-      R[11] = h.fire;
-      R[12] = h.ice;
-      R[13] = h.snowRoof;
-      R[14] = h.found;
-      R[15] = 0;
+      const R2 = q.row;
+      R2[0] = h.x;
+      R2[1] = h.y;
+      R2[2] = h.z;
+      R2[3] = h.yaw;
+      R2[4] = h.w;
+      R2[5] = h.d;
+      R2[6] = h.hh;
+      R2[7] = h.style;
+      R2[8] = h.seed;
+      R2[9] = 0;
+      R2[10] = Math.max(h.char, h.burnt);
+      R2[11] = h.fire;
+      R2[12] = h.ice;
+      R2[13] = h.snowRoof;
+      R2[14] = h.found;
+      R2[15] = 0;
       const nx = pl[0] * sg, ny = pl[1] * sg, nz = pl[2] * sg, d = pl[3] * sg;
       q.pl[0] = c * nx + s * nz;
       q.pl[1] = ny;
@@ -51010,15 +53513,15 @@ var FolkCut = class {
       q.pl[2] = mx * Zx + my * Zy + mz * Zz;
       q.pl[3] = mx * s.x + my * s.y + mz * s.z + md;
       q.pl2.fill(0);
-      const R = q.row;
-      R[0] = s.x;
-      R[1] = s.y;
-      R[2] = s.z;
-      R[3] = s.kind;
-      R[4] = Yx;
-      R[5] = Yy;
-      R[6] = Yz;
-      R[7] = 1;
+      const R2 = q.row;
+      R2[0] = s.x;
+      R2[1] = s.y;
+      R2[2] = s.z;
+      R2[3] = s.kind;
+      R2[4] = Yx;
+      R2[5] = Yy;
+      R2[6] = Yz;
+      R2[7] = 1;
       q.vx = s.vx * 0.25 - mx * 1.6;
       q.vy = Math.max(0, s.vy * 0.2) + 1.2 - my * 1.6;
       q.vz = s.vz * 0.25 - mz * 1.6;
@@ -51051,8 +53554,8 @@ var FolkCut = class {
     let any = false;
     for (const q of this.halves) {
       if (!q.on || q.born > made) continue;
-      const ax = this._anchorX(q), ay = this._anchorY(q), az = this._anchorZ(q), R = q.H * q.s * 0.55;
-      if (!eventHits(ev, k, ax, ay - R, ay + R, az, R) || ay - R >= plane2) continue;
+      const ax = this._anchorX(q), ay = this._anchorY(q), az = this._anchorZ(q), R2 = q.H * q.s * 0.55;
+      if (!eventHits(ev, k, ax, ay - R2, ay + R2, az, R2) || ay - R2 >= plane2) continue;
       eventPlane(ev, k, ax, ay, az, 0.5, pl);
       const side = pl[0] * ax + pl[1] * ay + pl[2] * az + pl[3] >= 0 ? 1 : -1;
       if (this._settled(q)) this._bake(q);
@@ -51072,9 +53575,9 @@ var FolkCut = class {
     }
     for (const q of this.houseHalves) {
       if (!q.on || q.born > made) continue;
-      const H = q.row[6] + 2;
-      if (!eventHits(ev, k, q.x, q.y, q.y + H, q.z, 0.35 * hyp2(q.row[4], q.row[5])) || q.y >= plane2) continue;
-      eventPlane(ev, k, q.x, q.y + H * 0.5, q.z, 0.5, pl);
+      const H2 = q.row[6] + 2;
+      if (!eventHits(ev, k, q.x, q.y, q.y + H2, q.z, 0.35 * hyp2(q.row[4], q.row[5])) || q.y >= plane2) continue;
+      eventPlane(ev, k, q.x, q.y + H2 * 0.5, q.z, 0.5, pl);
       const side = pl[0] * q.x + pl[2] * q.z + pl[1] * (q.y + 1) + pl[3] >= 0 ? 1 : -1;
       if (q.pl2[0] === 0 && q.pl2[1] === 0 && q.pl2[2] === 0) {
         const c = Math.cos(q.row[3]), s = Math.sin(q.row[3]);
@@ -51124,10 +53627,10 @@ var FolkCut = class {
     }
     for (const q of this.shotHalves) {
       if (!q.on) continue;
-      const R = q.row;
-      if (!eventHits(ev, k, R[0], R[1] - 0.5, R[1] + 0.5, R[2], 0.6) || R[1] - 0.5 >= plane2) continue;
-      eventPlane(ev, k, R[0], R[1], R[2], 0.5, pl);
-      const side = pl[0] * R[0] + pl[1] * R[1] + pl[2] * R[2] + pl[3] >= 0 ? 1 : -1;
+      const R2 = q.row;
+      if (!eventHits(ev, k, R2[0], R2[1] - 0.5, R2[1] + 0.5, R2[2], 0.6) || R2[1] - 0.5 >= plane2) continue;
+      eventPlane(ev, k, R2[0], R2[1], R2[2], 0.5, pl);
+      const side = pl[0] * R2[0] + pl[1] * R2[1] + pl[2] * R2[2] + pl[3] >= 0 ? 1 : -1;
       q.vx += pl[0] * side * 4;
       q.vz += pl[2] * side * 4;
       q.vy += 2.5;
@@ -51245,7 +53748,7 @@ var FolkCut = class {
   // an earlier push, done or under way, made part of where it starts from (so a new one does not snap it back)
   _foldKnock(q) {
     if (q.kt < 0) return;
-    const e = ease3(q.kt / 0.45), mx = q.kx * e, mz = q.kz * e, th = q.spin * e;
+    const e = ease4(q.kt / 0.45), mx = q.kx * e, mz = q.kz * e, th = q.spin * e;
     const ax = q.A0[0] + mx, az = q.A0[2] + mz, c = Math.cos(th), sn = Math.sin(th);
     const turn2 = (x, z, out) => {
       out[0] = c * x + sn * z;
@@ -51296,13 +53799,13 @@ var FolkCut = class {
   // The ward: hostile creatures inside it are severed (a vertical plane through their middle along the blades' way),
   // and shots inside it are cut
   _ward(ctx, sw, W) {
-    const F = this.folk, wx = W[0], wz = W[1], R = W[2], pl = this._pl;
+    const F = this.folk, wx = W[0], wz = W[1], R2 = W[2], pl = this._pl;
     this.hurt.length = 0;
     let any = false;
     for (const c of F.creatures) {
       if (c.gone || c.hidden || c.state !== "hostile") continue;
       const B2 = this._body[c.kind] || this._body[0], dx = c.x - wx, dz = c.z - wz, d = hyp2(dx, dz);
-      if (d > R + 0.5 * B2.width * c.scale) continue;
+      if (d > R2 + 0.5 * B2.width * c.scale) continue;
       const tx = d > 1e-3 ? -dz / d : 1, tz = d > 1e-3 ? dx / d : 0;
       pl[0] = tx;
       pl[1] = 0;
@@ -51318,7 +53821,7 @@ var FolkCut = class {
     }
     for (const s of F.shots) {
       if (s.gone || s.stuck) continue;
-      if (hyp2(s.x - wx, s.z - wz) > R) continue;
+      if (hyp2(s.x - wx, s.z - wz) > R2) continue;
       this._cutShot(s, null);
       any = true;
     }
@@ -51328,10 +53831,10 @@ var FolkCut = class {
       e.hurt = this.hurt;
       e.x = wx;
       e.z = wz;
-      e.r = R;
+      e.r = R2;
       F.happened(e);
       this.stats.wardDoors++;
-      if (F.cutLog) F.cutLog.push({ ward: true, x: wx, z: wz, r: R, harm: 1, hurt: this.hurt.length });
+      if (F.cutLog) F.cutLog.push({ ward: true, x: wx, z: wz, r: R2, harm: 1, hurt: this.hurt.length });
     }
     this.hurt.length = 0;
   }
@@ -51409,18 +53912,18 @@ var FolkCut = class {
       z = ev[o + V_Z0];
       r = ev[o + V_HALF];
     } else if (kind === K_LEVEL) {
-      const sweep = ev[o + V_A1], R = ev[o + V_HALF];
-      if (Math.abs(sweep) < Math.PI) {
-        const b = ev[o + V_A0] + sweep * 0.5;
+      const sweep2 = ev[o + V_A1], R2 = ev[o + V_HALF];
+      if (Math.abs(sweep2) < Math.PI) {
+        const b = ev[o + V_A0] + sweep2 * 0.5;
         x0 = ev[o + V_X0];
         z0 = ev[o + V_Z0];
-        x = x0 + Math.cos(b) * R;
-        z = z0 + Math.sin(b) * R;
-        r = R * Math.sin(Math.abs(sweep) * 0.5);
+        x = x0 + Math.cos(b) * R2;
+        z = z0 + Math.sin(b) * R2;
+        r = R2 * Math.sin(Math.abs(sweep2) * 0.5);
       } else {
         x = ev[o + V_X0];
         z = ev[o + V_Z0];
-        r = R;
+        r = R2;
       }
     } else {
       x0 = ev[o + V_X0];
@@ -51446,7 +53949,7 @@ var FolkCut = class {
         if (c.gone) continue;
         let qx = x, qz = z;
         if (has && s2 > 0.01) {
-          const t = clamp10(((c.x - x0) * sx + (c.z - z0) * sz) / s2, 0, 1);
+          const t = clamp13(((c.x - x0) * sx + (c.z - z0) * sz) / s2, 0, 1);
           qx = x0 + sx * t;
           qz = z0 + sz * t;
         }
@@ -51535,7 +54038,7 @@ var FolkCut = class {
   }
   _half(q, dt0, sw, map2) {
     const ax0 = this._anchorX(q), az0 = this._anchorZ(q);
-    const tm = sw ? sw.timeAt(ax0, az0) : null, scale = tm ? clamp10(tm.scale, 0, RUSH.sim) : 1;
+    const tm = sw ? sw.timeAt(ax0, az0) : null, scale = tm ? clamp13(tm.scale, 0, RUSH.sim) : 1;
     if (q.going) {
       q.fade -= dt0 / 0.35;
       if (q.fade <= 0) {
@@ -51565,19 +54068,19 @@ var FolkCut = class {
         q.pz += g[1];
       }
     }
-    const tau = q.t - q.delay, R = this._M, M2 = this._M2;
+    const tau = q.t - q.delay, R2 = this._M, M2 = this._M2;
     let Ax = q.A0[0], Ay = q.A0[1], Az = q.A0[2];
     let target = this._floor(sw, map2, Ax, Az);
     if (tau <= 0) {
-      R[0] = 1;
-      R[1] = 0;
-      R[2] = 0;
-      R[3] = 0;
-      R[4] = 1;
-      R[5] = 0;
-      R[6] = 0;
-      R[7] = 0;
-      R[8] = 1;
+      R2[0] = 1;
+      R2[1] = 0;
+      R2[2] = 0;
+      R2[3] = 0;
+      R2[4] = 1;
+      R2[5] = 0;
+      R2[6] = 0;
+      R2[7] = 0;
+      R2[8] = 1;
     } else if (q.mode === 1 || q.mode === 4) {
       const along = q.mode === 1 ? 2 * tau : Math.min(tau * tau, 2 + 2 * Math.max(0, tau - 1.4));
       Ax += q.dx * along;
@@ -51585,58 +54088,58 @@ var FolkCut = class {
       const tf = q.mode === 1 ? tau - q.edge / 2 : along >= q.edge ? tau - Math.sqrt(q.edge) : -1;
       if (tf > 0) {
         const tip = Math.min(LEAN2, 3.2 * tf);
-        setAxis(R, q.dz, 0, -q.dx, tip);
+        setAxis(R2, q.dz, 0, -q.dx, tip);
         target = this._floor(sw, map2, Ax, Az) + q.restH - q.A0[1];
         this._fall(q, dt, target);
       } else {
-        R[0] = 1;
-        R[1] = 0;
-        R[2] = 0;
-        R[3] = 0;
-        R[4] = 1;
-        R[5] = 0;
-        R[6] = 0;
-        R[7] = 0;
-        R[8] = 1;
+        R2[0] = 1;
+        R2[1] = 0;
+        R2[2] = 0;
+        R2[3] = 0;
+        R2[4] = 1;
+        R2[5] = 0;
+        R2[6] = 0;
+        R2[7] = 0;
+        R2[8] = 1;
       }
       Ay += q.sink;
     } else if (q.mode === 2 || q.mode === 3) {
       const tt = tau - (q.mode === 2 ? q.wait : 0), th = tt > 0 ? q.lean * Math.min(1, tt / TOPPLE * (tt / TOPPLE)) : 0;
-      setAxis(R, q.ax, 0, q.az, th);
-      const rx = Ax - q.px, ry = Ay - q.py, rz = Az - q.pz, e = ease3(tt / TOPPLE);
-      Ax = q.px + R[0] * rx + R[1] * ry + R[2] * rz + q.sx * e;
-      Ay = q.py + R[3] * rx + R[4] * ry + R[5] * rz;
-      Az = q.pz + R[6] * rx + R[7] * ry + R[8] * rz + q.sz * e;
+      setAxis(R2, q.ax, 0, q.az, th);
+      const rx = Ax - q.px, ry = Ay - q.py, rz = Az - q.pz, e = ease4(tt / TOPPLE);
+      Ax = q.px + R2[0] * rx + R2[1] * ry + R2[2] * rz + q.sx * e;
+      Ay = q.py + R2[3] * rx + R2[4] * ry + R2[5] * rz;
+      Az = q.pz + R2[6] * rx + R2[7] * ry + R2[8] * rz + q.sz * e;
       this._fall(q, dt, this._floor(sw, map2, q.px, q.pz) - q.y0);
       Ay += q.sink;
     } else {
-      R[0] = 1;
-      R[1] = 0;
-      R[2] = 0;
-      R[3] = 0;
-      R[4] = 1;
-      R[5] = 0;
-      R[6] = 0;
-      R[7] = 0;
-      R[8] = 1;
+      R2[0] = 1;
+      R2[1] = 0;
+      R2[2] = 0;
+      R2[3] = 0;
+      R2[4] = 1;
+      R2[5] = 0;
+      R2[6] = 0;
+      R2[7] = 0;
+      R2[8] = 1;
       this._fall(q, dt, Math.min(0, this._floor(sw, map2, Ax, Az) + q.restH * 0.5 - q.A0[1]));
       Ay += q.sink;
     }
     if (q.kt >= 0) {
       q.kt += dt;
-      const e = ease3(q.kt / 0.45);
+      const e = ease4(q.kt / 0.45);
       Ax += q.kx * e;
       Az += q.kz * e;
       Ay += 2.4 * e * (1 - e);
       setAxis(M2, 0, 1, 0, q.spin * e);
-      mul5(this._v3 || (this._v3 = new Float64Array(9)), M2, R);
-      R.set(this._v3);
+      mul5(this._v3 || (this._v3 = new Float64Array(9)), M2, R2);
+      R2.set(this._v3);
     }
     if (q.sink < -8 && sw && sw.floorAt(Ax, Az, map2.solidAt(Ax, Az), true) < map2.solidAt(Ax, Az) - 1e3) {
       q.on = false;
       return;
     }
-    mul5(q.M, R, q.M0);
+    mul5(q.M, R2, q.M0);
     const v = this._v;
     apply2(q.M, q.al[0] * q.s, q.al[1] * q.s, q.al[2] * q.s, v, 0);
     q.P[0] = Ax - v[0];
@@ -51673,7 +54176,7 @@ var FolkCut = class {
       if (h) h.cut = false;
       return;
     }
-    const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp10(tm.scale, 0, RUSH.sim) : 1);
+    const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp13(tm.scale, 0, RUSH.sim) : 1);
     q.t += dt;
     {
       const P = sw && sw.powers, rv = P && P.reviveAt ? P.reviveAt(q.x0, q.z0) : 0;
@@ -51692,7 +54195,7 @@ var FolkCut = class {
     let x = q.x0, y = q.y0, z = q.z0;
     if (tau > 0) {
       if (q.mode === 0) {
-        const e = ease3(tau);
+        const e = ease4(tau);
         x += q.dx * 3 * e;
         z += q.dz * 3 * e;
         if (tau > 0.7) {
@@ -51704,7 +54207,7 @@ var FolkCut = class {
         }
         y += q.drop;
       } else if (q.mode === 2) {
-        const e = ease3(tau);
+        const e = ease4(tau);
         x += q.dx * 0.5 * e;
         z += q.dz * 0.5 * e;
         y -= Math.min(1, tau / 8);
@@ -51720,34 +54223,34 @@ var FolkCut = class {
     }
   }
   _shotHalf(q, dt0, sw, map2) {
-    const R = q.row, tm = sw ? sw.timeAt(R[0], R[2]) : null, dt = dt0 * (tm ? clamp10(tm.scale, 0, RUSH.sim) : 1);
+    const R2 = q.row, tm = sw ? sw.timeAt(R2[0], R2[2]) : null, dt = dt0 * (tm ? clamp13(tm.scale, 0, RUSH.sim) : 1);
     q.life += dt;
     if (q.life > 10) {
-      R[7] = Math.max(0, 1 - (q.life - 10) / 1.5);
-      if (R[7] < 0.05) {
+      R2[7] = Math.max(0, 1 - (q.life - 10) / 1.5);
+      if (R2[7] < 0.05) {
         q.on = false;
         return;
       }
     }
     if (q.stuck || dt <= 0) return;
     q.vy -= G3 * dt;
-    R[0] += q.vx * dt;
-    R[1] += q.vy * dt;
-    R[2] += q.vz * dt;
+    R2[0] += q.vx * dt;
+    R2[1] += q.vy * dt;
+    R2[2] += q.vz * dt;
     q.ph += q.wx * dt;
     const yaw = q.wz * dt, cy = Math.cos(yaw), sy = Math.sin(yaw), hx = q.hx * cy - q.hz * sy;
     q.hz = q.hx * sy + q.hz * cy;
     q.hx = hx;
     const cp = Math.cos(q.ph);
-    R[4] = q.hx * cp;
-    R[5] = Math.sin(q.ph);
-    R[6] = q.hz * cp;
-    const fl = this._floor(sw, map2, R[0], R[2]);
-    if (R[1] <= fl + 0.04) {
-      R[1] = fl + (R[3] === 2 ? 0.06 : 0.03);
-      R[4] = q.hx;
-      R[6] = q.hz;
-      R[5] = 0;
+    R2[4] = q.hx * cp;
+    R2[5] = Math.sin(q.ph);
+    R2[6] = q.hz * cp;
+    const fl = this._floor(sw, map2, R2[0], R2[2]);
+    if (R2[1] <= fl + 0.04) {
+      R2[1] = fl + (R2[3] === 2 ? 0.06 : 0.03);
+      R2[4] = q.hx;
+      R2[6] = q.hz;
+      R2[5] = 0;
       q.ph = 0;
       q.stuck = true;
       q.life = Math.max(q.life, 0);
@@ -51781,18 +54284,18 @@ var FolkCut = class {
     }
     draw.nCuts = n;
     let m = 0;
-    const H = draw.cutHouses;
+    const H2 = draw.cutHouses;
     for (const q of this.houseHalves) {
       if (!q.on) continue;
       const o = m * HOUSE_CUT_FLOATS;
       m++;
-      H.set(q.row, o);
-      H[o] = q.x;
-      H[o + 1] = q.y;
-      H[o + 2] = q.z;
+      H2.set(q.row, o);
+      H2[o] = q.x;
+      H2[o + 1] = q.y;
+      H2[o + 2] = q.z;
       for (let k = 0; k < 4; k++) {
-        H[o + 16 + k] = q.pl[k];
-        H[o + 20 + k] = q.pl2[k];
+        H2[o + 16 + k] = q.pl[k];
+        H2[o + 20 + k] = q.pl2[k];
       }
     }
     draw.nCutHouses = m;
@@ -51850,10 +54353,10 @@ var smooth4 = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 var yawTo2 = (dx, dz) => Math.atan2(dx, -dz);
-function treeNear(plants, x, z, reach2) {
+function treeNear(plants, x, z, reach3) {
   if (!plants || !plants.kinds) return null;
-  let best = -1, bd = reach2 * reach2, bT = null;
-  const D = plants.data, half = (plants.chunk || 96) / 2 + reach2;
+  let best = -1, bd = reach3 * reach3, bT = null;
+  const D = plants.data, half = (plants.chunk || 96) / 2 + reach3;
   for (const k of plants.kinds) {
     const T = MONKEY_TREES[k.name];
     if (!T) continue;
@@ -51874,8 +54377,8 @@ function treeNear(plants, x, z, reach2) {
   const s = D[best * 4 + 2];
   return { x: D[best * 4], z: D[best * 4 + 1], r: bT.r * s, top: bT.tall * s * bT.climb, bough: bT.bough * s };
 }
-function makeFor(c, plants, reach2, scared) {
-  const t = treeNear(plants, c.x, c.z, reach2);
+function makeFor(c, plants, reach3, scared) {
+  const t = treeNear(plants, c.x, c.z, reach3);
   if (!t) return false;
   c.climb = { ...t, a: 0, h: 0, u: 0, v: 0, mode: "to", t: CLIMB.give, dur: 1, scared, since: 0 };
   return true;
@@ -52413,10 +54916,10 @@ var CityLife = class {
   }
   // the net's points in window m (again whenever the window moves)
   place() {
-    const [ox, oz] = this.folk.origin, N3 = this.plan.nodes;
-    for (let i = 0; i < N3.length; i++) {
-      this.nx[i] = N3[i].x - ox;
-      this.nz[i] = N3[i].z - oz;
+    const [ox, oz] = this.folk.origin, N4 = this.plan.nodes;
+    for (let i = 0; i < N4.length; i++) {
+      this.nx[i] = N4[i].x - ox;
+      this.nz[i] = N4[i].z - oz;
     }
   }
   // whether a spot (window m) lies within r of the town's middle
@@ -52785,10 +55288,10 @@ function funnelAir(wh, x, z, hag, o, map2 = null) {
   for (let i = 0; i < 4; i++) {
     const s = wh[i * 4 + 3];
     if (!(s > 0)) continue;
-    const rx = x - wh[i * 4], rz = z - wh[i * 4 + 1], d = hyp5(rx, rz), R = wh[i * 4 + 2];
-    const f = 1 - smoothstep(0.5, 1, d / Math.max(R * 1.15, 0.01));
+    const rx = x - wh[i * 4], rz = z - wh[i * 4 + 1], d = hyp5(rx, rz), R2 = wh[i * 4 + 2];
+    const f = 1 - smoothstep(0.5, 1, d / Math.max(R2 * 1.15, 0.01));
     if (f <= 0) continue;
-    const t = clamp(hag / clamp(R * 2.6, 16, 260), 0, 1.2), ring2 = R * 0.33 * (0.5 + 2.1 * t);
+    const t = clamp(hag / clamp(R2 * 2.6, 16, 260), 0, 1.2), ring2 = R2 * 0.33 * (0.5 + 2.1 * t);
     const nx = rx / Math.max(d, 0.2), nz = rz / Math.max(d, 0.2);
     const round = s * Math.min(d / Math.max(ring2, 0.3), ring2 / Math.max(d, 0.3)), inout = clamp((ring2 - d) * 3, -s * 0.7, s * 0.7);
     const rise = s * 0.42 * (1 - 0.75 * smoothstep(0.7, 1.15, t));
@@ -52800,7 +55303,7 @@ function funnelAir(wh, x, z, hag, o, map2 = null) {
   return o;
 }
 var FW = new Float64Array(7);
-var arc = new Float64Array(4);
+var arc2 = new Float64Array(4);
 var LAND = { grab: 0.55, mu: 0.7, bounce: 0.22, hop: 1.8, feet: 6.5, ice: 0.2, snow: 1.5, water: 2 };
 function skid(c, dt, ice, snow, depth) {
   const sp = hyp5(c.vx, c.vz);
@@ -53277,13 +55780,13 @@ var Folk = class {
     P.flying = !!pl.flying;
   }
   _rain(x, z, r, k) {
-    const A = this._air, R = A.rains;
+    const A = this._air, R2 = A.rains;
     if (k > 0.05 && A.nRain < 5) {
       const j = A.nRain++ * 4;
-      R[j] = x;
-      R[j + 1] = z;
-      R[j + 2] = r;
-      R[j + 3] = Math.min(1, k);
+      R2[j] = x;
+      R2[j + 1] = z;
+      R2[j + 2] = r;
+      R2[j + 3] = Math.min(1, k);
     }
   }
   // How much of a creature's sight is left along a line over the ground: less through mist the line passes through
@@ -53317,8 +55820,8 @@ var Folk = class {
     }
     let wet = 0;
     for (let j = 0; j < A.nRain * 4; j += 4) {
-      const R = A.rains, r2 = R[j + 2] * R[j + 2], ax = x0 - R[j], az = z0 - R[j + 1], bx = x1 - R[j], bz = z1 - R[j + 1];
-      if ((ax * ax + az * az < r2 || bx * bx + bz * bz < r2) && R[j + 3] > wet) wet = R[j + 3];
+      const R2 = A.rains, r2 = R2[j + 2] * R2[j + 2], ax = x0 - R2[j], az = z0 - R2[j + 1], bx = x1 - R2[j], bz = z1 - R2[j + 1];
+      if ((ax * ax + az * az < r2 || bx * bx + bz * bz < r2) && R2[j + 3] > wet) wet = R2[j + 3];
     }
     if (wet > 0) k *= 1 - SENSE.rain * wet;
     return k;
@@ -53447,7 +55950,7 @@ var Folk = class {
     this._wordT -= dt;
     if (this._wordT > 0) return;
     this._wordT = WORD.every;
-    const P = this._pl, reach2 = WORD.reach * WORD.reach;
+    const P = this._pl, reach22 = WORD.reach * WORD.reach;
     for (const v of this.villages) {
       if (!v.on) continue;
       const st = this.state.get(v.id);
@@ -53465,7 +55968,7 @@ var Folk = class {
         if (!c.knows) for (const o of v.people) {
           if (!o.knows || o.gone || !o.K.person || o.out > 0 || o.frozen > 0.6) continue;
           const dx = o.x - c.x, dz = o.z - c.z;
-          if (c.hidden || o.hidden ? c.hidden && o.inside === c.inside : dx * dx + dz * dz < reach2) {
+          if (c.hidden || o.hidden ? c.hidden && o.inside === c.inside : dx * dx + dz * dz < reach22) {
             c.told += WORD.every;
             break;
           }
@@ -53603,9 +56106,9 @@ var Folk = class {
         }
         this._knock(c, 0);
       } else if (e.strike && e.wet && c.slow >= 0.05 && !c.air && (c.swim || c.depth >= WET_BOLT.wadeD)) {
-        const reach2 = c.swim ? WET_BOLT.swim : WET_BOLT.wade;
-        if (dd < reach2) {
-          const k = (1 - dd / reach2) * (1 - dd / reach2);
+        const reach3 = c.swim ? WET_BOLT.swim : WET_BOLT.wade;
+        if (dd < reach3) {
+          const k = (1 - dd / reach3) * (1 - dd / reach3);
           this._hurt(c, WET_BOLT.hurt * k, true);
           if (k > WET_BOLT.stun) {
             this._knock(c, 0);
@@ -53851,7 +56354,7 @@ var Folk = class {
       const at = this._cut.wakeAt(L3, hx, hz, g, this._sw);
       if (!at) continue;
       if (at.rubble) st.damage[i] = 1;
-      const H = HOUSE[L3.style];
+      const H2 = HOUSE[L3.style];
       const h = {
         v,
         i,
@@ -53884,9 +56387,9 @@ var Folk = class {
       h.since = this._seq;
       this.houses.push(h);
       v.houses.push(h);
-      if (H.fuel > 0 && h.burnt < 0.5) {
+      if (H2.fuel > 0 && h.burnt < 0.5) {
         const c = map2.cell, i0 = Math.floor((hx - h.rad) / c), j0 = Math.floor((hz - h.rad) / c), cells = Math.min(8, Math.ceil(h.rad * 2 / c) + 1);
-        this.fuelDue.push([i0, j0, cells, cells, H.fuel]);
+        this.fuelDue.push([i0, j0, cells, cells, H2.fuel]);
       }
     }
     const n = v.houses.length;
@@ -53970,7 +56473,7 @@ var Folk = class {
     const yaw = player2.yaw ?? this.map.meta.startYaw ?? 0;
     for (const [kind, bearing, range] of [[DEER, -0.44, 55], [HORSE, 0.44, 45], [WOLF, 0.4, 97]]) {
       if (this.creatures.length > MAX_CREATURES2 - 24) break;
-      const H = this.place.herds.find((h) => h[0] === kind);
+      const H2 = this.place.herds.find((h) => h[0] === kind);
       let best = Infinity, bx, bz;
       for (const extra of [0, 18, 45]) for (const offset of [0, 0.19, -0.19, 0.38, -0.38, 0.76, -0.76]) {
         const a = yaw + bearing + offset, r = range + extra;
@@ -53985,7 +56488,7 @@ var Folk = class {
           bz = z;
         }
       }
-      if (best < Infinity) this._newHerd(kind, bx, bz, H[1]);
+      if (best < Infinity) this._newHerd(kind, bx, bz, H2[1]);
     }
   }
   _roam(player2, first = false) {
@@ -54004,20 +56507,20 @@ var Folk = class {
     }
     let tot = 0;
     for (const h of P.herds) tot += h[3];
-    let w = rnd2() * tot, H = P.herds[0];
+    let w = rnd2() * tot, H2 = P.herds[0];
     for (const h of P.herds) {
       w -= h[3];
       if (w <= 0) {
-        H = h;
+        H2 = h;
         break;
       }
     }
     for (let t = 0; t < 10; t++) {
       const a = rnd2() * 6.283, r = HERD_NEAR[0] + rnd2() * (HERD_NEAR[1] - HERD_NEAR[0]), x = player2.x + Math.sin(a) * r, z = player2.z - Math.cos(a) * r;
-      if (H[0] === MONKEY ? !(map2.inside(x, z, 60) && map2._bilinear(map2.soil, x, z, 4, 3) > 0.45 && this._water(x, z) < 0.05) : !this._flatDry(x, z, 12, 9) && H[0] !== BIRD) continue;
-      if (H[0] === BIRD && !map2.inside(x, z, 120)) continue;
+      if (H2[0] === MONKEY ? !(map2.inside(x, z, 60) && map2._bilinear(map2.soil, x, z, 4, 3) > 0.45 && this._water(x, z) < 0.05) : !this._flatDry(x, z, 12, 9) && H2[0] !== BIRD) continue;
+      if (H2[0] === BIRD && !map2.inside(x, z, 120)) continue;
       if (this.villages.some((v) => v.on && hyp5(v.lx - x, v.lz - z) < 90) || this.city && this.city.near(x, z, 430)) continue;
-      this._newHerd(H[0], x, z, H[1] + Math.floor(rnd2() * (H[2] - H[1] + 1)));
+      this._newHerd(H2[0], x, z, H2[1] + Math.floor(rnd2() * (H2[2] - H2[1] + 1)));
       return;
     }
   }
@@ -54306,13 +56809,13 @@ var Folk = class {
   _house(h, dt, ctx) {
     const a = this._answer(h, ctx.sim), d = ctx.sim.folkData, wasDamage = h.damage;
     if (a >= 0) {
-      const fire = d[a + 3], temp5 = d[a + 4], wind = hyp5(d[a + 6], d[a + 7]), g = d[a + 8], chr = d[a + 12], flat = d[a + 13], shock = hyp5(d[a + 16], d[a + 17]), fuel = d[a + 19];
+      const fire = d[a + 3], temp5 = d[a + 4], wind = hyp5(d[a + 6], d[a + 7]), g = d[a + 8], chr = d[a + 12], flat2 = d[a + 13], shock = hyp5(d[a + 16], d[a + 17]), fuel = d[a + 19];
       h.fire += (clamp(fire * 1.6, 0, 1) - h.fire) * Math.min(1, dt * 3);
       h.char = Math.max(h.char * 0.999, chr);
       if (h.char > 0.55 && fuel < 0.35 && HOUSE[h.style].fuel > 0) h.burnt = Math.max(h.burnt, h.char);
       if (h.char > 0.6 && h.fire > 0.5 && HOUSE[h.style].fuel > 0) h.damage = Math.min(0.62, h.damage + h.fire * dt * 0.06);
       if (h.burnt > 0.5) h.damage = Math.max(h.damage, 0.55 + 0.45 * smoothstep(0.5, 0.9, h.burnt));
-      if (flat > 0.3 || g > 2.2) h.damage = Math.max(h.damage, clamp(Math.max(flat, (g - 2.2) / 2) * 1.3, 0, 1));
+      if (flat2 > 0.3 || g > 2.2) h.damage = Math.max(h.damage, clamp(Math.max(flat2, (g - 2.2) / 2) * 1.3, 0, 1));
       if (wind > 42) h.damage = Math.min(1, h.damage + (wind - 42) / 30 * dt);
       {
         const pull = hyp5(d[a + 9], d[a + 11]);
@@ -54430,7 +56933,7 @@ var Folk = class {
       if (rv > 0) this._mend(c, rv, dt0);
     }
     const a = this._answer(c, sim), d = sim.folkData;
-    let depth = 0, fire = 0, temp5 = 10, ice = 0, wx = 0, wz = 0, g = 1, px = 0, py = 0, pz = 0, flat = 0, fx2 = 0, fz = 0, sx = 0, sz = 0, snow = 0;
+    let depth = 0, fire = 0, temp5 = 10, ice = 0, wx = 0, wz = 0, g = 1, px = 0, py = 0, pz = 0, flat2 = 0, fx2 = 0, fz = 0, sx = 0, sz = 0, snow = 0;
     if (a >= 0) {
       depth = d[a + 1];
       ice = d[a + 2];
@@ -54442,7 +56945,7 @@ var Folk = class {
       px = d[a + 9];
       py = d[a + 10];
       pz = d[a + 11];
-      flat = d[a + 13];
+      flat2 = d[a + 13];
       fx2 = d[a + 14];
       fz = d[a + 15];
       sx = d[a + 16];
@@ -54529,8 +57032,8 @@ var Folk = class {
       } else if (!c.air && (wind > K.knock || shock > 0.18) && c.state !== "down") {
         this._knock(c, 0.08 + shock * 0.4);
       }
-      if (flat > 0.35 || g > 2.4) {
-        this._hurt(c, Math.max(flat, (g - 2.4) / 2) * dt * 3, true);
+      if (flat2 > 0.35 || g > 2.4) {
+        this._hurt(c, Math.max(flat2, (g - 2.4) / 2) * dt * 3, true);
         if (c.state !== "down") this._knock(c, 0.2);
       }
     }
@@ -54712,14 +57215,14 @@ var Folk = class {
   _touch(c, player2) {
     const K = c.K;
     if (c.gone || c.hidden || c.inside || K.bird && c.air) return;
-    const rad = (K.person ? 0.3 : clamp(0.42 * K.h, 0.25, 1.1)) * c.scale, R = rad + TOUCH.body;
+    const rad = (K.person ? 0.3 : clamp(0.42 * K.h, 0.25, 1.1)) * c.scale, R2 = rad + TOUCH.body;
     const dx = c.x - player2.x, dz = c.z - player2.z;
-    if (dx > R || dx < -R || dz > R || dz < -R) return;
+    if (dx > R2 || dx < -R2 || dz > R2 || dz < -R2) return;
     const d = hyp5(dx, dz);
-    if (d >= R || player2.y > c.y + K.h * c.scale || player2.y + TOUCH.tall < c.y) return;
+    if (d >= R2 || player2.y > c.y + K.h * c.scale || player2.y + TOUCH.tall < c.y) return;
     const pvx = player2.vx || 0, pvz = player2.vz || 0, ps = hyp5(pvx, pvz);
     const nx = d > 0.05 ? dx / d : ps > 0.1 ? pvx / ps : 1, nz = d > 0.05 ? dz / d : ps > 0.1 ? pvz / ps : 0;
-    const out = R - d;
+    const out = R2 - d;
     this._go(c, nx * out, nz * out, false);
     const vin = pvx * nx + pvz * nz;
     if (vin <= TOUCH.nudge || c.air) return;
@@ -54957,16 +57460,16 @@ var Folk = class {
     }
     if (c.y > f.ground + 45 && c.vy > 0) c.vy *= Math.exp(-dt * 3);
     if (orbit && wf[6] > 0) {
-      carryArc(arc, wf[4], wf[5], c.vx, c.vz, dt, wf[6] * Math.min(1, light * 1.2));
-      c.vx = arc[2];
-      c.vz = arc[3];
-      this._go(c, arc[0], arc[1]);
+      carryArc(arc2, wf[4], wf[5], c.vx, c.vz, dt, wf[6] * Math.min(1, light * 1.2));
+      c.vx = arc2[2];
+      c.vz = arc2[3];
+      this._go(c, arc2[0], arc2[1]);
     } else this._go(c, c.vx * dt, c.vz * dt);
     c.y += c.vy * dt;
     c.tumble += c.spin * dt;
     c.spin += (rnd2() - 0.5) * dt * 4;
     c.action = c.K.person ? 1 : 0;
-    const floor = this._ground(c, c.x, c.z), water = f.depth > 0.5 ? floor + f.depth : floor;
+    const floor2 = this._ground(c, c.x, c.z), water = f.depth > 0.5 ? floor2 + f.depth : floor2;
     if (c.y <= water) {
       const hit = -c.vy;
       if (f.depth > 0.5) {
@@ -54984,7 +57487,7 @@ var Folk = class {
       const h = hyp5(c.vx, c.vz), cut = Math.min(h, LAND.grab * (1 + LAND.bounce) * Math.max(hit, 0)), k = h > 1e-6 ? (h - cut) / h : 0;
       c.vx *= k;
       c.vz *= k;
-      c.y = floor;
+      c.y = floor2;
       if (hit > 7) this._knock(c, (hit - 7) * 0.08);
       if (hit * LAND.bounce > LAND.hop) {
         c.vy = hit * LAND.bounce;
@@ -55538,13 +58041,13 @@ var Folk = class {
   _apart(c) {
     const g = c.herd;
     if (!g || !g.gap) return [0, 0];
-    const R = g.gap;
+    const R2 = g.gap;
     let sx = 0, sz = 0;
     for (const o of g.members) {
       if (o === c || o.gone) continue;
       const dx = c.x - o.x, dz = c.z - o.z, d2 = dx * dx + dz * dz;
-      if (d2 < R * R && d2 > 1e-6) {
-        const d = Math.sqrt(d2), k = (R - d) / R;
+      if (d2 < R2 * R2 && d2 > 1e-6) {
+        const d = Math.sqrt(d2), k = (R2 - d) / R2;
         sx += dx / d * k;
         sz += dz / d * k;
       }
@@ -55558,12 +58061,12 @@ var Folk = class {
     out[0] = 0;
     out[1] = 0;
     if (!c.stock || !c.village) return out;
-    const R = folkBody(c.kind).length * 1.4;
+    const R2 = folkBody(c.kind).length * 1.4;
     for (const o of c.village.people) {
       if (o === c || o.gone || !o.stock) continue;
       const dx = c.x - o.x, dz = c.z - o.z, d2 = dx * dx + dz * dz;
-      if (d2 < R * R && d2 > 1e-6) {
-        const d = Math.sqrt(d2), k = (R - d) / R;
+      if (d2 < R2 * R2 && d2 > 1e-6) {
+        const d = Math.sqrt(d2), k = (R2 - d) / R2;
         out[0] += dx / d * k * 1.5;
         out[1] += dz / d * k * 1.5;
       }
@@ -55636,8 +58139,8 @@ var Folk = class {
   // what a villager knows of its village, for planning an errand (game/errands.js planErrand)
   _dayOf(c) {
     const v = c.village, lay = layout2(v, this.map.meta.id), id = this.map.meta.id, ch = CHORES[id] || CHORES.prairie;
-    let R = 12;
-    for (const h of v.houses) R = Math.max(R, hyp5(h.x - v.lx, h.z - v.lz) + h.rad);
+    let R2 = 12;
+    for (const h of v.houses) R2 = Math.max(R2, hyp5(h.x - v.lx, h.z - v.lz) + h.rad);
     const mates = [], stock = [];
     for (const p of v.people) {
       if (p === c || p.gone) continue;
@@ -55646,7 +58149,7 @@ var Folk = class {
     }
     return {
       v,
-      R,
+      R: R2,
       home: c.home && v.houses.includes(c.home) ? c.home : null,
       houses: v.houses,
       well: v.houses.find((h) => h.style === 4 && h.damage < 0.4) || null,
@@ -55814,12 +58317,12 @@ var Folk = class {
       c.throwNow = true;
       return [0, 0];
     }
-    const reach2 = K.reach || 2;
-    if (alt > reach2 + 1.5) {
+    const reach3 = K.reach || 2;
+    if (alt > reach3 + 1.5) {
       c.look = Math.sin(performance.now() / 600 + c.seed * 9) * 0.6;
       return d > 6 ? [ux * K.walk, uz * K.walk] : [0, 0];
     }
-    if (d < reach2 + 0.4 && c.cool <= 0) {
+    if (d < reach3 + 0.4 && c.cool <= 0) {
       c.action = 2;
       c.actionT = 0;
       c.throwNow = false;
@@ -55891,17 +58394,17 @@ var Folk = class {
       s.gone = true;
       return;
     }
-    const floor = map2.solidAt(s.x, s.z);
-    if (s.y <= floor) {
+    const floor2 = map2.solidAt(s.x, s.z);
+    if (s.y <= floor2) {
       if (s.kind === 2 && !s.bounced) {
         s.bounced = true;
-        s.y = floor + 0.05;
+        s.y = floor2 + 0.05;
         s.vy = Math.abs(s.vy) * 0.3;
         s.vx *= 0.4;
         s.vz *= 0.4;
         return;
       }
-      s.y = floor + (s.kind === 2 ? 0.08 : 0.25);
+      s.y = floor2 + (s.kind === 2 ? 0.08 : 0.25);
       s.stuck = 1;
     }
     if (s.life > 12 || !map2.inside(s.x, s.z, 5)) s.gone = true;
@@ -55909,8 +58412,8 @@ var Folk = class {
   // keeps creatures out of the houses (unless hiding in one) and inside the window
   _keepOut(c) {
     for (const h of this.houses) {
-      const dx = c.x - h.x, dz = c.z - h.z, R = h.reach;
-      if (dx > R || dx < -R || dz > R || dz < -R || h.damage > 0.7) continue;
+      const dx = c.x - h.x, dz = c.z - h.z, R2 = h.reach;
+      if (dx > R2 || dx < -R2 || dz > R2 || dz < -R2 || h.damage > 0.7) continue;
       if (h.long) {
         if (boxOut(h, c.x, c.z, 0.4)) {
           c.x += BOX[0];
@@ -56079,28 +58582,28 @@ var Folk = class {
       this.city.asked(draw.engine ? draw.engine.farFolk : 0);
     } else draw.poseMost = 0;
     let m = 0;
-    const H = draw.houses;
+    const H2 = draw.houses;
     if (this.enabled) for (const h of this.houses) {
       if (m >= MAX_HOUSES2) break;
       if (h.cut) continue;
       const o = m * HOUSE_FLOATS2;
       m++;
-      H[o] = h.x;
-      H[o + 1] = h.y;
-      H[o + 2] = h.z;
-      H[o + 3] = h.yaw;
-      H[o + 4] = h.w;
-      H[o + 5] = h.d;
-      H[o + 6] = h.hh;
-      H[o + 7] = h.style;
-      H[o + 8] = h.seed;
-      H[o + 9] = h.damage;
-      H[o + 10] = Math.max(h.char, h.burnt);
-      H[o + 11] = h.fire;
-      H[o + 12] = h.ice;
-      H[o + 13] = h.snowRoof;
-      H[o + 14] = h.found;
-      H[o + 15] = 0;
+      H2[o] = h.x;
+      H2[o + 1] = h.y;
+      H2[o + 2] = h.z;
+      H2[o + 3] = h.yaw;
+      H2[o + 4] = h.w;
+      H2[o + 5] = h.d;
+      H2[o + 6] = h.hh;
+      H2[o + 7] = h.style;
+      H2[o + 8] = h.seed;
+      H2[o + 9] = h.damage;
+      H2[o + 10] = Math.max(h.char, h.burnt);
+      H2[o + 11] = h.fire;
+      H2[o + 12] = h.ice;
+      H2[o + 13] = h.snowRoof;
+      H2[o + 14] = h.found;
+      H2[o + 15] = 0;
     }
     draw.nHouses = m;
     let k = 0;
@@ -56136,9 +58639,9 @@ var Folk = class {
     const Fa = draw.far, Gr = draw.ground, Fe = draw.fences, Sm = draw.smoke;
     let nf = 0, ng = 0, ne = 0, ns = 0;
     const fx2 = cam.dx, fy = cam.dy, fz = cam.dz;
-    const seen = (x, y, z, R) => {
+    const seen = (x, y, z, R2) => {
       const dx = x - cam.x, dy = y - cam.y, dz = z - cam.z, d = hyp32(dx, dy, dz);
-      return dx * fx2 + dy * fy + dz * fz > d * 0.42 - R * 1.3;
+      return dx * fx2 + dy * fy + dz * fz > d * 0.42 - R2 * 1.3;
     };
     const ground = (x, z, yaw, kind, hl, hw, seed, str) => {
       if (ng >= MAX_GROUND) return;
@@ -56165,7 +58668,7 @@ var Folk = class {
       Sm[o + 7] = 0;
     };
     const reachV = draw.reachVillages || 14e3, reachG = draw.reachGround || 7e3, reachH = draw.reachHouses || 9e3;
-    const edge = (d, R) => 1 - smoothstep(0.85 * R, R, d);
+    const edge = (d, R2) => 1 - smoothstep(0.85 * R2, R2, d);
     const path = (ax, az, bx, bz, w, str) => {
       const L3 = hyp5(bx - ax, bz - az);
       if (L3 < 0.5) return;
@@ -56186,18 +58689,18 @@ var Folk = class {
       }
       if (!fine && !W) continue;
       if (v.gy === void 0 || fine) v.gy = map2.solidAt(x, z);
-      const d = hyp5(x - cam.x, z - cam.z), R = lay.R;
-      if (d - R > reachV || !seen(x, v.gy, z, R)) continue;
+      const d = hyp5(x - cam.x, z - cam.z), R2 = lay.R;
+      if (d - R2 > reachV || !seen(x, v.gy, z, R2)) continue;
       const st = this.state.get(v.id);
-      const fg = edge(d - R, reachG);
-      if (d - R < reachG) for (const f of lay.fields) {
+      const fg = edge(d - R2, reachG);
+      if (d - R2 < reachG) for (const f of lay.fields) {
         if (!f.ok || f.kind === F_GARDEN && d > 2500) continue;
         ground(x + f.x, z + f.z, f.yaw, f.kind, f.hl, f.hw, f.seed, fg);
       }
-      if (d - R < reachG) {
+      if (d - R2 < reachG) {
         for (const p of lay.paths) if (p.ok && (p.w >= 2 || d < 2500)) path(x + p.ax, z + p.az, x + p.bx, z + p.bz, p.w, fg);
       }
-      if (d - R < 450 && lay.fenceOk) for (const e of lay.fences) {
+      if (d - R2 < 450 && lay.fenceOk) for (const e of lay.fences) {
         if (ne >= MAX_FENCES) break;
         const o = ne++ * FENCE_FLOATS;
         Fe[o] = x + e.ax;
@@ -56209,7 +58712,7 @@ var Folk = class {
         Fe[o + 6] = 0;
         Fe[o + 7] = 0;
       }
-      const size = (1 + Math.min(1.5, d / 4e3)) * edge(d - R, reachV), fh = edge(d, reachH);
+      const size = (1 + Math.min(1.5, d / 4e3)) * edge(d - R2, reachV), fh = edge(d, reachH);
       if (v.on) {
         for (const h of v.houses) {
           if (!h.smoke || h.cut || h.seed > 0.62 || h.damage > 0.3 || h.fire > 0.2 || h.burnt > 0.3) continue;
@@ -56382,11 +58885,11 @@ function inCloud(seeds, base, ox, oz, x, y, z) {
   }
   return false;
 }
-function airAim(seeds, band, base, ox, oz, ex, ey, ez, dx, dy, dz, limit, groundHit, out) {
+function airAim(seeds, band, base, ox, oz, ex, ey, ez, dx, dy, dz, limit2, groundHit, out) {
   out.on = false;
   out.cloud = false;
   if (!seeds) return out;
-  const lim = Math.min(limit, AIR_REACH);
+  const lim = Math.min(limit2, AIR_REACH);
   let t0 = 0, t1 = lim;
   if (Math.abs(dy) < 1e-6) {
     if (ey < band[0] || ey > band[1]) t1 = -1;
@@ -56578,6 +59081,27 @@ world.sky.storms = powers.storms;
 world.sky.falls = powers.falls;
 powers.skyWind = () => world.wind;
 var sound = new Sound();
+var encounters = new Encounters();
+var magic = arcana ? new Arcana(encounters, sound) : null;
+function challenge(index) {
+  if (!map || !engine?.bossDraw || !encounters.start(map.meta.id, index, player, map)) return false;
+  const b = encounters.boss;
+  camera.yaw = Math.atan2(b.x - player.x, player.z - b.z);
+  camera.pitch = Math.atan2(player.y + 1.4 - b.y - b.height * 0.48, Math.hypot(b.x - player.x, b.z - player.z));
+  if (!touch.spell) touch.setSpell("lance");
+  return true;
+}
+var arcanaUI = arcana ? new ArcanaUI({
+  touch,
+  shell,
+  encounters,
+  sound,
+  onStart: challenge,
+  onWithdraw: () => encounters.reset(),
+  onGuard: () => {
+    magic.quick = true;
+  }
+}) : null;
 var soundErr = false;
 var heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, over: 0, held: [0, 0, 0, 0], forms: ["", "", "", ""] };
 powers.windAt = (x, z, out = [0, 0]) => {
@@ -56607,6 +59131,7 @@ world.skyB = powers.skyB;
 var camPlayer = { x: 0, y: 0, z: 0, yaw: 0, flying: false, flyBlend: 0, airSpeed: void 0, speed: 0, altitude: 0 };
 var leap = { how: "", x: 0, y: 0, z: 0 };
 var scene = {
+  arcana: magic,
   light: powers.light,
   camera,
   player,
@@ -56633,8 +59158,8 @@ var CLOUDS2 = {
   plain: { cover: 0.36, coverK: 0.9, type: 0.5, base: 1150, thick: 900, bounce: 0.3, follow: [0, 0] }
 };
 {
-  const add3 = +params.get("cloudcover") || 0;
-  if (add3) for (const k in CLOUDS2) CLOUDS2[k].cover += add3;
+  const add4 = +params.get("cloudcover") || 0;
+  if (add4) for (const k in CLOUDS2) CLOUDS2[k].cover += add4;
 }
 function setPlace(meta) {
   const s = meta.sky || PLAIN_SKY, w = meta.weather || PLAIN_WEATHER;
@@ -56797,7 +59322,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.IIF3UWHA.js"),
+    import("./fallback.P4NMILEB.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -56826,6 +59351,8 @@ async function explore(placeId) {
 }
 async function play(placeId) {
   try {
+    arcanaUI?.enter(null);
+    magic?.reset();
     bench = null;
     touch.setEnabled(true);
     shell.hideStart();
@@ -57003,8 +59530,8 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     }
     if (params.get("at") === "canopy" && !params.has("bench") && (m.id === "snow" || dawn && map.world)) {
       const metres = Number(params.get("height"));
-      const floor = m.id === "prairie" ? 5 : 50;
-      const rise = Number.isFinite(metres) && metres >= floor && metres <= 300 ? metres : 200;
+      const floor2 = m.id === "prairie" ? 5 : 50;
+      const rise = Number.isFinite(metres) && metres >= floor2 && metres <= 300 ? metres : 200;
       player.takeOff();
       player.y += rise;
       player.altitude = rise;
@@ -57130,8 +59657,10 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     shell.loaded();
     shell.inGame(true);
     touch.layout();
+    arcanaUI?.enter(engine.bossDraw && !params.has("bench") ? map.meta.id : null);
+    if (magic && !params.has("bench") && /^[123]$/.test(params.get("boss"))) challenge(Number(params.get("boss")) - 1);
     if (grainView) shell.toast("One inch above the ground \xB7 Move to return", 5e3);
-    else if (!bench && !params.has("nogov")) shell.toast("Choose a power \xB7 set its size on the right \xB7 hold the big button and slide your thumb to send it", 7e3);
+    else if (!bench && !params.has("nogov") && !encounters.active) shell.toast("Choose a power \xB7 set its size on the right \xB7 hold the big button and slide your thumb to send it", 7e3);
     if (!bench && folk && folk.city && !far && !cityTold) {
       cityTold = true;
       setTimeout(() => {
@@ -57242,10 +59771,10 @@ function updateWhirls(dt) {
     const seeds = engine.cloudSeeds, wp = engine.worldPos, dr = engine.cloudDrift, by = engine.cloudBaseHere || 0, rf = scene.whirlRoof;
     const ox = (dr ? dr[0] : 0) - (wp ? wp[0] : 0), oz = (dr ? dr[1] : 0) - (wp ? wp[1] : 0);
     for (let q = 0; q < 2; q++) {
-      const o = q * 12, R = 0.8 * Math.min(sd[o + 2], 400);
+      const o = q * 12, R2 = 0.8 * Math.min(sd[o + 2], 400);
       let over = 0;
       if (seeds && by > 0 && sd[o + 3] > 0) for (let k = 0; k < 5; k++) {
-        const dx = k === 1 ? R : k === 2 ? -R : 0, dz = k === 3 ? R : k === 4 ? -R : 0;
+        const dx = k === 1 ? R2 : k === 2 ? -R2 : 0, dz = k === 3 ? R2 : k === 4 ? -R2 : 0;
         if (inCloud(seeds, engine.cloudBase, ox, oz, sd[o] + dx, by + 60, sd[o + 1] + dz)) over += 0.2;
       }
       rf[q * 3] += (over - rf[q * 3]) * Math.min(1, dt * 1.5);
@@ -57317,6 +59846,7 @@ function followWindow() {
   player.z -= dz;
   camera.shift(dx, dz);
   powers.shift(dx, dz);
+  magic?.shift(dx, dz);
   for (const v of devils) {
     v.x -= dx;
     v.z -= dz;
@@ -57479,12 +60009,26 @@ function frame(t, interval) {
       airPoint
     );
   }
-  const swordOn = input.sel === SWORD || sword.held;
+  const spell = input.spell || "";
+  const swordOn = !spell && (input.sel === SWORD || sword.held);
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;
-  const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
+  let hint = powers.update(dt, ordinaryInput(input), player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
+  if (magic && engine.bossDraw && !bench) {
+    const combat = encounters.active;
+    hint = magic.update(dt, input, player, camera, map, powers, folk, engine.plants) || hint;
+    if (magic.warped) camera.snap(player);
+    if (encounters.hit) hurtSeen = 1;
+    if (combat || encounters.active) sound.encounter(encounters, player, camera);
+    arcanaUI.update(spell, magic.cool[spell] || 0, magic.cool.guard, interval);
+  }
   world.castKind = powers.active;
   world.castTap = powers.tapped;
   world.castCharge = powers.charge;
+  if (magic && !bench && (magic.pose >= 0 || magic.tap >= 0)) {
+    world.castKind = magic.pose;
+    world.castTap = magic.tap;
+    world.castCharge = magic.charge;
+  }
   if (scene.daylight) {
     if (powers.light.change) scene.daylight.toggle();
     scene.daylight.update(dt);
@@ -57494,8 +60038,9 @@ function frame(t, interval) {
   scene.frameTarget = pacer.target * 1e-3;
   cloudPush.update(dt, powers, world, engine, camera, MIST, player);
   world.skyMist = !!powers._sky && powers.active === 6;
-  if (airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
-  if (input.sel === SWORD) touch.setSwordMeter(sword.meter);
+  if (!spell && airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
+  if (spell) touch.setCharge(magic.charge);
+  else if (input.sel === SWORD) touch.setSwordMeter(sword.meter);
   else touch.setCharge(powers.charge);
   touch.swordBusy = sword.busy();
   if (sword.dash.on || dashWas) {
@@ -57533,11 +60078,14 @@ function frame(t, interval) {
   rv[5] = rt.dz;
   rv[6] = rt.arrow;
   rv[7] = Math.max(rt.glow, t0 - (input.sizeChangedAt || -1e9) < 1600 ? 0.6 : 0);
-  if (input.sizeChangedAt !== lastChange && input.sizeChangedAt > 0) {
+  if (spell) {
+    rv[3] = rv[7] = 0;
+    lastChange = input.sizeChangedAt;
+  } else if (input.sizeChangedAt !== lastChange && input.sizeChangedAt > 0) {
     lastChange = input.sizeChangedAt;
     if (input.sel === SWORD) {
-      const R = input.realm || 1, A = input.ability || 0, u = (R - 1) * 5 + A;
-      shell.toast("Sword \xB7 " + ABILITY_NAMES[R - 1][A] + " \xB7 " + swordSlider(R, A, input.area).short + (swordHints[u] < 3 && !bench ? " \u2014 " + SWORD_HINTS[R - 1][A] : ""), swordHints[u] < 3 ? 4200 : 1400);
+      const R2 = input.realm || 1, A = input.ability || 0, u = (R2 - 1) * 5 + A;
+      shell.toast("Sword \xB7 " + ABILITY_NAMES[R2 - 1][A] + " \xB7 " + swordSlider(R2, A, input.area).short + (swordHints[u] < 3 && !bench ? " \u2014 " + SWORD_HINTS[R2 - 1][A] : ""), swordHints[u] < 3 ? 4200 : 1400);
     } else {
       const tip = input.sel !== newsSel && !bench ? newsFor(input.sel) : "";
       const name = input.sel === LIGHT && input.lightMode ? lightModes[input.lightMode] + " \xB7 local sky" : NAMES[input.sel];
@@ -57829,6 +60377,8 @@ async function startBenchmark(kind) {
   if (glMode) return;
   if (!playing) return;
   touch.setEnabled(false);
+  magic?.reset();
+  arcanaUI?.enter(null);
   governor.benching = true;
   if (kind === "full") governor.resetLevels?.();
   const freezeQuality = (on) => {
@@ -58040,6 +60590,8 @@ shell.onMenu = (act2) => {
     pacer.lastFrame = 0;
     sound.pause(false);
   } else if (act2 === "reset" && engine) {
+    magic?.reset();
+    arcanaUI?.enter(engine.bossDraw ? map.meta.id : null);
     if (folk) folk.reset();
     engine.sim.reset();
     engine.wake?.reset();
@@ -58054,6 +60606,8 @@ shell.onMenu = (act2) => {
     sound.pause(false);
     shell.toast("The world is as it was.");
   } else if (act2 === "quit") {
+    arcanaUI?.enter(null);
+    magic?.reset();
     playing = false;
     pacer.stop();
     sound.pause(true);
@@ -58065,7 +60619,11 @@ shell.onMenu = (act2) => {
     shell.showStart(AVAILABLE);
   }
 };
-for (const n of ["pointerup", "touchend"]) document.addEventListener(n, () => sound.nudge(), true);
+function unlockSound() {
+  if (playing && !bench && sound.enabled && !sound.ctx) sound.start();
+  sound.nudge();
+}
+for (const n of ["pointerup", "touchend", "keydown"]) document.addEventListener(n, unlockSound, true);
 document.addEventListener("visibilitychange", () => {
   sound.pause(document.hidden || paused || !playing);
   if (document.hidden) {
@@ -58080,7 +60638,7 @@ document.addEventListener("visibilitychange", () => {
     events.mark("page shown");
   }
 });
-window.__game = { cloudPush, play: (id) => {
+window.__game = { magic, encounters, arcanaUI, cloudPush, play: (id) => {
   paused = true;
   return play(id);
 }, get folk() {
