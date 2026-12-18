@@ -10,3 +10,7 @@ The adaptations combine head, body, building and prop meshes, adjust bind poses 
 map animation weights to the game, pack UVs, convert textures, and bake mipmaps.
 See notes/collection.md and tools/pack-village.mjs in the source repository.
 Retain this notice and license with redistributed copies and adaptations.
+
+Build 1222 adds Sculta and Blender timber frames on the courtyard house.
+The panels and wood use the building's original texture atlas. The adapted
+house retains the artwork license above.

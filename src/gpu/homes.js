@@ -1,3 +1,6 @@
+import { joinery } from '../core/mobile.js';
+import { frameVertices, frameIndices } from './casement-data.js';
+
 // Source and license in site/assets/village-credits.txt. Each building
 // uses the same vertices and UVs for the original and the two lighter
 // index ranges. Slot zero holds wells, tents and collapsed buildings.
@@ -61,6 +64,33 @@ export function addHomeLods(houses,buf){
   houses.ranges.push(...ranges);
 }
 
+// Fit two Sculta/Blender surrounds to the courtyard's slit windows once
+// during loading. Reuse the existing material, house and fracture batches.
+// The first four triangles form the lattice backing retained at middle distance.
+export function fitCasements(houses) {
+  const {v,idx,ranges}=houses;
+  const first=v.length/8, stride=frameVertices.length/5;
+  for (const centre of [-1.7545,1.1715]) {
+    for(let j=0;j<frameVertices.length;j+=5){
+      const uv=(2<<20) | (frameVertices[j+4]<<10) | frameVertices[j+3];
+      v.push(centre+frameVertices[j]*.001,1.998+frameVertices[j+1]*.001,
+        -3.11+frameVertices[j+2]*.001,0,2,0,uv,0);
+    }
+  }
+  function extend(slot,count){
+    const r=ranges[slot],extra=[];
+    for(let copy=0;copy<2;copy++){
+      for(let k=0;k<count;k++)extra.push(first+copy*stride+frameIndices[k]);
+    }
+    idx.splice(r.start+r.count,0,...extra);
+    r.count+=extra.length;
+    for(let j=slot+1;j<ranges.length;j++)ranges[j].start+=extra.length;
+  }
+  const courtyard=1+styles.indexOf(2);
+  if(ranges.length===1+3*styles.length)extend(courtyard+styles.length,12);
+  extend(courtyard,frameIndices.length);
+}
+
 export async function loadVillage(device,extended=false) {
   let bitmap,texture;
   try{
@@ -72,6 +102,7 @@ export async function loadVillage(device,extended=false) {
       try{addHomeLods(houses,await detail.arrayBuffer());}
       catch(e){console.warn('Using full village models',e);}
     }
+    if(joinery)fitCasements(houses);
     bitmap=await createImageBitmap(new Blob([strip],{type:'image/webp'}),{colorSpaceConversion:'none'});
     if(bitmap.width!==768 || bitmap.height!==2048)throw Error('Bad village texture dimensions');
     texture=device.createTexture({label:'Village materials',size:[512,512,4],format:'rgba8unorm-srgb',mipLevelCount:10,
