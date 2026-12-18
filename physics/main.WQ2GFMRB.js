@@ -74,6 +74,7 @@ import {
   STRIDE,
   SWORD,
   SWORD_HINTS,
+  SunLight,
   TAU,
   TRAVELLER_FLOATS,
   TravellerMotion,
@@ -171,6 +172,7 @@ import {
   meadow,
   meadowAir,
   meadowLight,
+  meadowReach,
   meadowTone,
   mobileLand,
   motes,
@@ -240,7 +242,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.2HRJSREX.js";
+} from "./chunk.JNBWVPXH.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -410,6 +412,14 @@ var Shell = class {
     el.textContent = text;
     el.style.opacity = text ? "1" : "0";
   }
+  phoneProgress(text) {
+    const el = $("phoneProgress");
+    if (!!el.textContent !== !!text) {
+      document.body.classList.toggle("phone-check", !!text);
+      document.querySelector('#menu [data-act="quit"]').textContent = text ? "Stop and show results" : "Choose another place";
+    }
+    el.textContent = text;
+  }
   toast(text, ms = 2600) {
     const t = $("toast");
     t.textContent = text;
@@ -441,7 +451,7 @@ var Shell = class {
       } catch (e3) {
       }
       try {
-        document.execCommand("copy");
+        if (!document.execCommand("copy")) throw Error("copy");
         $("reportNote").textContent = "Copied. Now paste it into the chat.";
       } catch (e2) {
         $("reportNote").textContent = "Press and hold the text, choose Select all, then Copy.";
@@ -7365,9 +7375,9 @@ function finishPlants(pre, until) {
 function* plantBatches(pl, dx, dz, size, extra) {
   let batch = 0;
   const perRow = Math.ceil(size / CHUNK), nc = perRow * perRow;
-  const names = pl.kinds.map((k) => k.name);
+  const names2 = pl.kinds.map((k) => k.name);
   for (const e of extra) if (e.pl) {
-    for (const k of e.pl.kinds) if (!names.includes(k.name)) names.push(k.name);
+    for (const k of e.pl.kinds) if (!names2.includes(k.name)) names2.push(k.name);
   }
   const srcs = [{ p: pl, ox: -dx, oz: -dz }, ...extra.map((e) => ({ p: e.pl, ox: e.ox, oz: e.oz }))];
   let total = 0;
@@ -7375,7 +7385,7 @@ function* plantBatches(pl, dx, dz, size, extra) {
   const out = new Float32Array(total * 4), kinds = [];
   const count = new Int32Array(nc), at = new Int32Array(nc);
   let first = 0;
-  for (const name of names) {
+  for (const name of names2) {
     count.fill(0);
     const runs = [];
     for (const s of srcs) {
@@ -9919,7 +9929,7 @@ function sampledLimit(label) {
   return (label === "terrain" || label === "terrain fields") && texLimit >= 18 ? 18 : label === "terrain" && texLimit >= 17 ? 17 : PHONE_LIMITS.sampledTextures;
 }
 function checkLayout(label, entries, limits = PHONE_LIMITS) {
-  const stages = { 1: "vertex", 2: "fragment", 4: "compute" };
+  const stages2 = { 1: "vertex", 2: "fragment", 4: "compute" };
   for (const bit of [1, 2, 4]) {
     const c = { sampledTextures: 0, samplers: 0, storageTextures: 0, storageBuffers: 0, uniformBuffers: 0 };
     for (const e of entries) {
@@ -9932,7 +9942,7 @@ function checkLayout(label, entries, limits = PHONE_LIMITS) {
         else c.storageBuffers++;
       }
     }
-    for (const k in c) if (c[k] > limits[k]) throw new Error(`"${label}" uses ${c[k]} ${k} in its ${stages[bit]} shader; the phone allows ${limits[k]}`);
+    for (const k in c) if (c[k] > limits[k]) throw new Error(`"${label}" uses ${c[k]} ${k} in its ${stages2[bit]} shader; the phone allows ${limits[k]}`);
   }
 }
 function checkPipeline(label, layouts) {
@@ -10116,8 +10126,38 @@ function readbackPresent(gpu2, encoder, texture, w, h) {
   };
 }
 
+// src/game/meadow-profile.js
+var meadowProfile = [[1.1446, 0.85069], [1.15, 0.86261], [1.15, 0.9066], [1.15, 0.93931], [1.15, 0.96343]];
+
 // src/gpu/wgsl/breeze.js
 var fieldLight = meadowLight && breeze;
+function profileChannel(index) {
+  const delta = meadowProfile.slice(1).map((r, i) => (r[index] - meadowProfile[i][index]).toFixed(6));
+  return `${meadowProfile[0][index].toFixed(6)}+dot(intervals,vec4f(${delta.join(",")}))`;
+}
+var distantGrass = (
+  /* wgsl */
+  `
+        let reach=smoothstep(.18,.60,px)*(1.-smoothstep(8.,19.,px))*thickness*(1.-.76*lay);
+        if(reach>0.){
+          // Tufts merge into patches of about five and ten metres. Their
+          // contours vary with the wider root bed, breaking up repeated tiles.
+          let opening=mix(nMid.a,nFar.b,.23+.51*meadowDistance);
+          let stand=smoothstep(.24,.76,opening+.22*(nFar.a-.5)+.13*(rootBed-.5));
+          // A cooler lee and a sun-facing shoulder. The broad front is
+          // already moving with the actual wind that bends nearby stems.
+          let shoulderLight=clamp(.46+.36*front.y*(1.-smoothstep(4.,9.,px))+.36*(stand-.5),0.,1.);
+          let folded=shoulderLight*ridge;
+          let goldTip=mix(tip,vec3f(.68,.54,.18),.16*strawBed);
+          let rooted=gc*(vec3f(1.)+(stand-.48)*vec3f(.39,.31,.19));
+          let detailed=mix(rooted,goldTip*(.63+.37*slopeLight),folded*(.22+.25*stand));
+          let base=mix(green,tip,(.085+.16*ridge)*thickness)*(.72+.28*slopeLight);
+          let intervals=clamp(vec4f(px)*vec4f(2.,1.,.5,.25)-vec4f(1.),vec4f(0.),vec4f(1.));
+          let fit=vec2f(${profileChannel(0)},${profileChannel(1)});
+          let tinted=max(vec3f(0.),fit.x*(base+fit.y*(detailed-base)));
+          gc=mix(gc,tinted,reach);
+        }`
+);
 var oatTip = meadowTone ? "mix(select(vec3f(.358,.549,.069),vec3f(.228,.434,.105),F.grass[0].w>0.),select(vec3f(.78,.596,.166),vec3f(.694,.51,.153),F.grass[0].w>0.),dry)" : "mix(vec3f(.358,.549,.069),vec3f(.78,.596,.166),dry)";
 var crest = (lean) => `smoothstep(.12,.51,length(${lean}))`;
 var fieldWind = (
@@ -10209,7 +10249,10 @@ var fieldSurface = (
       let nearWave=${fieldLight ? crest(".90*fieldLean") : "smoothstep(.133,.567,length(fieldLean))"};
       var wave=nearWave;
       if(px>.85){
-        let broad=${meadowAir ? "front.x" : "meadowFront(gw-F.drift.xy)"}*smoothstep(.2,5.5,windSpeed);
+        ${meadowReach ? `// Remove the short curl as pixels grow. The .16 curl
+        // term in front.x cancels against .66 in front.y, preserving
+        // the longer wave without another trigonometric evaluation.
+        let broad=(front.x-(.16/.66)*front.y*smoothstep(4.,9.,px))*smoothstep(.2,5.5,windSpeed);` : `let broad=${meadowAir ? "front.x" : "meadowFront(gw-F.drift.xy)"}*smoothstep(.2,5.5,windSpeed);`}
         wave=mix(nearWave,broad,smoothstep(.85,1.7,px));
       }
       let meadowDistance=smoothstep(.38,2.7,px);
@@ -10233,7 +10276,7 @@ var fieldSurface = (
         // Sheaves carry through at altitude. Their brighter shoulders
         // follow the wind, but the shaded roots stay on the same hillside.
         let sheaf=.52*nMid.g+.30*nFar.r+.18*nMid.a;
-        let ridge=gustK*(1.-.36*meadowDistance);
+        let ridge=gustK*(1.-${meadowReach ? ".17" : ".36"}*meadowDistance);
         let shoulder=smoothstep(.33,.75,sheaf+.15*ridge);
         let brush=(.085+.40*ridge)*thickness;
         var gc=mix(green,tip,brush);
@@ -10265,7 +10308,7 @@ var fieldSurface = (
         let gleam=shoulder*thickness*ridge*(1.-lay);
         gc+=vec3f(.087,.052,.011)*gleam*(.4+.6*strawBed);` : "let across=dot(gw,vec2f(-.32,.51))+(nFar.r-.5)*6.5+(nMid.g-.5)*2.3;"}
         let sweep=.5+.5*sin(across+1.2*wave);
-        let litBand=shoulder*sweep*thickness*smoothstep(.09,.42,px)*(1.-smoothstep(1.6,4.,px));
+        let litBand=shoulder*sweep*thickness*smoothstep(.09,.42,px)*(1.-smoothstep(${meadowReach ? "2.1,6.1" : "1.6,4."},px));
         gc=mix(gc,tip*(.66+.28*slopeLight),litBand*${fieldTexture ? ".37" : ".24"});
         var fibres=(nNear.g-.5)*.21;
         if(px<.52){
@@ -10276,6 +10319,7 @@ var fieldSurface = (
           fibres+=(dot(comb.ba,vec2f(.72,.28))-.5)*(.77+.24*ridge);
         }
         gc*=1.+tuft+fibres*(1.-smoothstep(.08,.52,px));
+        ${meadowReach ? distantGrass : ""}
         // Only occlude the roots. Tinting a whole camera-centred disc
         // made a shadow travel over the hills as meshes came and went.
         let roots=thickness*(1.-smoothstep(.015,.16,px));
@@ -10307,7 +10351,7 @@ var fieldSurface = (
         gc*=1.-.17*lay;
         c=mix(c,gc,coverage);
       }
-      canopy=coverage*alive*smoothstep(.05,.4,gk)*(1.-smoothstep(300.,900.,dist));
+      canopy=coverage*alive*smoothstep(.05,.4,gk)*(1.-smoothstep(${meadowReach ? "540.,1350." : "300.,900."},dist));
 `
 );
 
@@ -18056,8 +18100,8 @@ var Sim = class _Sim {
     const { device } = this, n = this.n, T = n / TILE_CELLS, bytes = Math.max(16, T * T * 4);
     this.scratch = this.scratch || {};
     if (this.map.world) for (const st of this.stills) {
-      const fmt = st.tex.format;
-      if (!this.scratch[fmt]) this.scratch[fmt] = device.createTexture({ label: "scratch " + fmt, size: [n, n], format: fmt, usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST });
+      const fmt2 = st.tex.format;
+      if (!this.scratch[fmt2]) this.scratch[fmt2] = device.createTexture({ label: "scratch " + fmt2, size: [n, n], format: fmt2, usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST });
     }
     this.shiftUBO = uniformBuffer(device, "particles move", 4);
     const lay = layout(device, "particles move", [L.ubo(0, "c"), L.buf(1, "c")]);
@@ -18129,10 +18173,10 @@ var Sim = class _Sim {
       enc2.copyTextureToTexture({ texture: oth }, { texture: cur }, f.dims);
     }
     for (const st of this.stills) {
-      const fmt = st.tex.format, { di, dj } = this._strips(n, this.map.cell, dx, dz);
-      if (!this.scratch[fmt]) this.scratch[fmt] = device.createTexture({ label: "scratch " + fmt, size: [n, n], format: fmt, usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST });
-      moved(enc1, st.tex, this.scratch[fmt], n, 1, di, dj);
-      enc1.copyTextureToTexture({ texture: this.scratch[fmt] }, { texture: st.tex }, [n, n, 1]);
+      const fmt2 = st.tex.format, { di, dj } = this._strips(n, this.map.cell, dx, dz);
+      if (!this.scratch[fmt2]) this.scratch[fmt2] = device.createTexture({ label: "scratch " + fmt2, size: [n, n], format: fmt2, usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST });
+      moved(enc1, st.tex, this.scratch[fmt2], n, 1, di, dj);
+      enc1.copyTextureToTexture({ texture: this.scratch[fmt2] }, { texture: st.tex }, [n, n, 1]);
     }
     if (q) stamp(enc1, 1, true);
     device.queue.submit([enc1.finish()]);
@@ -25660,7 +25704,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       ${fields ? `// Beyond a single resolved head, trade its area for a drift
       // of colour. Wind, water, frost, fire and detachment still apply below.
       if (kind == 0) {
-        let patchWeight=(1.0-fine)*smoothstep(0.05,0.59,B.x);
+        let patchWeight=(1.0-fine)*smoothstep(0.05,${fast && meadowReach ? "mix(.59,.47,smoothstep(.42,2.3,px))" : "0.59"},B.x);
         let ribbon=smoothstep(0.21,0.79,nMid.r*0.65+nNear.a*0.35);
         let driftColour=c0*tone.x+c1*(tone.y-tone.x)+c2*(1.0-tone.y);
         ${wild ? `// Use the same mip-filtered field variation as the grass.
@@ -25674,7 +25718,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         // still removes them when the player strips the field.
         let clumps=smoothstep(.32,.77,nMid.b*.54+nMid.a*.25+nFar.b*.21);
         let petalBed=mix(openPetals,clumps,smoothstep(.22,1.4,px));
-        let bed=mix(petalBed,.36,smoothstep(2.1,6.5,px));` : "let bed=mix(openPetals,.36,smoothstep(.86,3.4,px));"}
+        ${meadowReach ? `// Spill the same live flowers across nearby swales as the
+        // individual heads become subpixel. Preserve patches around
+        // 5-10 m across before merging into the distant field colour.
+        let wide=smoothstep(.34,.75,.41*nMid.a+.43*nFar.b+.16*nFar.r);
+        let pasture=smoothstep(.66,3.8,px);
+        let bed=mix(mix(petalBed,wide,pasture),.36,smoothstep(6.,15.,px));` : "let bed=mix(petalBed,.36,smoothstep(2.1,6.5,px));"}` : "let bed=mix(openPetals,.36,smoothstep(.86,3.4,px));"}
         ${fieldLight ? `// Preserve scattered groups in the 100\u2013300 m view without
         // turning the spaces between them into a solid colour.
         ${fieldTexture ? `// Keep the strong colour on small groups of heads.
@@ -25683,9 +25732,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         let grouping=mix(bed,cluster,.63*smoothstep(.22,.75,px)*(1.-smoothstep(1.7,4.,px)));
         let flecks=(.009+.52*grouping*grouping)*patchWeight*min(1.,1.42*B.x);` : "let flecks=(.022+.39*bed*bed)*patchWeight*min(1.,1.42*B.x);"}` : "let flecks=(.014+.28*bed*bed)*patchWeight*min(1.,1.42*B.x);"}
         ${breeze ? `// Filter the colour boundary as more roots share a pixel.
-        let cuts=smoothstep(tone-vec2f(.13),tone+vec2f(.13),vec2f(nMid.b));
+        let cuts=smoothstep(tone-vec2f(.13),tone+vec2f(.13),vec2f(${fast && meadowReach ? "mix(nMid.b,.62*nFar.a+.38*nMid.g,pasture)" : "nMid.b"}));
         let localColour=mix(c0,mix(c1,c2,cuts.y),cuts.x);
-        let drift=mix(driftColour,localColour,.56*(1.-smoothstep(.41,1.7,px)));` : `let localColour=select(select(c2,c1,nMid.b<tone.y),c0,nMid.b<tone.x);
+        ${fast && meadowReach ? `let species=mix(.56,.29,smoothstep(.41,1.7,px))*(1.-smoothstep(5.,13.,px));
+        let drift=mix(driftColour,localColour,species);` : "let drift=mix(driftColour,localColour,.56*(1.-smoothstep(.41,1.7,px)));"}` : `let localColour=select(select(c2,c1,nMid.b<tone.y),c0,nMid.b<tone.x);
         let drift=mix(driftColour,localColour,.64*(1.-smoothstep(.65,2.1,px)));`}
         fcol=mix(fcol,drift*(.95+.30*bed),patchWeight*.92);` : `
         let flecks=(.016+.018*ribbon+.078*speck*speck)*patchWeight;
@@ -32043,7 +32093,7 @@ function envelope(y, full, end) {
 var GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 9, near: swath ? 7.3 : 9, mid: swath ? 14 : 18, back: 15 };
 var RINGS = [
   { ...GRASS_FAR[0], ahead: 14, back: 22, reach: 54, mesh: 5, up0: sward ? 23 : swath ? 20 : 36, up1: sward ? 66 : swath ? 58 : 82, bridge: 4 },
-  { ...GRASS_FAR[1], ahead: 36, back: 46, reach: sward ? 171 : swath ? 145 : 185, mesh: 6, up0: sward ? 32 : swath ? 24 : 78, up1: sward ? 112 : swath ? 88 : 165, bridge: 6 }
+  { ...GRASS_FAR[1], ahead: 36, back: 46, reach: meadowReach ? 184 : sward ? 171 : swath ? 145 : 185, mesh: 6, up0: sward ? 32 : swath ? 24 : 78, up1: meadowReach ? 154 : sward ? 112 : swath ? 88 : 165, bridge: 6 }
 ];
 for (const q of [SMALL, GIANT, GRASS, ...RINGS]) {
   q.tileM = q.tile * q.cell;
@@ -44258,7 +44308,7 @@ var BossDraw = class {
 };
 
 // src/gpu/wgsl/arcana.js
-var QUADS = [1, 1, 15, 1, 1, 15, 40, 25, 3, 2, 1, 40, 60];
+var QUADS = [1, 18, 53, 1, 1, 50, 40, 25, 3, 4, 16, 40, 60];
 var seals = (runs) => (
   /* wgsl */
   `
@@ -44281,7 +44331,9 @@ fn unitArc(v:vec3f,axis:vec3f)->vec3f{
 fn boltOffset(j:f32,seed:f32)->vec2f{
   let u=j*.0625;
   let stress=4.*u*(1.-u);
-  return vec2f(hashArc(j+seed)-.5,hashArc(j+21.+seed)-.5)*stress;
+  let kink=vec2f(hashArc(j+seed)-.5,hashArc(j+21.+seed)-.5);
+  let fork=vec2f(sin(j*.73+seed),cos(j*.49-.33*seed));
+  return (.71*kink+.62*fork)*stress;
 }
 @vertex fn vs(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->SealOut{
   let token=u32(book.rows[${runs}u+ii/4u][ii%4u]);
@@ -44305,20 +44357,82 @@ fn boltOffset(j:f32,seed:f32)->vec2f{
   var o:SealOut;
   o.uv=corner;
   o.ink=vec4f(kind,q.y,q.z,phase);
-  if(kind==0.||kind==3.){
+  if(kind==3.){
+    // Keep the tear in world space as the eye orbits. Roll only the little
+    // reflected landscape with the viewer, and flip it across the floor.
+    let axis=select(right*corner.x+up*corner.y,vec3f(corner.x,0.,corner.y),q.w>.5);
+    pos=start+axis*(1.21*r);
+    o.ink.w=dir.y;
+    o.ink.y=atan2(right.z,right.x+.00001);
+  }else if(kind==0.){
     if(q.w>.5){pos=start+vec3f(corner.x,0.,corner.y)*r;}
     else if(dot(dir,dir)>.0001){
       let n=normalize(dir);
       let side=unitArc(cross(vec3f(0,1,0),n),vec3f(1,0,0));
       pos=start+(side*corner.x+cross(n,side)*corner.y)*r;
     }
+  }else if((kind==1.||kind==2.||kind==10.)&&local<16u){
+    // A projected spherical cap, clipped by scene depth at each patch.
+    // Keep the limb tangent to the eye to avoid folded triangles up close.
+    let cell=vec2f(f32(local%4u),f32(local/4u));
+    let uv=(cell+(corner+1.)*.5)*.5-1.;
+    let side=unitArc(cross(up,view),right);
+    let lift=cross(view,side);
+    let shock=.18+.77*phase*(2.-phase);
+    let size=select(select(.94,.732,kind==2.),shock,kind==10.);
+    let h=sqrt(max(0.,size*size-dot(uv,uv)));
+    let fill=select(1.,.52+.48*smoothstep(0.,.123,phase),kind==1.);
+    let depth=h*r*min(.86,distance(start,F.cam.xyz)*.25/r);
+    pos=start+(r*(side*uv.x+lift*uv.y)+view*depth)*fill;
+    o.uv=uv;
   }else if(kind==1.){
-    pos+=view*r*.52;
-  }else if(kind==5.&&local==0u){
+    // Counterrotating equators wrap the guard instead of drawing a solid disc.
+    let s=select(1.,-1.,local==17u);
+    let angle=s*(.22+.51*smoothstep(.0,.16,phase))+.27*sin(t*2.6);
+    let line=right*cos(angle)+up*sin(angle);
+    let axis=up*cos(angle)-right*sin(angle);
+    let sweep=s*(.24+.19*sin(t*3.3));
+    let rising=.72+.38*smoothstep(.0,.23,phase);
+    pos=start+r*rising*(line*corner.x+(view*.91+axis*sweep)*corner.y);
+    o.ink=vec4f(13.,q.y,q.z*.78,phase);
+  }else if(kind==2.&&local<40u){
+    // Three arches of plasma spring from separate rotating footpoints.
+    let id=local-16u;
+    let v=(f32(id%8u)+u)*.125;
+    let arc=f32(id/8u);
+    let k=fract(t*.67+arc*.3333);
+    let theta=arc*2.094+t*.51+(v-.5)*(.49+.45*k);
+    let arch=4.*v*(1.-v);
+    let rad=.67+arch*(.114+.30*k);
+    let spread=.026*corner.y*(1.+arch)*(.4+.6*(1.-k));
+    let axis=right*cos(theta)+up*sin(theta);
+    pos=start+r*(axis*(rad+spread)+view*(.06+.13*arch));
+    o.ink=vec4f(14.,q.y,q.z*(1.-smoothstep(.44,1.,k)),phase);
+    o.uv.x=v*2.-1.;
+  }else if(kind==2.&&local==40u){
+    let moving=dot(dir,dir)>.1;
+    let axis=unitArc(-dir+vec3f(0,.35,0),up);
+    let side=unitArc(cross(view,axis),right);
+    let lengthScale=select(.96,1.82,moving);
+    pos=start+r*(side*corner.x*.64+axis*(.3+(corner.y+1.)*.5*lengthScale));
+    o.ink=vec4f(15.,q.y,q.z*select(.33,.76,moving),phase);
+  }else if(kind==5.&&local<36u){
+    // A bowed advancing front. The rear rank lags at ground level
+    // and the upper lip curls forward independently of the foot.
     let side=unitArc(vec3f(dir.z,0,-dir.x),right);
-    let lift=(.56+.19*phase)*r;
-    pos=start+side*corner.x*r+vec3f(0,(corner.y+.79)*lift,0)-dir*(.18*r*abs(corner.x));
-  }else if(kind==11.||((kind==2.||kind==5.)&&local>0u)){
+    let rank=f32(local/12u);
+    let k=(f32(local%12u)+u)/12.;
+    let x=k*2.-1.;
+    let v=corner.y*.5+.5;
+    let rise=.13+.87*smoothstep(.0,.091,phase);
+    let peak=1.24+.25*sin(x*8.+t*3.1)+.15*cos(x*17.-t*5.);
+    let shift=rank*.13+.22*x*x;
+    let lift=(.68+.51*rise)*peak*v*(1.-.19*rank);
+    let curl=lift*(.06-.21*rank);
+    pos=start+r*(side*x+vec3f(0,lift-.14,0)+dir*(curl-shift));
+    o.uv=vec2f(x,corner.y);
+    o.ink=vec4f(5.,rank,q.z*select(.67,1.,rank<.5),phase);
+  }else if(kind==11.||kind==2.||kind==5.){
     // Ballistic showers, peeling solar prominences and rising embers.
     let a=hashArc(idx+23.77);
     let b=hashArc(idx+176.6);
@@ -44341,7 +44455,7 @@ fn boltOffset(j:f32,seed:f32)->vec2f{
       let k=fract(t*(.63+.56*b)+a);
       theta+=t*.42+.49*k;
       axis=right*cos(theta)+up*sin(theta);
-      tip=start+axis*r*(.63+.37*k);
+      tip=start+axis*r*(.66+.44*k)-dir*(r*.79*k*k);
       strength=4.*k*(1.-k);
       tail*=1.48;
       size*=.58;
@@ -44354,6 +44468,15 @@ fn boltOffset(j:f32,seed:f32)->vec2f{
     }
     pos=tip+axis*corner.x*tail+unitArc(cross(axis,view),right)*corner.y*size;
     o.ink=vec4f(11.,q.y,q.z*strength,phase);
+  }else if(kind==9.&&local>=2u){
+    // Split the star into two incandescent, cut faces before it disperses.
+    let s=select(1.,-1.,local==2u);
+    let k=smoothstep(.23,.74,phase);
+    let a=.97+.27*phase;
+    let axis=right*cos(a)-up*sin(a);
+    let cut=up*cos(a)+right*sin(a);
+    pos=start+dir+r*(axis*corner.x+cut*(corner.y*.44+s*(.06+.59*k))+view*.6);
+    o.ink=vec4f(16.,q.y,q.z*k*(1.-smoothstep(.64,1.,phase)),phase);
   }else if(kind==6.||kind==7.||kind==8.||kind==9.||kind==12.){
     // A shared index between neighbouring segments produces matching
     // endpoints. Paths terminate on the supplied world-space target.
@@ -44366,27 +44489,27 @@ fn boltOffset(j:f32,seed:f32)->vec2f{
     var strength=1.;
     var travel=u;
     if(kind==6.){
-      let seed=floor(t*9.)*.53;
-      let scale=clamp(.095*span,.45,8.);
+      let seed=floor(t*7.)*.53+fract(dot(start.xz,vec2f(.064,.031)));
+      let scale=clamp(.127*span,.45,8.);
       if(local<16u){
         let k=idx+u;
         travel=k/16.;
         let displace=boltOffset(k,seed)*scale;
         tip=start+dir*travel+side*displace.x+axis*displace.y;
-        width*=1.48-.72*travel;
+        width*=1.83-.54*travel+.16*sin(t*17.+k*1.41);
       }else{
         let n=local-16u;
         let arm=f32(n/6u);
         let k=f32(n%6u)+u;
         travel=k/6.;
-        let fork=6.+2.*arm;
+        let fork=3.+3.*arm;
         let root=boltOffset(fork,seed)*scale;
         let s=select(-1.,1.,arm==1.||arm==3.);
         let f=travel*(1.-travel);
-        let bend=travel*s+f*1.07*(hashArc(k+arm+seed)-.5);
-        tip=start+dir*(fork/16.+travel*.22)+side*(root.x+scale*bend*1.27)+axis*root.y;
-        width*=.46*(1.-.79*travel);
-        strength=.69;
+        let bend=travel*s+f*1.49*(hashArc(k+arm+seed)-.5);
+        tip=start+dir*(fork/16.+travel*.22)+side*(root.x+scale*bend*1.56)+axis*(root.y+scale*travel*sin(arm*4.));
+        width*=.71*(1.-.84*travel);
+        strength=.88;
       }
     }else if(kind==7.){
       tip=start+dir*u;
@@ -44429,8 +44552,8 @@ fn boltOffset(j:f32,seed:f32)->vec2f{
       width*=.25+.86*point;
       strength=.18+.82*point;
       if(head){
-        o.ink=vec4f(4.,q.y,q.z*(1.-smoothstep(.67,.78,phase)),phase);
-        o.pos=toClipWhole(tip+(right*corner.x+up*corner.y)*r*2.8,tip);
+        o.ink=vec4f(17.,q.y,q.z*(1.-smoothstep(.67,.78,phase)),phase);
+        o.pos=toClipWhole(tip+(right*corner.x+up*corner.y)*r*4.1,tip);
         return o;
       }
     }
@@ -44459,11 +44582,15 @@ fn sealInk(uv:vec2f,r:f32,width:f32,phase:f32,t:f32,hue:vec3f)->vec4f{
   let stem=hair(cell*.20+.009,width+.003);
   let rune=hair(y*.72-abs(cell)*.12+.016,width+.002)*step(-.21,cell);
   let cut=hair(abs(y)-.022,width+.002)*step(abs(cell),.23);
-  let script=cap*max(stem,select(rune,cut,flags>.55));
+  let fork=hair(abs(cell)*.19-abs(y)*.93,width+.002);
+  let script=cap*max(stem,select(select(rune,cut,flags>.42),fork,flags>.7));
   let facet=abs(fract((a-.35*t)*.95492966)-.5);
   let tri=r*cos(1.04719755*(1.-facet));
   let star=hair(tri-.335,width+.004);
   let inlay=hair(tri-.302,width);
+  let cogs=abs(fract((a+t*.48)*1.909859)-.5);
+  let petals2=hair(abs(r-.36)+.18*cogs-.082,width+.001);
+  let spokes=hair(.22*cogs,width)*smoothstep(.23,.34,r)*(1.-smoothstep(.42,.49,r));
   let medallion=length(vec2f(6.283185*.109*facet,r-.602));
   let petals=hair(medallion-.087,width+.002)+.65*hair(medallion-.060,width);
   let diamonds=hair(abs(y-.112)+.19*abs(cell)-.021,width)*step(flags,.22);
@@ -44472,9 +44599,9 @@ fn sealInk(uv:vec2f,r:f32,width:f32,phase:f32,t:f32,hue:vec3f)->vec4f{
     hair(r-.711,width)+hair(r-.236,width+.003)+hair(r-.172,width);
   let core=hair(r-(.083+.02*cos(a*4.+t)),width+.006);
   let fine=1.-smoothstep(.018,.047,width);
-  let line=bands+star+petals+.95*script+fine*(.59*inlay+.58*rays+diamonds)+core;
+  let line=bands+star+petals+.95*script+fine*(.59*inlay+.58*rays+diamonds+.8*petals2+.54*spokes)+core;
   let sheen=.082*hair(r-.82,.24)+.12*hair(tri-.335,.09);
-  let bright=1.2+.65*phase+.23*sin(3.*a-t*2.);
+  let bright=1.46+.94*phase+.32*sin(3.*a-t*2.);
   let alpha=clamp(.11+.15*line,0.,.68);
   return vec4f(hue*(sheen+bright*min(1.5,line))+.33*line*line*vec3f(.76,.82,1.),alpha)*
     (1.-smoothstep(.932,.998,r));
@@ -44494,25 +44621,39 @@ fn sealInk(uv:vec2f,r:f32,width:f32,phase:f32,t:f32,hue:vec3f)->vec4f{
   let hue=select(select(warm,blue,o.ink.y>.5),red,o.ink.y>1.5);
   let white=mix(hue,vec3f(1.),.82);
   let gain=clamp(o.ink.z,0.,1.4);
-  if(mode==5.){
-    // Successive sheets of rising curls share a stationary white-hot foot.
+  if(mode==5.||mode==15.){
+    // Rake the tongues out of the rising column. A thin orange contour
+    // encloses a hot amber body, then a paler, broken flame at its foot.
     let v=uv.y*.5+.5;
-    let base=current(vec2f(uv.x*.39,v*.18-.54*t));
-    let flow=current(vec2f(uv.x*.78,v*.25-.91*t)+.078*(base.ab-.5));
-    let raw=dot(flow,vec4f(.04,.15,.26,.55))+.48*(base.a-.5);
-    let height=1.04-v-.22*abs(uv.x)+.88*(raw-.5);
-    let ember=smoothstep(.12,.32,height);
-    let fire=vec3f(1.,.086,.01)*1.1+warm*height+vec3f(1.,.8,.32)*smoothstep(.50,.86,height)*2.;
-    let veil=vec3f(1.,.135,.009)*.52*smoothstep(-.13,.4,height);
-    let fade=(1.-smoothstep(.77,1.,abs(uv.x)))*(1.-smoothstep(.78,1.,v))*smoothstep(.0,.15,v);
-    return vec4f(fire*ember+veil,.89*ember)*gain*fade;
+    let tail=mode==15.;
+    let rank=o.ink.y;
+    let speed=.39*t+.27*rank;
+    let base=current(vec2f(uv.x*.35+.21*rank,v*.17-.43*speed));
+    let x=uv.x+v*((base.a-.5)*.23+.058*sin(11.*v-6.*t+rank));
+    let flow=current(vec2f(x*.72,v*.21-speed)+.052*(base.ab-.5));
+    let raw=.18*flow.b+.41*flow.a+.22*flow.g+.19*base.a;
+    let tooth=1.-abs(fract(x*select(5.,2.,tail)+.35*flow.b)*2.-1.);
+    let edge=select(.19*abs(x),.76*abs(x),tail);
+    let height=.955-v-edge+.73*(raw-.5)-.29*tooth;
+    let flame=smoothstep(.014,.062,height);
+    let body=smoothstep(.13,.19,height-.082*(base.b-.5));
+    let core=smoothstep(.27,.32,height-.19*tooth);
+    let plume=vec3f(1.43,.084,.002)*flame+vec3f(.97,.65,.005)*body+vec3f(1.63,1.46,.51)*core;
+    let haze=vec3f(1.,.16,.008)*.45*smoothstep(-.22,.31,height);
+    let fade=(1.-smoothstep(.78,1.,abs(uv.x)))*(1.-smoothstep(.78,1.,v))*smoothstep(0.,.11,v);
+    return vec4f(plume+haze,.88*flame)*gain*fade;
+  }
+  if(mode==14.){
+    let hot=hair(uv.y,.23+across*.67);
+    let arc=hair(uv.y,.98);
+    return vec4f(hue*2.2*arc+vec3f(2.4,1.17,.088)*hot,.34*hot)*gain;
   }
   if(mode==11.){
     let trail=max(0.,1.-uv.x*uv.x);
     let v=hair(uv.y,.19+.77*trail)*trail;
     return vec4f(2.1*hue+white*1.82*v,.62)*v*gain;
   }
-  if(mode>=6. && mode!=10.){
+  if((mode>=6.&&mode<=9.)||mode==12.){
     let cut=mode==8.||mode==9.;
     let taper=max(0.,1.-uv.x*uv.x);
     let thickness=select(.11,.202*(.04+taper),cut);
@@ -44521,9 +44662,11 @@ fn sealInk(uv:vec2f,r:f32,width:f32,phase:f32,t:f32,hue:vec3f)->vec4f{
     let mantle=hair(y,.35+.29*across);
     let haze=hair(y,.98);
     var bright=hue;
+    if(mode==6.){bright=vec3f(.034,.326,1.47);}
     if(mode==9.){bright=vec3f(1.,.65,.2);}
     if(mode==12.){bright=mix(hue,vec3f(.85,.22,1.),.47);}
-    let plume=bright*(.32*haze+2.1*mantle)+vec3f(6.,5.8,5.65)*heart;
+    let discharge=select(1.,1.15+.43*hair(uv.x-fract(t*4.)*2.+1.,.31),mode==6.);
+    let plume=bright*(.50*haze+2.3*mantle)*discharge+vec3f(6.,5.8,5.65)*heart;
     let silhouette=select(0.,.78*hair(y,.67),cut);
     let envelope=select(1.,smoothstep(0.,.24,taper),cut);
     let power=select(1.,.27+.87*taper,cut);
@@ -44531,6 +44674,27 @@ fn sealInk(uv:vec2f,r:f32,width:f32,phase:f32,t:f32,hue:vec3f)->vec4f{
   }
   if(r>=1.){discard;}
   if(mode==0.){return sealInk(uv,r,width,phase,t,hue)*gain;}
+  if(mode==13.){
+    let angle=atan2(uv.y,uv.x+.00001);
+    let d=abs(fract(5.73*(angle+t*.71))-.5);
+    let glyph=hair(abs(r-.862)+.12*d-.046,width+.003);
+    let rings=hair(r-.955,width+.013)+hair(r-.788,width+.006);
+    return vec4f(vec3f(1.,.58,.176)*(2.1*rings+.74*glyph),.22*rings)*gain;
+  }
+  if(mode==16.){
+    let cut=hair(r-.95,.038+width);
+    let streak=current(uv*.48+vec2f(t*.12,0)).b;
+    let hot=1.-smoothstep(.2,.84,r-.13*streak);
+    let colour=vec3f(1.5,.27,.005)+warm*(streak+hot*3.)+white*(2.4*cut+hot*hot);
+    return vec4f(colour,.98)*gain*(1.-smoothstep(.93,1.,r));
+  }
+  if(mode==17.){
+    let tone=mix(hue,vec3f(1.,.25,1.),.64);
+    let pulse=hair(r,.4);
+    let spark=hair(r-.61,.065+width)+hair(r-.82,.024+width);
+    let filament=hair(uv.y,.045+width)+hair(uv.x,.035+width);
+    return vec4f(tone*(spark+3.2*pulse)+white*(pulse+.84*filament)*(1.-r),.29*pulse)*gain;
+  }
   if(mode==1.){
     let z=sqrt(max(0.,1.-r*r));
     let point=uv*(1.+.66*(1.-z))+.034*vec2f(sin(t),cos(t));
@@ -44543,15 +44707,16 @@ fn sealInk(uv:vec2f,r:f32,width:f32,phase:f32,t:f32,hue:vec3f)->vec4f{
     let glass=hair(edge,.017+width*3.);
     let rim=hair(r-.947,.020+width);
     let line=hair(r-.876,.008+width);
-    let pulse=hair(r-fract(.52*t),.108);
-    let light=2.4*rim+.37*line+.21*r*r+(.31+.81*pulse+.58*r)*glass;
+    let pulse=hair(r-phase*1.48,.19);
+    let light=2.4*rim+.37*line+.21*r*r+(.32+.88*pulse+.68*r)*glass;
     let fall=1.-smoothstep(.947,1.,r);
     return vec4f(hue*light+.51*white*rim,.07+.10*light)*gain*fall;
   }
   if(mode==2.){
     // Advect three octaves over the projected stellar sphere, with thin
     // bright folds and ejecta beyond the limb.
-    let uvSphere=uv/(1.+sqrt(max(0.,1.-1.8*r*r)));
+    let depth=sqrt(max(0.,1.-1.80*r*r));
+    let uvSphere=uv/(1.+depth);
     let plume=current(uvSphere*.53+vec2f(.061*t,-.082*t));
     let eddy=current(uvSphere*1.31+.13*plume.ba-vec2f(.094*t,.03*t));
     let ash=current(uvSphere*2.3+.21*eddy.ba+vec2f(.0,-.14*t));
@@ -44562,25 +44727,52 @@ fn sealInk(uv:vec2f,r:f32,width:f32,phase:f32,t:f32,hue:vec3f)->vec4f{
     let rim=hair(r-radius,.046);
     let tongues=hair(r-radius-.09*(eddy.a+plume.b-.64),.056);
     let corona=hair(r-.66,.34)*(.24+.57*n+.51*tongues);
-    let hot=mix(vec3f(1.65,.16,.005),vec3f(4.8,2.04,.09),smoothstep(.29,.77,n));
-    let crust=hot+vec3f(2.,1.25,.17)*vein*(.18+ash.b);
+    let surface=dot(vec3f(uv*1.27,depth),vec3f(-.56,.63,.54));
+    let hot=mix(vec3f(1.66,.123,.002),vec3f(4.4,1.82,.046),smoothstep(.39,.78,n));
+    let crust=(hot+vec3f(2.1,1.56,.23)*vein*(.17+ash.b))*(.79+.39*surface);
     let star=select(crust,crust*vec3f(1.,.36,.85),o.ink.y>1.5);
-    let col=star*body+hue*(1.33*corona+1.45*tongues)+white*.42*rim;
+    let col=star*body+hue*(1.41*corona+1.45*tongues)+vec3f(1.,.61,.076)*1.6*rim;
     return vec4f(col,.98*body+.22*tongues*(1.-body))*gain*(1.-smoothstep(.89,1.,r));
   }
   if(mode==3.){
-    let angle=atan2(uv.y,uv.x+.00001);
-    let k=angle-2.6*r+.82*t;
-    let currentUV=vec2f(cos(k),sin(k))*(.33*r+.2);
-    let waves=current(currentUV);
-    let phaseRing=fract(r*3.1-.97*t+.09*waves.b);
-    let tendrils=hair(phaseRing-.39,.14)*(.15+.75*waves.a);
-    let edge=r-.859+.046*(waves.b-.5);
-    let plasma=hair(edge,.22)*(.15+.72*waves.a)+2.8*hair(edge,.018+width);
-    let spiral=(.17+.81*r)*tendrils+hair(r-.937,width+.007);
-    let darkness=1.-smoothstep(.61,.88,r);
-    return vec4f(hue*(plasma+spiral+.05)+white*.92*hair(edge,.02),.91*darkness+.11*plasma)*
-      gain*(1.-smoothstep(.939,1.,r));
+    // Freefall. Both mouths fracture along the same faces. A slow moving
+    // caustic travels over the stationary facets without rotating the hole.
+    let facet=abs(vec2f(.94*uv.x+.34*uv.y,.94*uv.y-.34*uv.x));
+    let hull=max(max(facet.x*.87+.41*facet.y,facet.y*1.18),.56*facet.x+.89*facet.y);
+    let ice=current(uv*.24+vec2f(.009*t,-.014*t));
+    let crack=current(.55*uv-.032*ice.ab+vec2f(.01*t,.033*t));
+    let edge=hull-.787+.14*(ice.a-.5)+.043*(crack.b-.5);
+    let lip=hair(edge,.013+width);
+    let shard=hair(edge+.046*(ice.b-.2),.005+.72*width);
+    let flash=smoothstep(.52,.84,crack.b)*hair(edge,.112);
+    let sparks=smoothstep(.76,.94,crack.r)*hair(edge-.062,.11);
+    let glint=vec3f(.26,.94,1.6)*(.46*hair(edge,.153)+.76*shard)+
+      vec3f(.93,1.65,2.1)*((.38+2.23*ice.b)*lip+flash+4.*sparks);
+    let fade=gain*(1.-smoothstep(.938,1.,r));
+    if(phase< -1.5){return vec4f(glint,.21*lip)*fade;}
+    // A shallow, tilted window into a meadow and the local sky. Unlike
+    // linked upright gates this never needs another offscreen world view.
+    let top=phase>0.;
+    let yaw=o.ink.y+.24;
+    let axis=vec2f(cos(yaw),sin(yaw));
+    let lens=uv*(1.+.23*hair(edge,.165)*(ice.a-.17));
+    let pane=vec2f(dot(lens,axis),dot(lens,vec2f(-axis.y,axis.x))*select(-1.,1.,top));
+    let fog=current(pane*vec2f(.19,.36)+vec2f(-.009*t,.037));
+    let ground=pane.y+select(.40,.11,top)+.083*(fog.a-.5);
+    let turf=current(vec2f(1.04*(pane.x+.27*ground)+.022*fog.a+.005*sin(t*2.),ground*.15));
+    let tuft=.27*(turf.g-.58)+.13*(turf.r-.35);
+    let blades=1.-smoothstep(tuft-width,tuft+width,ground);
+    let light=clamp(F.sunColor.a,0.,1.);
+    let sky=mix(F.skyHorizon.rgb,F.skyTop.rgb,clamp(.24+ground,0.,1.));
+    let cloud=smoothstep(.52,.84,fog.a+.23*(fog.b-.5));
+    let air=sky+vec3f(.54,.64,.73)*cloud*(.09+.91*light);
+    let green=mix(vec3f(.064,.35,.028),F.grass[0].rgb,.49);
+    let land=select(F.pal[6].rgb,green,F.grass[1].w>.5);
+    let field=land*(.27+light)*(.42+1.11*turf.g+.57*turf.r);
+    let body=mix(field,air,1.-blades)+vec3f(.016,.063,.083);
+    let mask=1.-smoothstep(-width,width,edge);
+    let hollow=1.-.78*hair(edge+.063,.064);
+    return vec4f(body*mask*hollow+glint,.96*mask)*fade;
   }
   if(mode==10.){
     // Translucent shock shell with a separate pressure front.
@@ -44589,9 +44781,12 @@ fn sealInk(uv:vec2f,r:f32,width:f32,phase:f32,t:f32,hue:vec3f)->vec4f{
     let wake=hair(r-.878*shock,width+.011);
     let lens=1.-smoothstep(shock-.2,shock+.012,r);
     let rim=hair(r-shock,.17);
-    let heat=(.04+.11*phase)*lens;
-    return vec4f(hue*(heat+.29*rim+1.6*shell+.35*wake)+white*.38*shell,
-      .13*lens+.13*shell)*gain*(1.-smoothstep(.948,1.,r));
+    let heat=(.05+.22*(1.-phase))*lens;
+    let boost=1.-smoothstep(.0,.42,phase);
+    let clouds=current(uv*.37+vec2f(.0,-.27*t));
+    let billow=boost*lens*smoothstep(.09,.42,clouds.a*clouds.b);
+    let col=hue*(heat+.32*rim+1.3*shell+.42*wake+1.7*billow)+white*(.45*shell+.8*billow);
+    return vec4f(col,.09*lens+.14*shell+.28*billow)*gain*(1.-smoothstep(.948,1.,r));
   }
   let core=1.-smoothstep(0.,.36,r);
   let streak=hair(uv.x,.036+width)+hair(uv.y,.025+width);
@@ -44607,16 +44802,41 @@ var N2 = 14;
 var R = 2.42;
 var H = 0.84;
 var TAU4 = 2 * Math.PI;
+var FIXED = 0;
+var FREE = 1;
+var ASLEEP = 2;
+var BONDED = 3;
 var clamp9 = (x, a, b) => Math.max(a, Math.min(b, x));
+function orient(b, ux, uz, angle) {
+  const s = Math.sin(0.5 * angle), c = Math.cos(0.5 * angle), u = Math.sin(0.5 * b.yaw), v = Math.cos(0.5 * b.yaw);
+  b.qx = s * (uz * v + ux * u);
+  b.qy = c * u;
+  b.qz = s * (uz * u - ux * v);
+  b.qw = c * v;
+  const rx = Math.abs(ux * (v * v - u * u) - uz * 2 * u * v), rz = Math.abs(ux * 2 * u * v + uz * (v * v - u * u));
+  b.ey = 0.5 * (Math.abs(c * c - s * s) * b.h + Math.abs(2 * s * c) * (rx * b.w + rz * b.d));
+}
+function init(b) {
+  b.vx = b.vy = b.vz = b.spin = b.pitch = b.rest = b.glow = 0;
+  b.state = FIXED;
+  b.ux = 1;
+  b.uz = 0;
+  b.radius = Math.min(0.56, Math.max(0.16, 0.43 * Math.min(b.w, b.h + b.d * 0.22)));
+  orient(b, 1, 0, 0);
+}
 var Keep = class {
   constructor() {
     this.blocks = Array.from({ length: MAX_STONES }, () => ({}));
-    this.pile = new Float32Array(32 * 32);
+    this.sections = Array.from({ length: 5 }, () => ({}));
+    this.head = new Int16Array(32 * 32);
+    this.next = new Int16Array(MAX_STONES);
+    this.plane = new Float32Array(4);
     this.reset();
   }
   reset() {
-    this.n = this.bound = this.age = this.moving = this.courses = 0;
-    this.pile.fill(0);
+    this.n = this.bound = this.age = this.moving = this.courses = this.impact = 0;
+    this.cap = 0;
+    for (const g of this.sections) g.n = 0;
   }
   raise(map2, x, z, angle) {
     this.reset();
@@ -44624,6 +44844,7 @@ var Keep = class {
     this.z = z;
     this.y = map2.solidAt(x, z);
     this.courses = 12;
+    this.cap = this.y + 12 * H;
     for (let j = 0; j < 12; j++) {
       const band = j === 0 || j === 8 || j === 10;
       for (let i = 0; i < N2; i++) {
@@ -44637,9 +44858,7 @@ var Keep = class {
         b.row = j;
         b.yaw = a;
         b.pitch = 0;
-        b.vx = b.vy = b.vz = b.spin = 0;
-        b.state = 0;
-        b.delay = 0;
+        b.column = i;
         b.w = band ? 1.25 : 1.11;
         b.h = H - 0.024;
         b.d = band ? 1.04 : 0.68;
@@ -44649,6 +44868,7 @@ var Keep = class {
           b.h += this.y - foot;
           b.y -= (this.y - foot) * 0.5;
         }
+        init(b);
       }
     }
     this.bound = this.n;
@@ -44662,47 +44882,425 @@ var Keep = class {
       b.x -= dx;
       b.z -= dz;
     }
+    for (const g of this.sections) if (g.n) {
+      g.x -= dx;
+      g.z -= dz;
+    }
   }
   // Test the original masonry cylinder, not the surrounding air.
   ray(cam, limit2) {
     if (!this.bound) return 0;
     const x = cam.x - this.x, z = cam.z - this.z, a = cam.dx ** 2 + cam.dz ** 2;
     const h = x * cam.dx + z * cam.dz, d = h * h - a * (x * x + z * z - 8.41);
-    if (d < 0 || a < 1e-5) return 0;
+    if (d < 0) return 0;
+    if (a < 1e-5) {
+      const t2 = (this.cap - cam.y) / cam.dy;
+      return x * x + z * z < 8.41 && t2 > 0.2 && t2 <= limit2 ? t2 : 0;
+    }
     const near = Math.max(0.2, (-h - Math.sqrt(d)) / a), far = Math.min(limit2, (-h + Math.sqrt(d)) / a);
-    const top = this.y + this.courses * H;
+    const top = this.cap;
     const t = cam.dy < 0 ? Math.max(near, (top - cam.y) / cam.dy) : near;
     const y = cam.y + t * cam.dy;
     return t <= far && y >= this.y - 0.35 && y <= top + 0.01 ? t : 0;
   }
-  breakAt(x, y, z, r, blade2 = false) {
-    if (!this.n) return 0;
-    const row = clamp9(Math.floor((y - this.y) / H), 0, 11);
-    const hits = this.bound && Math.hypot(this.x - x, this.z - z) <= r + 2.9 && y < this.y + this.courses * H + r && y >= this.y - r;
-    const bottom = blade2 ? row : clamp9(Math.floor((y - this.y - r) / H), 0, 11);
-    let count = 0;
+  // One rigid section, tracked by its centre and a single tipping axis.
+  _section(ux, uz, speed, up, spin, wait = 0) {
+    for (const g of this.sections) if (!g.n) {
+      const len2 = Math.hypot(ux, uz);
+      g.ux = len2 > 1e-4 ? ux / len2 : 1;
+      g.uz = len2 > 1e-4 ? uz / len2 : 0;
+      g.speed = speed;
+      g.vy = up;
+      g.spin = spin;
+      g.t = -wait;
+      g.x = g.y = g.z = g.angle = 0;
+      g.hinge = false;
+      return g;
+    }
+    return null;
+  }
+  _bind(b, g) {
+    b.state = BONDED;
+    b.g = g;
+    g.n++;
+    g.x += b.x;
+    g.y += b.y;
+    g.z += b.z;
+    b.ux = g.ux;
+    b.uz = g.uz;
+  }
+  _centre(g) {
+    if (!g?.n) return;
+    g.x /= g.n;
+    g.y /= g.n;
+    g.z /= g.n;
     for (let i = 0; i < this.n; i++) {
-      const b = this.blocks[i], whole = b.state === 0;
-      const dx = b.x - x, dz = b.z - z, dist = Math.hypot(dx, dz, b.y - y);
-      if (whole ? !hits || b.row < bottom : dist > r + 1) continue;
-      if (whole) this.bound--;
-      const k = i * 0.618034 % 1, force = blade2 ? 1.7 : 2 + 13 * Math.max(0, 1 - dist / (r + 3));
-      b.vx = dx * force / Math.max(1, dist) + Math.sin(i * 7.5) * 1.7;
-      b.vz = dz * force / Math.max(1, dist) + Math.cos(i * 2.4) * 1.7;
-      b.vy = (0.35 + 0.85 * k) * force;
-      b.spin = (k - 0.5) * force;
-      b.delay = whole ? (b.row - bottom) * (blade2 ? 0.047 : 0.021) : 0;
-      b.state = 1;
+      const b = this.blocks[i];
+      if (b.state !== BONDED || b.g !== g) continue;
+      b.rx = b.x - g.x;
+      b.ry = b.y - g.y;
+      b.rz = b.z - g.z;
+    }
+  }
+  _release(g, impact) {
+    if (impact > this.impact) {
+      this.impact = impact;
+      this.ix = g.x;
+      this.iy = g.y;
+      this.iz = g.z;
+    }
+    for (let i = 0; i < this.n; i++) {
+      const b = this.blocks[i];
+      if (b.state !== BONDED || b.g !== g) continue;
+      const outward = 0.46 + 0.35 * Math.sin(i * 1.7);
+      b.state = FREE;
+      b.g = null;
+      b.rest = 0;
+      b.vx += outward * (b.x - g.x);
+      b.vz += outward * (b.z - g.z);
+      b.vy = Math.max(b.vy * 0.56, -8) + 0.75 + 0.53 * Math.sin(i * 2.8);
+      b.spin = g.spin + 2 * Math.sin(i * 4.1);
+    }
+    g.n = 0;
+  }
+  // A blade passes through a course at the exact contact height. A brick
+  // crossed by the plane becomes a lower and upper solid with matching faces.
+  _split(b, y) {
+    const bot = b.y - b.h * 0.5, top = b.y + b.h * 0.5;
+    if (bot >= y - 0.055 || top <= y + 0.055 || this.n === MAX_STONES) return b;
+    const upper = this.blocks[this.n++];
+    upper.row = b.row;
+    upper.column = b.column;
+    upper.yaw = b.yaw;
+    upper.tint = b.tint;
+    upper.w = b.w;
+    upper.d = b.d;
+    upper.h = top - y;
+    upper.x = b.x;
+    upper.z = b.z;
+    upper.y = (top + y) * 0.5;
+    init(upper);
+    this.bound++;
+    b.h = y - bot;
+    b.y = (bot + y) * 0.5;
+    init(b);
+    b.glow = 1;
+    return upper;
+  }
+  breakAt(x, y, z, r, blade2 = false, ux = 1, uz = 0, wait = 0) {
+    if (!this.n) return 0;
+    const hit = this.bound && Math.hypot(this.x - x, this.z - z) <= r + 2.9 && y < this.cap + r && y >= this.y - r;
+    let count = 0;
+    const end = this.n;
+    for (let i = 0; i < end; i++) {
+      const b = this.blocks[i];
+      if (b.state === FIXED || Math.hypot(b.x - x, b.y - y, b.z - z) > r + 0.6) continue;
+      if (b.state === BONDED) this._release(b.g, 0);
+      const scale = blade2 ? 1.3 : 2.3;
+      b.state = FREE;
+      b.rest = 0;
+      b.spin += scale * Math.sin(i * 7.1);
+      b.vx = clamp9(b.vx + (b.x - x) * scale, -16, 16);
+      b.vz = clamp9(b.vz + (b.z - z) * scale, -16, 16);
+      b.vy = clamp9(Math.max(0, b.vy) + 2 * scale, 0, 14);
       count++;
     }
-    if (hits) this.courses = Math.min(this.courses, bottom);
-    if (count) {
-      this.moving = 1;
-      this.pile.fill(0);
+    if (hit) {
+      if (blade2) {
+        const g = this._section(ux, uz, 2.65, 0.42, 0.36, 0.13 + wait);
+        const plane2 = this.n + N2 <= MAX_STONES ? y : this.y + H * Math.round((y - this.y) / H);
+        for (let i = 0; i < end; i++) {
+          if (this.blocks[i].state !== FIXED) continue;
+          const b = this._split(this.blocks[i], plane2);
+          if (b.y < plane2) continue;
+          if (b.y - b.h * 0.5 < plane2 + 0.09) b.glow = 1;
+          if (g) this._bind(b, g);
+          else {
+            b.state = FREE;
+            b.vx = ux * 3;
+            b.vz = uz * 3;
+          }
+          this.bound--;
+          count++;
+        }
+        this._centre(g);
+        this.cap = Math.min(this.cap, plane2);
+      } else {
+        const bottom = clamp9(Math.floor((y - this.y - r) / H), 0, 11);
+        for (let sector = 0; sector < 3; sector++) {
+          const a = sector * TAU4 / 3 + 0.72, force = clamp9(r * 0.52, 2, 7);
+          const g = this._section(Math.sin(a), Math.cos(a), force, force * (0.7 + 0.17 * sector), 0.7 + sector * 0.36, 0.045 * sector);
+          for (let i = 0; i < end; i++) {
+            const b = this.blocks[i];
+            if (b.state !== FIXED || b.row < bottom || Math.floor(3 * b.column / N2) !== sector) continue;
+            if (b.row > bottom + 1 && g) this._bind(b, g);
+            else {
+              b.state = FREE;
+              b.vx = force * (b.x - this.x) * 0.71;
+              b.vz = force * (b.z - this.z) * 0.71;
+              b.vy = force * (1 + 0.65 * Math.sin(i * 8.1));
+              b.spin = 4 * Math.cos(i * 3.1);
+            }
+            b.glow = 0.78;
+            this.bound--;
+            count++;
+          }
+          this._centre(g);
+        }
+        this.cap = Math.min(this.cap, this.y + bottom * H);
+      }
+      this.courses = Math.max(0, (this.cap - this.y) / H);
     }
+    if (count) this.moving = count;
     return count;
   }
+  // A near-vertical sword stroke parts the tower into two tall shell
+  // sections along its plane, preserving the stonework on either side.
+  _cleave(nx, nz, d, wait) {
+    const x = this.x, z = this.z, sign = Math.abs(nx * x + nz * z + d) > 2.1 ? -(nx * x + nz * z) : d;
+    const n = this.bound;
+    for (let s = -1; s <= 1; s += 2) {
+      const g = this._section(nx * s, nz * s, 1.82, 0.42, 0.64, 0.1 + wait);
+      if (!g) continue;
+      g.hinge = true;
+      for (let i = 0; i < this.n; i++) {
+        const b = this.blocks[i];
+        if (b.state !== FIXED || s * (nx * b.x + nz * b.z + sign) < 0) continue;
+        this._bind(b, g);
+        this.bound--;
+      }
+      this._centre(g);
+    }
+    this.moving = n - this.bound;
+    if (!this.bound) {
+      this.cap = this.y;
+      this.courses = 0;
+    }
+  }
+  // Read only the frame's existing sword events, before Arcana writes
+  // its own events. A stopped-time event waits for the sword to release it.
+  swordCuts(sw, folk2) {
+    if (!sw?.nEvents) return;
+    const ev = sw.events;
+    for (let i = 0; i < sw.nEvents; i++) {
+      const o = i * EV, type = ev[o + V_TYPE];
+      if (type !== E_CUT && type !== E_THING || ev[o + V_FLAGS] & F_PENDING) continue;
+      if (this.bound && eventHits(ev, i, this.x, this.y, this.cap, this.z, 2.91)) {
+        const a = eventPlane(ev, i, this.x, (this.y + this.cap) * 0.5, this.z, 0.5, this.plane);
+        if (Math.abs(a[1]) > 0.55) {
+          const y = -(a[0] * this.x + a[2] * this.z + a[3]) / a[1];
+          this.breakAt(this.x, y, this.z, 3, true, 1, 0, ev[o + V_DELAY]);
+        } else this._cleave(a[0], a[2], a[3] + a[1] * (this.y + this.cap) * 0.5, ev[o + V_DELAY]);
+      }
+      if (folk2?.houses) for (const h of folk2.houses) {
+        if (!h.cut && h.damage < 0.7 && eventHits(ev, i, h.x, h.y, h.y + h.hh + 2.5, h.z, h.rad)) {
+          this.splinters(h, h.y + h.hh * 0.58);
+          break;
+        }
+      }
+    }
+  }
+  // FolkCut still owns both real halves of a building. Send only a few
+  // loose timbers and stone chips off its outer walls into this solver.
+  splinters(h, y) {
+    if (this.n && !this.bound && !this.moving && Math.hypot(h.x - this.x, h.z - this.z) > 20) this.reset();
+    if (!this.n) {
+      this.x = h.x;
+      this.y = h.y;
+      this.z = h.z;
+      this.age = 1;
+    }
+    if (Math.hypot(h.x - this.x, h.z - this.z) > 20) return;
+    const yaw = h.yaw || 0, c = Math.cos(yaw), s = Math.sin(yaw);
+    for (let i = 0; i < 20 && this.n < MAX_STONES - (this.bound ? N2 : 0); i++) {
+      const b = this.blocks[this.n++], a = i * 2.39996;
+      const u = Math.sin(a), v = Math.cos(a), r = 0.5 / Math.max(Math.abs(u), Math.abs(v));
+      const x = r * u * (h.w || 4), z = r * v * (h.d || 4);
+      b.x = h.x + c * x - s * z;
+      b.z = h.z + s * x + c * z;
+      b.y = y + 0.32 * Math.sin(i * 1.3);
+      b.yaw = a;
+      b.w = i % 3 === 0 ? 1.34 : 0.44;
+      b.h = i % 3 === 0 ? 0.18 : 0.36;
+      b.d = 0.3;
+      b.row = 0;
+      b.tint = i % 3 === 0 ? 0.48 : 0.93;
+      init(b);
+      b.state = FREE;
+      b.glow = 0.42;
+      b.vx = 2.1 * (b.x - h.x);
+      b.vz = 2.1 * (b.z - h.z);
+      b.vy = 2.6 + 2.05 * Math.sin(5.34 * i);
+      b.spin = 2.44 * Math.cos(i * 3.21);
+      this.moving++;
+    }
+  }
+  _fall(g, dt, map2, sw) {
+    if ((g.t += dt) <= 0) return;
+    g.spin = Math.min(2.4, g.spin + dt * 0.93);
+    g.angle += dt * g.spin;
+    g.vy -= dt * 13;
+    g.y += dt * g.vy;
+    g.x += dt * g.speed * g.ux;
+    g.z += dt * g.speed * g.uz;
+    const c = Math.cos(g.angle), s = Math.sin(g.angle);
+    let contact = false, lift = 0;
+    for (let i = 0; i < this.n; i++) {
+      const b = this.blocks[i];
+      if (b.state !== BONDED || b.g !== g) continue;
+      const d = b.rx * g.ux + b.rz * g.uz;
+      const slide = d * (c - 1) + b.ry * s, h = b.ry * c - d * s;
+      b.x = g.x + b.rx + g.ux * slide;
+      b.y = g.y + h;
+      b.z = g.z + b.rz + g.uz * slide;
+      b.pitch = g.angle;
+      orient(b, g.ux, g.uz, g.angle);
+      b.vx = g.ux * (g.speed + h * g.spin);
+      b.vz = g.uz * (g.speed + h * g.spin);
+      b.vy = g.vy - (d + slide) * g.spin;
+      const base = b.y - b.ey;
+      const terrain = map2.solidAt(b.x, b.z);
+      const floor2 = sw?.count ? sw.floorAt(b.x, b.z, terrain, false) : terrain;
+      if (g.hinge && g.t < 0.78) lift = Math.max(lift, floor2 - base);
+      else if (base <= floor2 && b.vy < 0) contact = true;
+      if (this.bound && base < this.cap && (b.x - this.x) ** 2 + (b.z - this.z) ** 2 < 8.7) {
+        lift = Math.max(lift, this.cap - base);
+      }
+    }
+    if (contact || g.t > 3) {
+      this._release(g, Math.min(1, 0.32 + Math.abs(g.vy) * 0.06));
+    } else if (lift > 0) {
+      g.y += lift;
+      g.vy = Math.max(0, g.vy);
+      g.speed += dt * Math.min(6, 1 + g.angle * 5);
+      for (let i = 0; i < this.n; i++) {
+        const b = this.blocks[i];
+        if (b.state === BONDED && b.g === g) b.y += lift;
+      }
+    }
+  }
+  _field(b, dt, field) {
+    if (!field) return;
+    for (let j = 0; j < 96; j += 12) {
+      const kind = field[j + 3];
+      if (kind !== 4 && kind !== 1) continue;
+      const x = field[j] - b.x, z = field[j + 1] - b.z, r = field[j + 2], s = Math.hypot(x, z);
+      if (s >= r || r <= 0) continue;
+      const f = dt * (1 - s / r) * Math.min(38, Math.abs(field[j + 6]));
+      if (kind === 4 && field[j + 7] === 2 && f > 0) {
+        b.vx += x * f * 0.34;
+        b.vz += z * f * 0.34;
+        b.vy += f * (1 + clamp9((field[j + 10] + 3 - b.y) * 0.32, -2, 2));
+      } else if (kind === 1 && f > dt * 13) {
+        const whirl = field[j + 7] === 1;
+        b.vx += f * (whirl ? z / (s || 1) : field[j + 4]);
+        b.vz += f * (whirl ? -x / (s || 1) : field[j + 5]);
+        if (whirl) b.vy += f * 0.74;
+      } else continue;
+      b.state = FREE;
+      b.rest = 0;
+    }
+  }
+  // One 1.5 m cell per moving piece. Resolve each contacting pair once.
+  // Sleeping supports are static until a spell picks them up again.
+  _contacts(i, b) {
+    const x = Math.floor((b.x - this.x) / 1.5) + 16, z = Math.floor((b.z - this.z) / 1.5) + 16;
+    if (x <= 0 || z <= 0 || x >= 31 || z >= 31) return;
+    const cell = x + 32 * z;
+    for (let iz = -32; iz <= 32; iz += 32) for (let ix = -1; ix <= 1; ix++) {
+      for (let j = this.head[cell + iz + ix]; j >= 0; j = this.next[j]) {
+        const a = this.blocks[j];
+        if (b.state === ASLEEP && a.state === ASLEEP) continue;
+        const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, r = b.radius + a.radius;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 >= r * r || d2 < 1e-8) continue;
+        const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, nz = dz / d;
+        const vn = nx * (b.vx - a.vx) + ny * (b.vy - a.vy) + nz * (b.vz - a.vz);
+        const push = 0.78 * (r - d), bounce = Math.max(0, -1.13 * vn);
+        const kb = b.state === ASLEEP ? 0 : a.state === ASLEEP ? 1 : 0.5, ka = 1 - kb;
+        b.x += kb * nx * push;
+        b.y += kb * ny * push;
+        b.z += kb * nz * push;
+        a.x -= ka * nx * push;
+        a.y -= ka * ny * push;
+        a.z -= ka * nz * push;
+        b.vx += kb * nx * bounce;
+        b.vy += kb * ny * bounce;
+        b.vz += kb * nz * bounce;
+        a.vx -= ka * nx * bounce;
+        a.vy -= ka * ny * bounce;
+        a.vz -= ka * nz * bounce;
+        if (ny > 0.06) b.support = true;
+        if (ny < -0.06) a.support = true;
+      }
+    }
+    this.next[i] = this.head[cell];
+    this.head[cell] = i;
+  }
+  _tick(dt, map2, loop, pw) {
+    this.head.fill(-1);
+    this.moving = 0;
+    const sw = pw?.sword;
+    for (let i = 0; i < this.sections.length; i++) {
+      const g = this.sections[i];
+      if (g.n) this._fall(g, dt, map2, sw);
+    }
+    for (let i = 0; i < this.n; i++) {
+      const b = this.blocks[i];
+      if (b.glow > 0) b.glow = Math.max(0, b.glow - dt * 1.6);
+      if (!b.state) continue;
+      if (b.state === BONDED) {
+        this.moving++;
+        continue;
+      }
+      if (loop.life > 0 && Math.abs(b.y - loop.y) < 1.1 && (b.x - loop.x) ** 2 + (b.z - loop.z) ** 2 < loop.r * loop.r && b.vy <= 0) {
+        b.y = loop.top;
+        b.vy = Math.max(-26, b.vy);
+        b.spin += 0.4;
+        b.state = FREE;
+        b.rest = 0;
+      }
+      this._field(b, dt, pw?.b);
+      if (b.state === FREE) {
+        b.vy -= dt * 15;
+        b.x += dt * b.vx;
+        b.y += dt * b.vy;
+        b.z += dt * b.vz;
+        b.pitch += dt * b.spin;
+        b.yaw += dt * b.spin * 0.43;
+        orient(b, b.ux, b.uz, b.pitch);
+        const ground = map2.solidAt(b.x, b.z);
+        b.floor = (sw?.count ? sw.floorAt(b.x, b.z, ground, false) : ground) + b.ey;
+        if (this.bound && (b.x - this.x) ** 2 + (b.z - this.z) ** 2 < 8.6 && b.y >= this.cap - 0.22)
+          b.floor = Math.max(b.floor, this.cap + b.ey);
+        b.support = false;
+      }
+      this._contacts(i, b);
+    }
+    for (let i = 0; i < this.n; i++) {
+      const b = this.blocks[i];
+      if (b.state !== FREE) continue;
+      if (b.y <= b.floor) {
+        b.y = b.floor;
+        b.support = true;
+        if (b.vy < 0) b.vy *= -0.23;
+      }
+      if (b.support) {
+        b.vx *= 0.69;
+        b.vz *= 0.69;
+        b.spin *= 0.62;
+        if (Math.abs(b.vy) < 0.84 && Math.abs(b.vx) + Math.abs(b.vz) < 1.4) b.rest += dt;
+      } else if (b.vy < -1) b.rest = 0;
+      if (b.rest > 0.14) {
+        const ground = map2.solidAt(b.x, b.z);
+        b.y = Math.max(b.y, (sw?.count ? sw.floorAt(b.x, b.z, ground, false) : ground) + b.ey);
+        b.state = ASLEEP;
+        b.vx = b.vy = b.vz = b.spin = b.glow = 0;
+      } else this.moving++;
+    }
+  }
   step(dt, map2, loop, player2, powers2) {
+    this.impact = 0;
     if (!this.n) return;
     this.age += dt;
     const dx = player2.x - this.x, dz = player2.z - this.z, d = Math.hypot(dx, dz);
@@ -44710,7 +45308,7 @@ var Keep = class {
       this.reset();
       return;
     }
-    if (this.bound && d < 3.26 && player2.y < this.y + this.courses * H && player2.y > this.y - 2) {
+    if (this.bound && d < 3.26 && player2.y < this.cap && player2.y > this.y - 2) {
       player2.x = this.x + (d ? dx / d : 1) * 3.26;
       player2.z = this.z + (d ? dz / d : 0) * 3.26;
     }
@@ -44725,59 +45323,8 @@ var Keep = class {
       }
       if (!disturbed) return;
     }
-    this.moving = 0;
-    for (let i = 0; i < this.n; i++) {
-      const b = this.blocks[i];
-      if (!b.state) continue;
-      if (loop.life > 0 && Math.abs(b.y - loop.y) < 1.1 && (b.x - loop.x) ** 2 + (b.z - loop.z) ** 2 < loop.r * loop.r && b.vy <= 0) {
-        b.y = loop.top;
-        b.vy = Math.max(-26, b.vy);
-        b.spin += 0.4;
-        b.state = 1;
-      }
-      const field = powers2?.b;
-      if (field) for (let j = 0; j < 96; j += 12) {
-        const kind = field[j + 3];
-        if (kind !== 4 && kind !== 1) continue;
-        const x = field[j] - b.x, z = field[j + 1] - b.z, r = field[j + 2], s = Math.hypot(x, z);
-        if (s >= r || r <= 0) continue;
-        const f = dt * (1 - s / r) * Math.min(38, Math.abs(field[j + 6]));
-        if (kind === 4 && field[j + 7] === 2) {
-          b.vx += x * f * 0.34;
-          b.vz += z * f * 0.34;
-          b.vy += f * (1 + clamp9((field[j + 10] + 3 - b.y) * 0.32, -2, 2));
-          b.state = 1;
-        } else if (kind === 1 && f > dt * 13) {
-          b.vx += f * (field[j + 7] === 1 ? z / (s || 1) : field[j + 4]);
-          b.vz += f * (field[j + 7] === 1 ? -x / (s || 1) : field[j + 5]);
-          b.state = 1;
-        }
-      }
-      if (b.state !== 1) continue;
-      this.moving++;
-      if ((b.delay -= dt) > 0) continue;
-      b.vy -= 16 * dt;
-      b.x += b.vx * dt;
-      b.z += b.vz * dt;
-      b.y += b.vy * dt;
-      b.pitch += dt * b.spin;
-      b.yaw += dt * b.spin * 0.43;
-      const cx = Math.floor(b.x - this.x + 16), cz = Math.floor(b.z - this.z + 16);
-      const cell = cx < 0 || cz < 0 || cx >= 32 || cz >= 32 ? -1 : cz * 32 + cx;
-      const floor2 = map2.solidAt(b.x, b.z) + b.h * 0.48 + (cell >= 0 ? this.pile[cell] : 0);
-      if (b.y < floor2 && b.vy < 0) {
-        b.y = floor2;
-        b.vx *= 0.6;
-        b.vz *= 0.6;
-        b.spin *= 0.58;
-        b.vy *= -0.26;
-        if (b.vy < 0.7 && Math.abs(b.vx) + Math.abs(b.vz) < 1.4) {
-          b.state = 2;
-          b.vy = b.vx = b.vz = 0;
-          if (cell >= 0) this.pile[cell] = Math.min(2.4, this.pile[cell] + 0.42);
-        }
-      }
-    }
+    const steps = dt > 1 / 60 ? 2 : 1;
+    for (let i = 0; i < steps; i++) this._tick(Math.min(dt / steps, 1 / 30), map2, loop, powers2);
   }
 };
 
@@ -44798,10 +45345,9 @@ fn quadCorner(k:u32)->vec2f{
 var BLOCK = COMMON + /*wgsl*/
 `
 struct Out { @builtin(position) p:vec4f, @location(0) normal:vec3f,
-  @location(1) uv:vec2f, @location(2) ink:vec2f }
-fn turn(v:vec3f,a:vec2f,b:vec2f)->vec3f{
-  let w=vec3f(v.x,v.y*a.y-v.z*a.x,v.y*a.x+v.z*a.y);
-  return vec3f(w.x*b.y+w.z*b.x,w.y,w.z*b.y-w.x*b.x);
+  @location(1) uv:vec2f, @location(2) ink:vec2f, @location(3) world:vec3f }
+fn turn(v:vec3f,q:vec4f)->vec3f{
+  return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);
 }
 @vertex fn vs(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out{
   let k=${STONE_START}u+ii*3u;
@@ -44810,8 +45356,9 @@ fn turn(v:vec3f,a:vec2f,b:vec2f)->vec3f{
   var n=vec3f(0,0,face);var plane=vec3f(uv,face);
   if(axis==1u){n=n.zxy;plane=plane.zxy;}else if(axis==2u){n=n.yzx;plane=plane.yzx;}
   var o:Out;
-  o.p=toClipWhole(p.xyz+turn(.5*plane*extent.xyz,spin.xy,spin.zw),p.xyz);
-  o.uv=uv;o.normal=turn(n,spin.xy,spin.zw);o.ink=vec2f(p.w,extent.w);return o;
+  o.world=p.xyz+turn(.5*plane*extent.xyz,spin);
+  o.p=toClipWhole(o.world,p.xyz);
+  o.uv=uv;o.normal=turn(n,spin);o.ink=vec2f(p.w,extent.w);return o;
 }
 @fragment fn fs(o:Out)->@location(0) vec4f{
   let rim=1.-max(abs(o.uv.x),abs(o.uv.y));
@@ -44820,10 +45367,11 @@ fn turn(v:vec3f,a:vec2f,b:vec2f)->vec3f{
   let stone=select(vec3f(.44,.35,.26)*o.ink.x,vec3f(.145,.125,.104),iron);
   let key=clamp(dot(o.normal,F.sunDir.xyz),0.,1.);
   let sky=vec3f(.115)+F.skyTop.rgb*(.48+.26*o.normal.y);
-  let light=sky+F.sunColor.rgb*(.86*F.sunColor.a*key);
+  let light=sky+F.sunColor.rgb*(.86*F.sunColor.a*key)+lampFill(o.world);
   let seam=select(0.,1.,iron&&abs(o.uv.y)<.075);
   let col=stone*light*(.68+.34*smoothstep(.0,.088,rim)+.08*grain);
-  return vec4f(col+vec3f(1.,.42,.068)*(.58*seam+o.ink.y*.15),1.);
+  let fracture=1.-smoothstep(.004,.17,rim);
+  return vec4f(col+vec3f(1.,.42,.068)*(.58*seam+o.ink.y*(.13+2.1*fracture)),1.);
 }
 `;
 function convection(device) {
@@ -44891,6 +45439,15 @@ var ArcanaDraw = class {
       d[o + 9] = dy;
       d[o + 10] = dz;
       d[o + 11] = f.phase || 0;
+      const loop = game.loop;
+      if (f.flat && loop?.life > 0 && f.x === loop.x && f.z === loop.z) {
+        if (f.type === 3) d[o + 9] = f.y === loop.top ? 1 : -1;
+        else if (f.type === 0 && f.y === loop.y + 1.25) {
+          d[o + 4] = 3;
+          d[o + 9] = -2;
+          d[o + 6] *= 0.38;
+        }
+      }
       for (let j = 0; j < quads; j++) d[RUNS * 4 + this.n++] = 64 * i + j;
     }
     const k = game.keep;
@@ -44901,7 +45458,7 @@ var ArcanaDraw = class {
       const upDist = cam.dy * (rightX * z - rightZ * x) + (rightZ * cam.dx - rightX * cam.dz) * y;
       if (Math.abs(rightX * x + rightZ * z) > along * slopeX + 3 || Math.abs(upDist) > along * slopeY + 3) continue;
       const o = STONE_START * 4 + 12 * this.stones++;
-      const up = Math.max(0, 1 - (k.age - b.row * 0.025) * 4);
+      const up = b.state === 0 ? Math.max(0, 1 - (k.age - b.row * 0.025) * 4) : 0;
       d[o] = b.x;
       d[o + 1] = b.y - up * up * 1.7;
       d[o + 2] = b.z;
@@ -44909,11 +45466,20 @@ var ArcanaDraw = class {
       d[o + 4] = b.w;
       d[o + 5] = b.h;
       d[o + 6] = b.d;
-      d[o + 7] = Math.min(1, up);
-      d[o + 8] = Math.sin(b.pitch);
-      d[o + 9] = Math.cos(b.pitch);
-      d[o + 10] = Math.sin(b.yaw);
-      d[o + 11] = Math.cos(b.yaw);
+      d[o + 7] = Math.max(b.glow || 0, Math.min(1, up));
+      if (b.qw !== void 0) {
+        d[o + 8] = b.qx;
+        d[o + 9] = b.qy;
+        d[o + 10] = b.qz;
+        d[o + 11] = b.qw;
+      } else {
+        const sx = Math.sin(b.pitch * 0.5), cx = Math.cos(b.pitch * 0.5);
+        const sy = Math.sin(b.yaw * 0.5), cy = Math.cos(b.yaw * 0.5);
+        d[o + 8] = sx * cy;
+        d[o + 9] = sy * cx;
+        d[o + 10] = -sy * sx;
+        d[o + 11] = cx * cy;
+      }
     }
     if (this.n || this.stones) this.e.device.queue.writeBuffer(this.ubo, 0, d, 0, this.stones ? STONE_START * 4 + 12 * this.stones : RUNS * 4 + this.n);
   }
@@ -46906,14 +47472,14 @@ function makeCloudGround(W, meta, windowMean) {
 
 // src/gpu/timer.js
 var GpuTimer = class {
-  constructor(device, names) {
+  constructor(device, names2) {
     this.device = device;
-    this.names = names;
-    this.n = names.length;
+    this.names = names2;
+    this.n = names2.length;
     this.querySet = device.createQuerySet({ label: "pass times", type: "timestamp", count: this.n * 2 });
     this.resolveBuf = device.createBuffer({ label: "pass times", size: this.n * 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
     this.read = [0, 1, 2].map(() => ({ buf: device.createBuffer({ size: this.n * 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, ran: new Uint8Array(this.n), frame: 0, note: 0 }));
-    this.desc = names.map((_, i) => ({ timestampWrites: { querySet: this.querySet, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } }));
+    this.desc = names2.map((_, i) => ({ timestampWrites: { querySet: this.querySet, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } }));
     this.ran = new Uint8Array(this.n);
     this.ms = new Float32Array(this.n);
     this.busy = 0;
@@ -47967,9 +48533,9 @@ var Cuts = class {
     const U = "unfilterable-float";
     const head = [L.buf(0, "c", true), L.ubo(1, "c")];
     for (let i = 0; i < 10; i++) head.push(L.tex(2 + i, "c", U));
-    const fmt = (name) => sim.fields[name].format;
-    const lG = layout(device, "cut ground", [...head, ...FIELDS_G.map((f, i) => L.store(12 + i, fmt(f)))]);
-    const lS = layout(device, "cut state", [...head, ...FIELDS_S.map((f, i) => L.store(12 + i, fmt(f)))]);
+    const fmt2 = (name) => sim.fields[name].format;
+    const lG = layout(device, "cut ground", [...head, ...FIELDS_G.map((f, i) => L.store(12 + i, fmt2(f)))]);
+    const lS = layout(device, "cut state", [...head, ...FIELDS_S.map((f, i) => L.store(12 + i, fmt2(f)))]);
     [this.pG, this.pS] = await Promise.all([computePipeline(device, "cut ground", [lG], CUT_GROUND), computePipeline(device, "cut state", [lS], CUT_STATE)]);
     this.bgG = [];
     this.bgS = [];
@@ -49477,8 +50043,8 @@ var Engine = class {
     this.loadUnits = 0;
     this.timer = null;
     if (gpu2.features.has("timestamp-query") && !this.noTimer) {
-      const names = [...this.sim.stages.map((st) => "sim: " + st.name), "pass: clouds", "pass: picture", "pass: to screen", "load units", "pass: cloud history", "pass: far light", "pass: flowers air", "pass: cloud edits", "pass: sword cuts", "pass: portal view", "pass: particles air", "pass: glow and sun beams", "pass: plant facts"];
-      this.timer = new GpuTimer(device, names);
+      const names2 = [...this.sim.stages.map((st) => "sim: " + st.name), "pass: clouds", "pass: picture", "pass: to screen", "load units", "pass: cloud history", "pass: far light", "pass: flowers air", "pass: cloud edits", "pass: sword cuts", "pass: portal view", "pass: particles air", "pass: glow and sun beams", "pass: plant facts"];
+      this.timer = new GpuTimer(device, names2);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS);
       this.timer.attach(this._mainPass, nS + 1);
@@ -49499,7 +50065,7 @@ var Engine = class {
       this._tPartAir = nS + 10;
       this._tShaft = nS + 11;
       this._tFacts = nS + 12;
-      this.clockSlot = names.indexOf("sim: light");
+      this.clockSlot = names2.indexOf("sim: light");
     }
     if (directPicture && !gpu2.readback && typeof ResizeObserver === "function") {
       this.watchSize = new ResizeObserver(() => {
@@ -49808,6 +50374,9 @@ var Engine = class {
     if (lightPower && scene2.light?.power > 0 && this.parts.lamp !== false) {
       scene2.light.write(u, this.frameUBO.u32, this.weatherCount);
       this.weatherCount += 10;
+    } else if (lightPower && scene2.arcana?.count && this.parts.lamp !== false) {
+      const spill = scene2.arcana.spill(this.sim.map);
+      if (spill) spill.write(u, this.frameUBO.u32, this.weatherCount);
     }
     u.set(bp, 424);
     u.set(cam.viewProj, 460);
@@ -51361,10 +51930,10 @@ var BenchDriver = class {
       this.sprint = false;
       if (seg.face !== void 0) wantYaw = seg.face;
     }
-    const casts = seg.casts || NONE;
+    const casts2 = seg.casts || NONE;
     let holding = null;
-    for (let i = 0; i < casts.length; i++) {
-      const c = casts[i], end = c.t + (c.hold || 0.1);
+    for (let i = 0; i < casts2.length; i++) {
+      const c = casts2[i], end = c.t + (c.hold || 0.1);
       if (t >= c.t && t < end) holding = c;
     }
     const p = this.cast;
@@ -52183,6 +52752,1996 @@ function median2(a) {
   return b[b.length >> 1];
 }
 
+// src/game/benchscript.js
+var WIND3 = 0;
+var FIRE2 = 1;
+var WATER2 = 2;
+var GRAV = 3;
+var ICE3 = 4;
+var BOLT2 = 5;
+var MIST2 = 6;
+var GROW = 7;
+var TIME = 8;
+var SPACE2 = 9;
+var LADDER2 = [0, 10, 20, 30, 45, 60, 80, 100, 125, 150, 180];
+function testScript(totalSeconds = 600) {
+  const s = [
+    { name: "ladder, cool", dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, ladder: LADDER2, rung: 4 },
+    { name: "parts switched off one by one", dur: 2, face: 0.6, cost: true },
+    {
+      name: "walk, run, jump",
+      dur: 25,
+      go: [[1520, 1525, "walk"], [1490, 1600], [1440, 1640, "sprint"]],
+      jumpEvery: 4,
+      casts: [{ t: 6, power: WIND3 }, { t: 14, power: GRAV }, { t: 20, power: WATER2 }]
+    },
+    {
+      name: "hollow: water, gravity, wind",
+      dur: 45,
+      at: [1440, 1650],
+      yaw: 0.4,
+      face: 0.4,
+      casts: [
+        { t: 1, power: WATER2, hold: 16, pitch: 0.06 },
+        { t: 19, power: GRAV, hold: 8, pitch: 0.06, dir: [0, 1] },
+        { t: 29, power: WIND3, hold: 8, pitch: 0.06, sweep: 0.3, dir: [0, 1] },
+        { t: 39, power: GRAV, pitch: 0.06 },
+        { t: 41, power: FIRE2, hold: 3, pitch: 0.06 }
+      ]
+    },
+    {
+      name: "dunes: wind, whirl, slam, glass",
+      dur: 75,
+      at: [2300, 1300],
+      yaw: 1.3,
+      go: [[2380, 1310, "sprint"], [2440, 1270, "sprint"]],
+      face: 1.3,
+      casts: [
+        { t: 12, power: WIND3, hold: 10, pitch: 0.05, sweep: 0.35, dir: [0, 1] },
+        { t: 24, power: WIND3, hold: 9, pitch: 0.07 },
+        { t: 35, power: GRAV, pitch: 0.06 },
+        { t: 38, power: WATER2, hold: 6, pitch: 0.08 },
+        { t: 46, power: FIRE2, hold: 8, pitch: 0.08 },
+        { t: 56, power: GRAV, hold: 9, pitch: 0.07, dir: [0, 1] },
+        { t: 67, power: WIND3 },
+        { t: 70, power: WIND3 }
+      ]
+    },
+    {
+      name: "meadow: fire, wind, water, rain",
+      dur: 80,
+      at: [900, 2150],
+      yaw: 3,
+      face: 3,
+      go: [[900, 2170, "walk"]],
+      casts: [
+        { t: 3, power: FIRE2, pitch: 0.09 },
+        { t: 6, power: FIRE2, hold: 5, pitch: 0.07, sweep: 0.5 },
+        { t: 20, power: WIND3, hold: 10, pitch: 0.06, sweep: 0.2, dir: [0, 1] },
+        { t: 34, power: GRAV, hold: 6, pitch: 0.07, dir: [0, 1] },
+        { t: 44, power: WATER2, hold: 9, pitch: 0.07, sweep: 0.4 },
+        { t: 56, power: WATER2, hold: 10, pitch: 0.06, area: 0.72 },
+        { t: 70, power: FIRE2, hold: 6, pitch: 0.05, sweep: 0.6 }
+      ]
+    },
+    {
+      name: "snow slope: slam, heat, blizzard",
+      dur: 75,
+      at: [1536, 800],
+      yaw: 0,
+      face: 0,
+      go: [[1536, 770, "run"]],
+      casts: [
+        { t: 4, power: GRAV, pitch: -0.02 },
+        { t: 12, power: FIRE2, hold: 9, pitch: 0 },
+        { t: 24, power: WIND3, hold: 10, pitch: -0.02, sweep: 0.4, dir: [0, 1] },
+        { t: 37, power: WATER2, hold: 6, pitch: 0 },
+        { t: 46, power: GRAV, hold: 9, pitch: 0 },
+        { t: 58, power: GRAV, pitch: -0.05 },
+        { t: 62, power: WATER2, hold: 9, pitch: 0.06, area: 0.72 }
+      ]
+    },
+    {
+      name: "lake: waves, gather, rain",
+      dur: 60,
+      at: [905, 1500],
+      yaw: -1.57,
+      face: -1.57,
+      go: [[880, 1500, "run"]],
+      casts: [
+        { t: 4, power: WIND3, hold: 9, pitch: 0.05, sweep: 0.3, dir: [0, 1] },
+        { t: 15, power: GRAV, hold: 11, pitch: 0.05, dir: [0, 1] },
+        { t: 28, power: WATER2, pitch: 0.06 },
+        { t: 31, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 },
+        { t: 42, power: FIRE2, hold: 8, pitch: 0.05 },
+        { t: 52, power: GRAV, pitch: 0.05 }
+      ]
+    },
+    {
+      name: "everything at once",
+      dur: 110,
+      at: [860, 2300],
+      yaw: 2.4,
+      jumpEvery: 5,
+      go: [[900, 2330, "sprint"], [960, 2300, "sprint"], [960, 2240, "sprint"], [900, 2210, "sprint"], [850, 2250, "sprint"], [880, 2320, "sprint"], [950, 2330, "sprint"], [980, 2260, "sprint"], [920, 2200, "sprint"], [860, 2240, "sprint"], [900, 2300, "run"]],
+      casts: [
+        { t: 2, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.6 },
+        { t: 10, power: WIND3, hold: 9, pitch: 0.05, sweep: 0.4, dir: [0, 1] },
+        { t: 21, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 },
+        { t: 31, power: GRAV, hold: 8, pitch: 0.06, dir: [0, 1] },
+        { t: 41, power: FIRE2, hold: 7, pitch: 0.05, sweep: 0.7 },
+        { t: 50, power: WIND3, hold: 10, pitch: 0.06 },
+        { t: 62, power: GRAV },
+        { t: 65, power: WATER2, hold: 8, pitch: 0.07, sweep: 0.3 },
+        { t: 75, power: FIRE2, hold: 8, pitch: 0.06, sweep: 0.5 },
+        { t: 85, power: WIND3, hold: 9, pitch: 0.04, sweep: 0.5, dir: [0, 1] },
+        { t: 96, power: GRAV, hold: 8, pitch: 0.05, dir: [0, 1] },
+        { t: 106, power: WIND3 }
+      ]
+    }
+  ];
+  const ladderSecs = LADDER2.length * 4;
+  const used = s.reduce((a, x) => a + x.dur, 0) + 21 + 2 * ladderSecs + 2;
+  const rest = Math.max(20, totalSeconds - used);
+  const casts2 = [];
+  const ways = [[0, 1], void 0, [1, 0], [0, -1], [-1, 0]];
+  for (let t = 3, i = 0; t < rest - 8; t += 11, i++) casts2.push({ t, power: i % 5, hold: 7, pitch: 0.06, sweep: 0.4, area: 0.15 + 0.12 * (i % 6), dir: ways[i % 5] });
+  s.push({ name: "long run", dur: rest, go: [[1e3, 2150, "sprint"], [1200, 1900, "sprint"], [1400, 1700, "sprint"], [1536, 1500, "sprint"], [1700, 1400, "sprint"], [1900, 1350, "sprint"], [2150, 1320, "sprint"], [2400, 1300, "sprint"]], jumpEvery: 6, casts: casts2 });
+  s.push({ name: "ladder, warm", dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, ladder: LADDER2, rung: 4 });
+  return s;
+}
+var FLIGHT_NAME = "flight: climb to 300 m, across the map, look down, dive";
+function flight(from, to, back) {
+  const yaw = Math.atan2(to[0] - from[0], -(to[1] - from[1]));
+  return { name: FLIGHT_NAME, dur: 48, at: from, yaw, face: yaw, pitch: 0.1, fly: { to, back, high: 300 } };
+}
+var FlightPilot = class {
+  constructor(seg) {
+    this.seg = seg;
+    this.step = "take off";
+    this.since = 0;
+    this.pressedAt = -1e9;
+    this.t = -1;
+    this.low = 0;
+    this.holdYaw = 0;
+  }
+  // A flight with hold: at its height and still for a moment (the Costs run measures from then on).
+  get holding() {
+    return this.step === "hold" && this.since > 2;
+  }
+  // t: seconds into the scene. input: the driver standing in for the thumbs (its fields are overwritten).
+  drive(t, dt, input, player2, camera2) {
+    if (t < this.t) {
+      this.step = "take off";
+      this.since = 0;
+      this.pressedAt = -1e9;
+      this.low = 0;
+    }
+    this.t = t;
+    this.since += dt;
+    const f = this.seg.fly, high = f.hold && f.hold.height || f.high || 300, to = f.to, back = f.back || f.to;
+    const toward = (p) => Math.atan2(p[0] - player2.x, -(p[1] - player2.z));
+    const next = (step2) => {
+      this.step = step2;
+      this.since = 0;
+    };
+    let yaw = toward(to), pitch = 0.1, moveY = 0, sprint = false, rise = false, press = false;
+    const tap = (gap = 1) => {
+      if (t - this.pressedAt > gap) {
+        press = true;
+        this.pressedAt = t;
+      }
+    };
+    switch (this.step) {
+      case "take off":
+        if (!player2.flying && this.since > 0.3) tap();
+        if (player2.flying && this.since > 1) next("climb");
+        break;
+      case "climb":
+        pitch = -0.35;
+        moveY = 1;
+        sprint = true;
+        rise = player2.altitude < high - 60;
+        if (player2.altitude > high - 10) {
+          this.holdYaw = toward(to);
+          next(f.hold ? "hold" : "across");
+        }
+        break;
+      case "hold":
+        yaw = this.holdYaw;
+        pitch = f.hold.pitch ?? 0.1;
+        rise = player2.altitude < high - 15;
+        break;
+      case "across": {
+        pitch = clamp((player2.altitude - high) / 80, -0.35, 0.35);
+        moveY = 1;
+        sprint = true;
+        if (Math.hypot(to[0] - player2.x, to[1] - player2.z) < 120 || this.since > 12) {
+          this.down = toward(back);
+          next("hover");
+        }
+        break;
+      }
+      case "hover":
+        yaw = this.down;
+        pitch = 1.3;
+        if (this.since > 5) next("dive");
+        break;
+      case "dive":
+        yaw = this.down;
+        pitch = 0.62;
+        moveY = 1;
+        sprint = true;
+        if (player2.altitude < 15) next("skim");
+        break;
+      case "skim":
+        yaw = this.down;
+        pitch = player2.altitude > 3 ? 0.45 : 0.06;
+        moveY = 0.7;
+        this.low = player2.altitude < 4 ? this.low + dt : 0;
+        if (this.low > 1.5 || this.since > 8) next("land");
+        break;
+      default:
+        yaw = camera2.yaw;
+        pitch = 0.2;
+        if (player2.flying) tap(player2.fast ? 0.05 : 1);
+    }
+    input.moveX = 0;
+    input.moveY = moveY;
+    input.sprint = sprint;
+    input.jumpHeld = rise;
+    input.jumpPressed = false;
+    input.flyPressed = press;
+    input.descend = false;
+    const k = Math.min(1, dt * 3.5);
+    input.lookDX = wrapAngle(yaw - camera2.yaw) * k / camera2.sens;
+    input.lookDY = (pitch - camera2.pitch) * k / camera2.sens;
+  }
+};
+function checkScript(place = "test") {
+  if (place === "snow") return [
+    { name: "from the moraine: the lake and the peak, then down onto the ice", dur: 16, at: [1392, 1716], yaw: 0.72, face: 0.72, pitch: 0.04, go: [[1450, 1640, "walk"]] },
+    {
+      name: "on the ice: heat, wind over the melt, a crush",
+      dur: 30,
+      at: [1560, 1500],
+      yaw: 0.9,
+      face: 0.9,
+      casts: [{ t: 2, power: FIRE2, hold: 6, pitch: 0.08 }, { t: 10, power: WIND3, hold: 6, pitch: 0.07, dir: [1, 0], area: 0.3 }, { t: 18, power: GRAV, hold: 4, pitch: 0.08, dir: [0, -1], area: 0.25 }, { t: 24, power: ICE3, hold: 4, pitch: 0.08, dir: [0, 1] }]
+    },
+    {
+      name: "among the pines: fire, wind into it, water on it, a lift",
+      dur: 36,
+      at: [1010, 2240],
+      yaw: 0.6,
+      face: 0.6,
+      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.06, area: 0.25 }, { t: 9, power: WIND3, hold: 7, pitch: 0.05, dir: [0, 1], area: 0.3 }, { t: 18, power: WATER2, hold: 7, pitch: 0.06, area: 0.3 }, { t: 27, power: GRAV, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.1 }]
+    },
+    {
+      name: "on the slope: a slam for a slide, a whirl in the snow, two winds",
+      dur: 36,
+      at: [1820, 1560],
+      yaw: -0.9,
+      face: -0.9,
+      pitch: 0,
+      casts: [{ t: 2, power: GRAV, pitch: -0.02, area: 0.3 }, { t: 6, power: WIND3, hold: 7, pitch: 0.04, area: 0.22 }, { t: 15, power: WIND3, hold: 5, pitch: 0.04, dir: [1, 0], area: 0.3 }, { t: 21, power: WIND3, hold: 5, pitch: 0.04, dir: [-1, 0], area: 0.3 }, { t: 28, power: WATER2, hold: 6, pitch: 0.04, area: 0.3 }]
+    },
+    {
+      name: "a gather that falls in on itself, and a run down the valley",
+      dur: 34,
+      at: [1392, 1716],
+      yaw: 3.9,
+      jumpEvery: 6,
+      go: [[1340, 1790, "walk"], [1250, 1920, "sprint"], [1150, 2060, "sprint"], [1040, 2200, "sprint"]],
+      casts: [{ t: 1, power: GRAV, hold: 3.2, pitch: 0.1, area: 0 }, { t: 14, power: ICE3 }, { t: 16, power: FIRE2 }, { t: 18, power: WATER2 }]
+    },
+    flight([1300, 1900], [1800, 1150], [1560, 1500])
+  ];
+  if (place === "prairie") return [
+    { name: "from the hill: grass and flowers, then a walk into them", dur: 12, at: [1536, 1560], yaw: 0.785, face: 0.785, pitch: 0.08, go: [[1570, 1526, "walk"]] },
+    // (what each part of the picture costs is no longer measured here: forcing quality up for it cost the check 4
+    // hitches and 8 s of overload, and it timed the finish, which follows the clock. The Costs run measures it.)
+    {
+      name: "in the flowers: a breeze, a storm, a whirl, a touch of heat, a lift",
+      dur: 34,
+      at: [1560, 1536],
+      yaw: 0.785,
+      face: 0.785,
+      casts: [
+        { t: 1, power: WIND3, hold: 5, pitch: 0.1, dir: [1, 0], area: 0.3, str: 0.15 },
+        { t: 7, power: WIND3, hold: 6, pitch: 0.1, dir: [1, 0], area: 0.3, str: 1 },
+        { t: 14, power: WIND3, hold: 6, pitch: 0.1, area: 0.22 },
+        { t: 21, power: FIRE2, hold: 5, pitch: 0.12, dir: [0, 1], str: 0.05 },
+        { t: 27, power: GRAV, hold: 5, pitch: 0.1, dir: [0, 1], area: 0.25, str: 0.9 }
+      ]
+    },
+    {
+      name: "giant dandelions: a moderate wind blows them away, then a storm",
+      dur: 16,
+      at: [1752, 1662],
+      yaw: 2.03,
+      face: 2.03,
+      casts: [{ t: 2, power: WIND3, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.5, str: 0.28 }, { t: 9.5, power: WIND3, hold: 5, pitch: 0.06, dir: [1, 0], area: 0.5, str: 1 }]
+    },
+    {
+      name: "tall grass: fire with the wind behind it, then water on it",
+      dur: 36,
+      at: [1250, 1560],
+      yaw: -1.2,
+      face: -1.2,
+      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.08, area: 0.25 }, { t: 9, power: WIND3, hold: 8, pitch: 0.06, dir: [0, 1], area: 0.4, str: 0.6 }, { t: 20, power: WATER2, hold: 9, pitch: 0.07, area: 0.5 }, { t: 31, power: ICE3, hold: 4, pitch: 0.08 }]
+    },
+    {
+      name: "among the sunflowers: a crush, two winds against each other, a black hole",
+      dur: 36,
+      at: [1600, 1496],
+      yaw: 0.785,
+      face: 0.785,
+      casts: [
+        { t: 2, power: GRAV, hold: 4, pitch: 0.06, dir: [0, -1], area: 0.3 },
+        { t: 8, power: WIND3, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 },
+        { t: 13.5, power: WIND3, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
+        { t: 20, power: GRAV, hold: 3.2, pitch: 0.08, area: 0 },
+        { t: 32, power: WATER2 },
+        { t: 34, power: ICE3 }
+      ]
+    },
+    // (a storm (30 m: benchArea keeps the old slider place's size); mist, then a wind that blows it away; bloom; time slowed, then rewound; a pair of portals, a
+    // blink, and water poured into the entrance. The blink is held 0.15 s, still a tap, while the view tips down:
+    // a hop of a few metres that stays out of the entrance, so the water at the same aim as the pair falls into it)
+    {
+      name: "lightning, mist, bloom, time and space at the pond",
+      dur: 40,
+      at: [1480, 1838],
+      yaw: 3.14,
+      face: 3.14,
+      casts: [
+        { t: 1, power: BOLT2, hold: 5, pitch: 0.1, area: 0.8 },
+        { t: 6.5, power: MIST2, hold: 4, pitch: 0.1, area: 0.8 },
+        { t: 11.5, power: WIND3, hold: 4.5, pitch: 0.1, dir: [1, 0], area: 0.6, str: 0.7 },
+        { t: 17, power: GROW, hold: 4, pitch: 0.16, area: 0.6 },
+        { t: 22.5, power: TIME, hold: 3, pitch: 0.12, area: 0.6 },
+        { t: 27, power: TIME, hold: 3, pitch: 0.12, dir: [0, -1], area: 0.6 },
+        { t: 31.5, power: SPACE2, hold: 2, pitch: 0.12, dir: [0, 1], str: 0.6, area: 0.3 },
+        { t: 35, power: SPACE2, hold: 0.15, pitch: 1.2 },
+        { t: 36.5, power: WATER2, hold: 3, pitch: 0.12 }
+      ]
+    },
+    flight([1e3, 1536], [2100, 1536], [1536, 1536])
+  ];
+  if (place === "desert") return [
+    { name: "oasis from the rock, then down into the grass", dur: 16, at: [734, 2236], yaw: 0.82, face: 0.82, pitch: 0.16, go: [[790, 2180, "walk"]] },
+    {
+      name: "under the palms: wind, fire in the grass, water on it",
+      dur: 32,
+      at: [985, 2140],
+      yaw: -1,
+      face: -1,
+      casts: [{ t: 2, power: WIND3, hold: 6, pitch: 0.05, area: 0.3 }, { t: 10, power: FIRE2, hold: 5, pitch: 0.1, sweep: 0.5, dir: [1, 0] }, { t: 19, power: WATER2, hold: 7, pitch: 0.1, sweep: 0.3 }, { t: 28, power: GRAV, pitch: 0.08 }]
+    },
+    {
+      name: "dunes: wind, then water and heat close by",
+      dur: 34,
+      at: [1500, 1420],
+      yaw: 1.2,
+      face: 1.2,
+      casts: [{ t: 3, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.35, dir: [0, 1], area: 0.38 }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 29, power: GRAV, hold: 4.5, pitch: 0.06, dir: [0, 1], area: 0.3 }]
+    },
+    {
+      name: "riverbed: a jet, ice on it, heat on the ice, a crush",
+      dur: 34,
+      at: [1010, 1560],
+      yaw: 2.75,
+      face: 2.75,
+      casts: [
+        { t: 2, power: WATER2, hold: 7, pitch: 0.07, dir: [0, 1] },
+        { t: 10, power: ICE3, hold: 6, pitch: 0.07, area: 0.25 },
+        { t: 17, power: FIRE2, hold: 6, pitch: 0.07 },
+        { t: 24, power: ICE3, hold: 4, pitch: 0.07, dir: [0, 1] },
+        { t: 29, power: GRAV, hold: 4, pitch: 0.07, dir: [0, -1], area: 0.3 }
+      ]
+    },
+    {
+      name: "dunes: two winds against each other, a whirl, a black hole",
+      dur: 40,
+      at: [1500, 1420],
+      yaw: 1.2,
+      face: 1.2,
+      casts: [
+        { t: 2, power: WIND3, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 },
+        { t: 7.5, power: WIND3, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
+        { t: 14, power: WIND3, hold: 6, pitch: 0.06, area: 0.2 },
+        { t: 22, power: GRAV, hold: 3.2, pitch: 0.07, area: 0 },
+        { t: 34, power: FIRE2 },
+        { t: 36, power: WATER2 },
+        { t: 38, power: ICE3 }
+      ]
+    },
+    flight([1e3, 1536], [2100, 1536], [1536, 1536])
+  ];
+  return [
+    { name: "calm: standing, then walking", dur: 14, at: [1536, 1500], yaw: 0.6, face: 0.6, go: [[1522, 1522, "walk"]] },
+    {
+      name: "dunes: wind, then water and heat close by",
+      dur: 34,
+      at: [2420, 1280],
+      yaw: 1.3,
+      face: 1.3,
+      casts: [{ t: 3, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.35, dir: [0, 1] }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 30, power: GRAV, pitch: 0.06 }]
+    },
+    {
+      name: "meadow: fire, wind, rain",
+      dur: 32,
+      at: [900, 2150],
+      yaw: 3,
+      face: 3,
+      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.07, sweep: 0.5 }, { t: 9, power: WIND3, hold: 7, pitch: 0.06, sweep: 0.2, dir: [0, 1] }, { t: 18, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 }, { t: 28, power: GRAV, pitch: 0.06 }]
+    },
+    {
+      name: "snow slope: heat, blizzard",
+      dur: 22,
+      at: [1536, 800],
+      yaw: 0,
+      face: 0,
+      casts: [{ t: 2, power: FIRE2, hold: 7, pitch: 0 }, { t: 11, power: WIND3, hold: 8, pitch: -0.02, sweep: 0.4, dir: [0, 1] }]
+    },
+    {
+      name: "everything at once",
+      dur: 38,
+      at: [860, 2300],
+      yaw: 2.4,
+      jumpEvery: 5,
+      go: [[900, 2330, "sprint"], [960, 2300, "sprint"], [960, 2240, "sprint"], [900, 2210, "sprint"], [850, 2250, "sprint"], [880, 2320, "run"]],
+      casts: [
+        { t: 2, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.6 },
+        { t: 10, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.4, dir: [0, 1] },
+        { t: 19, power: WATER2, hold: 7, pitch: 0.07, sweep: 0.3 },
+        { t: 28, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.5 },
+        { t: 35, power: GRAV }
+      ]
+    },
+    flight([1536, 2050], [1536, 1e3], [1536, 1500])
+  ];
+}
+var COST_PARTS = ["terrain", "farLand", "trees", "groves", "plants", "flowers", "folkNear", "folkFar", "sky", "clouds", "particles", "rest"];
+var HEAVY_PARTS = ["particles", "clouds", "sky", "terrain", "plants", "trees", "flowers", "rest"];
+var FOREST_PARTS = ["leafCards", "farTrees", "treeShadows"];
+var HEAVY_CASTS = [
+  [0.5, FIRE2, 3, 0.8, -0.4],
+  [4.5, ICE3, 3, 0.8, 0.4],
+  [8.5, GROW, 2, 0.8, 0],
+  [11.5, MIST2, 3, 1, 0],
+  [15.5, TIME, 2, 1, 0],
+  [18.5, WIND3, 3, 1, 0, [1, 0]],
+  [22.5, WATER2, 4, 1, 0],
+  [27.5, BOLT2, 5.3, 1, 0]
+];
+var COST_SPOTS = {
+  prairie: { at: [1560, 1536], yaw: 0.785, pitch: 0.08, to: [2100, 1536] },
+  snow: { at: [1392, 1716], yaw: 0.72, pitch: 0.04, to: [1800, 1150] },
+  desert: { at: [734, 2236], yaw: 0.82, pitch: 0.16, to: [1536, 1536] },
+  test: { at: [1536, 1500], yaw: 0.6, pitch: 0.2, to: [1536, 1e3] },
+  // (under the roof, 500 m from the glade the Jungle starts in, where the forest stands thickest within reach of it
+  // (canopy 0.9: tools/tests/stills-exact.js 'forest', the same spot and bearing); then up, toward the glade)
+  jungle: { at: [1717, 2002], yaw: 1.8, pitch: 0.04, to: [1536, 1536], parts: [...COST_PARTS, ...FOREST_PARTS] }
+};
+function costsScript(place = "test", { settle: settle2 = 0, light = false } = {}) {
+  const p = COST_SPOTS[place] || COST_SPOTS.test;
+  return [
+    ...settle2 > 0 ? [{ name: "the governor finds its levels", dur: settle2, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch }] : [],
+    { name: "on the ground: each part off and on", dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch, costs: { parts: p.parts || COST_PARTS, leg: "on the ground", sweep: true } },
+    { name: "up to 300 m, then each part off and on", dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: 0.1, fly: { to: p.to, hold: { height: 300 } }, costs: { parts: p.parts || COST_PARTS, leg: "hovering 300 m up", wait: true } },
+    {
+      name: "every power over the whole map, the storm last",
+      dur: 34,
+      at: p.at,
+      yaw: p.yaw,
+      face: p.yaw,
+      pitch: p.pitch,
+      casts: HEAVY_CASTS.map(([t, power, hold, area, dy, dir]) => ({ t, power, hold, area, yaw: p.yaw + dy, pitch: 0.08, ...dir ? { dir } : {} }))
+    },
+    { name: "under the storm: each part off and on", dur: 1, face: p.yaw, pitch: p.pitch, costs: { parts: HEAVY_PARTS, leg: "under a storm over the whole map, every power cast", sweep: false } },
+    // Finish the normal route first. Casting another power ends the storm.
+    ...light ? [
+      {
+        name: "charge Light nearby",
+        at: p.at,
+        yaw: p.yaw,
+        face: p.yaw,
+        pitch: 0.32,
+        dur: 4,
+        casts: [{ t: 0.7, power: 11, hold: 2.5, area: 0.57, pitch: 0.32 }]
+      },
+      {
+        name: "Light on and off",
+        face: p.yaw,
+        pitch: 0.32,
+        dur: 1,
+        costs: { parts: ["lamp"], leg: "charged Light nearby", sweep: false }
+      }
+    ] : []
+  ];
+}
+function flowScript(place, light, throws = false) {
+  const p = COST_SPOTS[place] || COST_SPOTS.prairie;
+  const spot = { face: p.yaw, pitch: 0.16 };
+  const hold = (power, seconds, dir, t = 0.6) => ({ t, power, hold: seconds, dir, area: 0.23, pitch: 0.16 });
+  return [
+    {
+      ...spot,
+      name: light ? "Charge Light" : "At rest",
+      at: p.at,
+      yaw: p.yaw,
+      dur: 7,
+      casts: light ? [{ t: 1, power: 11, hold: 3, area: 0.57, pitch: 0.32 }] : []
+    },
+    { ...spot, name: "Whirl and release", dur: 7, casts: [hold(WIND3, 4.5)] },
+    { ...spot, name: "Gather and release", dur: 7, casts: [hold(GRAV, 4.5)] },
+    ...throws ? [
+      // Slide only after packing. First send it straight back past
+      // the player, then across the field while the debris is settling.
+      { ...spot, name: "Throw past camera", dur: 6, casts: [{ ...hold(GRAV, 3.35, [0.03, -1], 0.23), slide: 3, area: 0.39, pitch: 0.21 }] },
+      { ...spot, name: "Throw across field", dur: 6, casts: [{ ...hold(GRAV, 3.35, [1, 0.12], 0.23), slide: 3, area: 0.39, pitch: 0.21 }] }
+    ] : [
+      { ...spot, name: "Lift and crush", dur: 7, casts: [hold(GRAV, 2.5, [0, 1]), hold(GRAV, 2, [0, -1], 4)] },
+      { ...spot, name: "Crosswind", dur: 5, casts: [hold(WIND3, 3.5, [1, 0])] }
+    ],
+    { ...spot, name: "Storm", dur: 8, casts: [{ t: 0.5, power: BOLT2, hold: 5.3, pitch: 0.08, area: 1 }] },
+    { name: "Climb through the storm", dur: 19, fly: { to: p.to, hold: { height: 300, pitch: 0.6 } } }
+  ];
+}
+function quickScript(seconds = 12) {
+  return [
+    { name: "ladder, cool", dur: 1, ladder: [0, 2, 4], rung: 1.2 },
+    { name: "parts switched off one by one", dur: 1, cost: true },
+    {
+      name: "a bit of everything",
+      dur: seconds,
+      go: [[0, 0, "run"]],
+      relative: true,
+      casts: [{ t: 1, power: WIND3, hold: 2, pitch: 0.06 }, { t: 4, power: WATER2, hold: 2, pitch: 0.08 }, { t: 7, power: FIRE2, pitch: 0.08 }, { t: 9, power: GRAV, hold: 2, pitch: 0.07, dir: [0, 1] }]
+    }
+  ];
+}
+function swordSegment(at = [1536, 1536], yaw = 0.6) {
+  const S = 10, I = (t, ability, extra = {}) => ({ t, power: S, realm: 1, ability, pitch: 0.12, ...extra });
+  return [
+    {
+      name: "the Sword",
+      dur: 26,
+      at,
+      yaw,
+      face: yaw,
+      pitch: 0.12,
+      casts: [
+        I(1, 0),
+        I(2, 0, { hold: 0.8, sweep: 0.5 }),
+        I(3.5, 1),
+        I(4.5, 1, { hold: 0.8, sweep: 0.8, area: 0.4 }),
+        I(6, 2),
+        I(7, 2, { hold: 2, sweep: 0.6 }),
+        I(10, 3),
+        I(11.5, 4),
+        I(12.5, 4, { hold: 1.5 }),
+        I(15, 0, { hold: 0.6, sweep: 0.4, area: 0.8 }),
+        { t: 17, power: S, realm: 2, ability: 0, area: 0.5, pitch: 0.1 },
+        { t: 20, power: S, realm: 2, ability: 1, hold: 0.8, sweep: 0.6, area: 0.3, pitch: 0.2 }
+      ]
+    },
+    { name: "the Sword: its drawing off and on", dur: 1, at, yaw, face: yaw, pitch: 0.12, costs: { parts: ["sword"], leg: "the Sword", sweep: false } }
+  ];
+}
+
+// src/game/arcana.js
+var TAU5 = 2 * Math.PI;
+var clamp12 = (x, a, b) => Math.min(b, Math.max(a, x));
+var DELAY = { guard: 3.8, door: 0.28, loop: 0.75, keep: 1.5, shear: 1.3, sun: 2.4, bolt: 1.9, lance: 0.39, wave: 2.1 };
+var SIGIL = 0;
+var SHIELD = 1;
+var STAR = 2;
+var RUPTURE = 3;
+var FLARE = 4;
+var WALL = 5;
+var BOLT3 = 6;
+var BEAM = 7;
+var SLASH = 8;
+var RIPOSTE = 9;
+var DOME = 10;
+var EMBERS = 11;
+var PRISM = 12;
+var WARM = 0;
+var BLUE = 1;
+var CRIMSON = 2;
+var gesture = { guard: 3, door: 9, loop: 9, keep: 7, shear: 4, sun: 11, bolt: 5, lance: 8, wave: 1 };
+var idle = { sel: 0, area: 0.35, cast: { pressed: false, down: false, released: false, heldMs: 0, mag: 0, dx: 0, dy: 0, peak: 0, cancelled: false } };
+var ordinaryInput = (input) => input.spell ? idle : input;
+var Arcana = class {
+  constructor(encounters2, sound2) {
+    this.encounters = encounters2;
+    this.sound = sound2;
+    this.keep = new Keep();
+    this.radiance = new SunLight();
+    this.cool = {};
+    this.effects = Array.from({ length: 36 }, () => ({}));
+    this.trails = Array.from({ length: 24 }, () => ({}));
+    this.loop = {};
+    this.sun = {};
+    this.aim = {};
+    this.wave = {};
+    this.burst = {};
+    this.reset();
+  }
+  reset() {
+    this.keep.reset();
+    this.encounters.reset();
+    this.radiance.reset();
+    this.radiance.fresh = true;
+    for (const k in DELAY) this.cool[k] = 0;
+    this.key = "";
+    this.held = "";
+    this.charge = 0;
+    this.count = 0;
+    this.streak = 0;
+    this.trailCount = 0;
+    this.loop.life = this.sun.life = this.wave.life = this.burst.life = this.time = 0;
+    this.message = "";
+    this.feedback = 0;
+    this.warped = false;
+    this.tap = -1;
+    this.quick = false;
+  }
+  shift(dx, dz) {
+    this.encounters.shift(dx, dz);
+    this.keep.shift(dx, dz);
+    this.radiance.shift(dx, dz);
+    for (const q of [this.loop, this.sun, this.wave, this.burst]) if (q.life > 0) {
+      q.x -= dx;
+      q.z -= dz;
+    }
+    if (this.sun.life > 0) {
+      this.sun.ax -= dx;
+      this.sun.az -= dz;
+    }
+    for (let i = 0; i < this.trailCount; i++) {
+      this.trails[i].x -= dx;
+      this.trails[i].z -= dz;
+    }
+  }
+  _show(type, x, y, z, r, tint2, alpha = 1, flat2 = true, phase = 0, dx = 0, dy = 0, dz = 0) {
+    if (this.count === this.effects.length) return;
+    const o = this.effects[this.count++];
+    o.type = type;
+    o.x = x;
+    o.y = y;
+    o.z = z;
+    o.r = r;
+    o.tint = tint2;
+    o.alpha = alpha;
+    o.flat = flat2;
+    o.phase = phase;
+    o.dx = dx;
+    o.dy = dy;
+    o.dz = dz;
+  }
+  _stroke(type, seconds, x, y, z, r, tint2, dx = 0, dy = 0, dz = 0, delay = 0, alpha = 1) {
+    if (this.trailCount === this.trails.length) return;
+    const o = this.trails[this.trailCount++];
+    o.type = type;
+    o.x = x;
+    o.y = y;
+    o.z = z;
+    o.r = r;
+    o.tint = tint2;
+    o.alpha = alpha;
+    o.seconds = seconds;
+    o.age = -delay;
+    o.dx = dx;
+    o.dy = dy;
+    o.dz = dz;
+  }
+  _traces(dt) {
+    for (let i = this.trailCount - 1; i >= 0; i--) {
+      const o = this.trails[i];
+      if (o.age >= 0) {
+        const u = o.age / o.seconds;
+        this._show(o.type, o.x, o.y, o.z, o.r, o.tint, o.alpha * Math.min(1, (1 - u) * 3), false, u, o.dx, o.dy, o.dz);
+      }
+      if ((o.age += dt) >= o.seconds) {
+        this.trails[i] = this.trails[--this.trailCount];
+        this.trails[this.trailCount] = o;
+      }
+    }
+  }
+  _say(msg) {
+    this.message = msg;
+    this.feedback = 1.45;
+  }
+  _sound(key2, q = 1) {
+    this.sound?.spell(key2, q, 0);
+  }
+  // Use the sight ray for masonry. A bounded cone around the reticle
+  // accommodates the difference between the chase camera and the hand.
+  _target(key2, p, c, m, pw, folk2, plants, area) {
+    const a = this.aim, en = this.encounters, b = en.boss;
+    const free = key2 === "door" || key2 === "keep" || key2 === "loop";
+    const t = free ? c.aim : pw.sword.aimAt(c, m, folk2, plants);
+    const max = key2 === "door" ? 260 : key2 === "loop" ? 48 : key2 === "keep" ? 64 : 240;
+    const len2 = Math.hypot(c.dx, c.dz);
+    a.ux = len2 > 1e-4 ? c.dx / len2 : Math.sin(c.yaw);
+    a.uz = len2 > 1e-4 ? c.dz / len2 : -Math.cos(c.yaw);
+    const range = t?.hit ? Math.hypot(t.x - p.x, t.z - p.z) : Infinity;
+    const reach3 = Number.isFinite(range) ? clamp12(range, 4, max) : key2 === "loop" ? 7 : key2 === "keep" ? 18 : key2 === "door" ? 35 : 60 + area * 42;
+    a.x = clamp12(p.x + a.ux * reach3, 12, m.size - 12);
+    a.z = clamp12(p.z + a.uz * reach3, 12, m.size - 12);
+    a.y = m.solidAt(a.x, a.z);
+    a.hx = p.x + 7 * c.dx - 3.65 * a.uz;
+    a.hy = p.y + 4.3 + 7 * c.dy;
+    a.hz = p.z + 7 * c.dz + 3.65 * a.ux;
+    if (free) return;
+    a.tree = false;
+    if (t.hit && range <= max) {
+      a.x = t.x;
+      a.y = t.y;
+      a.z = t.z;
+      a.tree = t.what === 3;
+    }
+    const hit = this.keep.ray(c, Math.min(max, t.hit ? t.dist + 0.1 : max));
+    if (hit) {
+      a.x = c.x + hit * c.dx;
+      a.y = c.y + hit * c.dy;
+      a.z = c.z + hit * c.dz;
+      a.tree = false;
+      return;
+    }
+    if (en.active) {
+      const x = b.x - c.x, z = b.z - c.z, y = b.y + b.height * 0.52 - c.y;
+      const along = x * c.dx + z * c.dz + y * c.dy, across = Math.abs(x * a.uz - z * a.ux);
+      if (along > 0 && along < max && across < b.radius + 1.3 + along * 0.105 && Math.abs(y - along * c.dy) < b.height + along * 0.22 && (!t.hit || t.dist > along - b.radius - 3)) {
+        a.x = b.x;
+        a.y = b.y + b.height * 0.5;
+        a.z = b.z;
+        a.tree = false;
+      }
+    }
+  }
+  _rift(p, pw, m, a, area) {
+    const list = pw._ends;
+    if (list.length === 2) list.length = 0;
+    let x = a.x, z = a.z, di = 0, dj = 0;
+    const size = m.cell || 1;
+    if (list.length) {
+      const entry = list[0];
+      di = Math.round((x - entry.x) / size);
+      dj = Math.round((z - entry.z) / size);
+      if (Math.hypot(di, dj) * size < 6) {
+        this._say("Aim further from the first gate");
+        return;
+      }
+      x = entry.x + di * size;
+      z = entry.z + dj * size;
+    } else pw._pr = 1.8 + 2.5 * area;
+    const yaw = Math.atan2(p.x - x, z - p.z);
+    list.push({ x, z, yaw, open: 0, di, dj });
+    pw._plife = 45;
+    pw.portalGen++;
+    pw._portals(0);
+    this._say(list.length === 1 ? "Aim at the exit and cast again" : "Rift linked \xB7 walk through");
+  }
+  _fracture(x, y, z, r, blade2, pw, m, folk2, tree = false) {
+    const stones = this.keep.breakAt(x, y, z, r, blade2, this.aim.uz, -this.aim.ux);
+    const ground = m.solidAt(x, z);
+    let house = null;
+    if (folk2?.houses) for (const h of folk2.houses) {
+      if (!h.cut && h.damage < 0.7 && Math.hypot(h.x - x, h.z - z) < r + h.rad && Math.abs(h.y - y) < r + h.hh) {
+        house = h;
+        break;
+      }
+    }
+    const cut = blade2 || tree || !!house;
+    if (cut) {
+      const seam = blade2 ? y : ground + clamp12(y - ground, 0.95, 3), sw = pw.sword, n = sw.nEvents;
+      sw._level(x, z, r, seam, 0, TAU5, 0, 1, 1, 0);
+      if (house && sw.nEvents > n && seam > house.y && seam < house.y + house.hh + 2.5)
+        this.keep.splinters(house, seam);
+    }
+    if (stones || cut) this._sound("shatter", Math.min(1, 0.35 + stones / 75));
+    return !!(stones || cut);
+  }
+  _impact(p, pw, m, folk2, x, y, z, r, power, sky, tree) {
+    if (sky) {
+      pw._strike(x, z, power, 0, 0.34, power > 0.8 ? "giant" : null);
+      const hit = pw.thunder[pw.thunder.length - 1];
+      if (hit.x !== x || hit.z !== z) {
+        x = hit.x;
+        z = hit.z;
+        y = m.solidAt(x, z);
+        tree = false;
+      }
+    }
+    const floor2 = m.solidAt(x, z), tint2 = sky ? BLUE : WARM;
+    this.encounters.strike(x, y, z, r, power * (sky ? 48 : 62));
+    if (sky) {
+      const h = 36 + power * 24;
+      this._stroke(BOLT3, 0.5, x, y + h, z, 0.5 + 0.7 * power, BLUE, 0, -h, 0);
+      for (let i = 0; i < (power > 0.8 ? 4 : 2); i++) {
+        const a = i * 2.4, dx = Math.cos(a) * r, dz = Math.sin(a) * r;
+        this._stroke(
+          BOLT3,
+          0.32,
+          x,
+          y + 0.9,
+          z,
+          0.32 + 0.21 * power,
+          BLUE,
+          dx,
+          m.solidAt(x + dx, z + dz) - y - 0.68,
+          dz,
+          0.04 + 0.025 * i,
+          0.78
+        );
+      }
+    } else {
+      const heat = pw._pulse(1 + 1.15 * power, x, z, r, 2, 0, 0, 7700 * power, 1, floor2, 1);
+      heat.tag = "burst";
+      heat.ride = null;
+      pw._pulse(0.92, x, z, r * 1.85, 15, 0, 0, 0.94 * power, 0, floor2, 0, void 0, void 0, 2.4 * r);
+    }
+    this._fracture(x, y, z, r, false, pw, m, folk2, tree);
+    pw.sword._fxAdd(FX_RING, 0.72, sky ? 1 : 2, 1.45, x, floor2 + 0.45, z, 1.75 * r, 0, 0);
+    pw.sword._fxAdd(FX_SPARKS, 0.65, 2, 1.2, x, y, z, x, y + r, z);
+    this._stroke(DOME, 0.93, x, floor2 + 0.45, z, 1.58 * r, tint2, 0, 0, 0, 0.045, 0.81);
+    this._stroke(EMBERS, 1.24, x, y + 0.5, z, 0.54 * r, tint2);
+    Object.assign(this.burst, { x, y: Math.max(y, floor2 + 0.8), z, r, life: 0.68, sky, power });
+    pw.shake = Math.max(pw.shake, 0.45 * power * clamp12(1 - Math.hypot(x - p.x, z - p.z) / 110, 0, 1));
+    this._sound("impact", power);
+  }
+  _cast(key2, p, pw, m, folk2, area, q) {
+    const a = this.aim, x = a.x, y = a.y, z = a.z, sw = pw.sword, en = this.encounters;
+    this.cool[key2] = DELAY[key2];
+    this.tap = gesture[key2];
+    this._sound(key2, q);
+    if (key2 === "guard") {
+      en.guard = 1.5;
+      return;
+    }
+    if (key2 === "door") {
+      this._rift(p, pw, m, a, area);
+      return;
+    }
+    if (key2 === "loop") {
+      Object.assign(this.loop, { life: 30, x, y, z, r: 1.6 + area * 1.45, top: y + 8 + 8 * area });
+      this._say("Walk into the blue seal \xB7 steer out to escape");
+      return;
+    }
+    if (key2 === "keep") {
+      if (Math.hypot(p.x - x, p.z - z) < 6 || Math.abs(m.solidAt(x + 2, z) - m.solidAt(x - 2, z)) > 3) {
+        this._say("Aim at open ground at least 6 m away");
+        this.cool.keep = 0;
+        return;
+      }
+      this.keep.raise(m, x, z, Math.atan2(-a.ux, -a.uz));
+      this._stroke(DOME, 0.68, x, y + 0.3, z, 5, WARM, 0, 0, 0, 0, 0.55);
+      this._stroke(EMBERS, 0.85, x, y + 0.4, z, 4, WARM);
+      return;
+    }
+    if (key2 === "sun") {
+      const span = Math.hypot(a.hx - x, a.hy - y, a.hz - z);
+      const flight2 = clamp12(0.39 + span / 100, 0.48, 1.65);
+      Object.assign(this.sun, {
+        ax: a.hx,
+        ay: a.hy,
+        az: a.hz,
+        x,
+        y,
+        z,
+        tree: a.tree,
+        power: q,
+        r: 2 + q * (12 + 5 * area),
+        size: 1 + 3.4 * this.charge,
+        arc: Math.min(18, 1.4 + span * 0.077),
+        flight: flight2,
+        life: flight2
+      });
+      this._stroke(EMBERS, 0.5, a.hx, a.hy, a.hz, 1 + q * 2, WARM);
+    } else if (key2 === "bolt") {
+      this._impact(p, pw, m, folk2, x, y, z, 2.8 + (8 + 3 * area) * q, q, true, a.tree);
+    } else if (key2 === "wave") {
+      Object.assign(this.wave, {
+        life: 1.8,
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        ux: a.ux,
+        uz: a.uz,
+        hit: false,
+        area,
+        breached: false,
+        step: 0
+      });
+    } else if (key2 === "shear") {
+      const r = 5 + area * 8, seam = Math.max(m.solidAt(x, z) + 0.95, y);
+      this._stroke(SLASH, 0.41, x - a.uz * r, seam, z + a.ux * r, 1.2, WARM, 2 * a.uz * r, 0, -2 * a.ux * r);
+      this._stroke(EMBERS, 0.65, x, seam, z, 0.46 * r, WARM, 0, 0, 0, 0.09);
+      sw._fxAdd(FX_SPARKS, 0.48, 2, 0.9, x - a.uz * r, seam, z + a.ux * r, x + a.uz * r, seam, z - a.ux * r);
+      this._fracture(x, seam, z, r, true, pw, m, folk2);
+      en.strike(x, y, z, r, 28);
+    } else if (key2 === "lance") {
+      const hx = p.x - a.uz * 0.39, hy = p.y + 1.35, hz = p.z + a.ux * 0.39;
+      const volley = ++this.streak % 3 === 0;
+      this._stroke(BEAM, 0.25, hx, hy, hz, volley ? 0.52 : 0.32, CRIMSON, x - hx, y - hy, z - hz);
+      if (volley) this._stroke(PRISM, 0.39, hx, hy, hz, 0.24, CRIMSON, x - hx, y - hy, z - hz);
+      this._stroke(EMBERS, 0.36, x, y, z, volley ? 3 : 1.5, CRIMSON);
+      sw._fxAdd(FX_SPARKS, 0.3, 1, 0.6, x, y, z, x, y + 1, z);
+      en.strike(x, y, z, 1.7 + area, volley ? 17 : 10);
+      if (volley) this._fracture(x, y, z, 3.5 + area, false, pw, m, folk2, a.tree);
+      else this.keep.breakAt(x, y, z, 1.4, true);
+      pw._pulse(0.2, x, z, volley ? 3 : 1.6, 6, 0, 0, volley ? 0.66 : 0.33, 0, y, 1);
+    }
+  }
+  _front(w, dt, pw, m, folk2) {
+    const stride = Math.min(dt, w.life) * (33 + 9 * w.area);
+    w.life = Math.max(0, w.life - dt);
+    w.x += stride * w.ux;
+    w.z += stride * w.uz;
+    if (w.x < 1 || w.z < 1 || w.x >= m.size - 1 || w.z >= m.size - 1) {
+      w.life = 0;
+      return;
+    }
+    w.y = m.solidAt(w.x, w.z);
+    const u = 1 - w.life / 1.8, half = 4 + (5 + 5 * w.area) * (2 * u - u * u);
+    const en = this.encounters, b = en.boss;
+    this._show(WALL, w.x, w.y + 0.3, w.z, half, WARM, Math.min(1, w.life * 5), false, u, w.ux, 0, w.uz);
+    if (!w.hit && en.active) {
+      const x = b.x - w.x, z = b.z - w.z;
+      const lateral = clamp12(x * w.uz - z * w.ux, -half, half);
+      const along = clamp12(x * w.ux + z * w.uz, -stride, 0);
+      const cx = w.x + lateral * w.uz + along * w.ux, cz = w.z - lateral * w.ux + along * w.uz;
+      w.hit = en.strike(cx, m.solidAt(cx, cz) + 1.9, cz, 2.35, 39) > 0;
+    }
+    for (let j = 7; j > 0; j--) if (!pw.b[j * 12 + 3]) {
+      const dx = half * w.uz, dz = -half * w.ux;
+      pw._set(j, w.x + dx, w.z + dz, 2.85, 2, w.ux, w.uz, 8500, 1, w.x - dx, w.z - dz, w.y, 1);
+      break;
+    }
+    w.step -= stride;
+    if (!w.breached && w.step <= 0) {
+      w.step = 4;
+      w.breached = this._fracture(w.x, w.y + 1.25, w.z, half * 0.84, false, pw, m, folk2);
+    }
+  }
+  _travel(dt, p, pw, m, folk2) {
+    const s = this.sun, w = this.wave, l = this.loop, b = this.burst;
+    if (b.life > 0) {
+      b.life -= dt;
+      const k = Math.max(0, b.life / 0.68);
+      this._show(FLARE, b.x, b.y, b.z, b.r * (1.08 - k * 0.65), b.sky ? BLUE : WARM, k * k, false, 1 - k);
+      pw.shake = Math.max(pw.shake, 0.32 * b.power * k ** 6 * clamp12(1 - Math.hypot(b.x - p.x, b.z - p.z) / 110, 0, 1));
+    }
+    if (s.life > 0) {
+      s.life = Math.max(0, s.life - dt);
+      const t = 1 - s.life / s.flight, k = t * (0.44 + 0.56 * t);
+      const x = s.ax + (s.x - s.ax) * k, y = s.ay + (s.y - s.ay) * k + 4 * s.arc * k * (1 - k), z = s.az + (s.z - s.az) * k;
+      if (s.life > 0) {
+        const dx = s.x - s.ax, dy = s.y - s.ay + 4 * s.arc * (1 - 2 * k), dz = s.z - s.az;
+        const d = Math.hypot(dx, dy, dz) || 1;
+        this._show(STAR, x, y, z, s.size * (1 + 0.18 * k), WARM, 1, false, t, dx / d, dy / d, dz / d);
+        this._show(SIGIL, s.x, m.solidAt(s.x, s.z) + 0.42, s.z, s.r * (1 - 0.33 * k), WARM, 0.7, true, t);
+      } else this._impact(p, pw, m, folk2, s.x, s.y, s.z, s.r, s.power, false, s.tree);
+    }
+    if (w.life > 0) {
+      this._front(w, dt, pw, m, folk2);
+    }
+    if (l.life > 0) {
+      l.life = Math.max(0, l.life - dt);
+      const alpha = Math.min(1, l.life * 2);
+      const phase = (30 - l.life) % 1;
+      this._show(RUPTURE, l.x, l.y + 0.23, l.z, l.r, BLUE, alpha, true, phase);
+      this._show(RUPTURE, l.x, l.top, l.z, l.r, BLUE, alpha, true, 1 - phase);
+      this._show(SIGIL, l.x, l.y + 1.25, l.z, l.r * 1.02, BLUE, alpha * 0.8);
+      for (let j = 0; j < 6; j++) {
+        const k = (this.time * 0.55 + j * 0.375) % 1, angle = j * 2.4 + k * 1.6;
+        const x = l.x + Math.cos(angle) * l.r * 0.9, z = l.z + Math.sin(angle) * l.r * 0.9;
+        this._show(FLARE, x, l.y + 1.2 + (1 - k * k) * (l.top - l.y - 1.2), z, 0.12 + 0.11 * k, BLUE, alpha, false);
+      }
+      if (!p.flying && p.vy <= 0 && (p.x - l.x) ** 2 + (p.z - l.z) ** 2 < l.r * l.r && p.y <= l.y + 0.53 && p.y >= l.y - 1) {
+        p.y = l.top - 0.14;
+        p.vy = clamp12(p.vy, -27, -2);
+        p.onGround = false;
+        this.warped = true;
+        this._sound("loop", 0.48);
+        this._stroke(EMBERS, 0.48, l.x, l.top, l.z, l.r, BLUE);
+      }
+    }
+  }
+  _charging(key2, area, m, p) {
+    const a = this.aim, u = this.charge, sky = key2 === "bolt", tint2 = sky ? BLUE : WARM;
+    const r = sky ? 2.8 + (8 + 3 * area) * (0.4 + 0.6 * u) : 2 + (12 + 5 * area) * (0.4 + 0.6 * u);
+    this._show(SIGIL, a.x, m.solidAt(a.x, a.z) + 0.42, a.z, r, tint2, 0.72, true, u);
+    if (!sky) {
+      this._show(STAR, a.hx, a.hy, a.hz, 1 + 3.4 * u, WARM, 1, false, u);
+      if (u > 0.35) this._show(SIGIL, a.x, a.y + 5 * u, a.z, r * 0.74, WARM, (u - 0.35) * 0.88, true, u);
+      if (u > 0.72) this._show(SIGIL, a.x, a.y + 10 * u, a.z, r * 0.52, WARM, (u - 0.72) * 2, true, u);
+    } else {
+      const hx = p.x + 1.6 * a.ux - 0.69 * a.uz, hy = p.y + 1.6, hz = p.z + 1.6 * a.uz + 0.69 * a.ux;
+      this._show(SIGIL, hx, hy, hz, 0.61 + u * 0.84, BLUE, 0.66, false, u, a.ux, 0, a.uz);
+      this._show(SIGIL, a.x, a.y + 5 + 6 * u, a.z, r * 0.64, BLUE, 0.72, true, u);
+      this._show(BOLT3, hx, hy, hz, 0.16 + 0.15 * u, BLUE, 0.5, false, u, a.x - hx, a.y + 0.5 - hy, a.z - hz);
+    }
+  }
+  _duel(p, pw) {
+    const en = this.encounters, b = en.boss, w = en.warning;
+    const faceY = b.y + b.height * 0.57, dx = w.x - b.x, dy = w.y - faceY, dz = w.z - b.z;
+    const tint2 = b.element === 2 ? WARM : b.element === 5 || b.element === 3 ? BLUE : CRIMSON;
+    if (w.active) {
+      const u = w.progress;
+      this._show(SIGIL, w.x, w.y + 0.25, w.z, Math.min(9, w.r), CRIMSON, 0.55 + 0.4 * u, true, u);
+      if (w.kind === "meteor") {
+        const k = u * u * (3 - 2 * u);
+        this._show(
+          STAR,
+          b.x + k * dx,
+          faceY + k * (dy + 10) + 4 * k * (1 - k),
+          b.z + k * dz,
+          0.65 + 2.25 * u,
+          tint2,
+          1,
+          false,
+          u
+        );
+      } else if (w.kind === "dash" || w.kind === "leap") {
+        this._show(SLASH, b.x, b.y + 0.68, b.z, 0.57, CRIMSON, 0.28 + 0.42 * u, false, u, dx, w.y - b.y, dz);
+      } else if (b.index === 2) {
+        for (let i = 0; i < 2; i++) {
+          const angle = i * Math.PI + this.time * 0.74;
+          this._show(
+            SIGIL,
+            b.x + Math.cos(angle) * 5,
+            faceY + Math.sin(angle) * 4,
+            b.z,
+            1.6 + u * 0.9,
+            CRIMSON,
+            0.84,
+            false,
+            u
+          );
+        }
+        if (w.kind === "beam") this._show(PRISM, b.x, faceY, b.z, 0.22, CRIMSON, 0.56, false, u, dx, dy, dz);
+      }
+    }
+    if (b.action === "attack") {
+      const u = b.progress;
+      if (w.kind === "meteor") this._show(STAR, w.x, w.y + 10 * (1 - u * u), w.z, 2.9, tint2, 1, false, u);
+      if (w.kind === "beam") this._show(BEAM, b.x, faceY, b.z, 0.93, CRIMSON, 1, false, u, dx, dy, dz);
+      if (w.kind === "ring") {
+        for (let i = 0; i < 6; i++) {
+          const a = i * TAU5 / 6 + u * 2;
+          this._show(
+            FLARE,
+            w.x + w.r * u * Math.cos(a),
+            w.y + 0.65,
+            w.z + w.r * u * Math.sin(a),
+            0.56 + u * 0.62,
+            CRIMSON,
+            0.78,
+            false,
+            u
+          );
+        }
+      }
+    }
+    if (en.impact) {
+      const x = en._ix, y = en._iy, z = en._iz, r = Math.min(10, w.r + 1.8);
+      this.keep.breakAt(x, y, z, w.r);
+      if (w.kind !== "ring") {
+        this._stroke(DOME, 0.56, x, y + 0.38, z, r, tint2, 0, 0, 0, 0, 0.58);
+        this._stroke(EMBERS, 0.74, x, y + 0.5, z, r * 0.8, tint2);
+      }
+    }
+    if (en.parry) {
+      const x = b.x - p.x, y = faceY - p.y - 1, z = b.z - p.z;
+      this._stroke(PRISM, 0.32, p.x, p.y + 1, p.z, 0.22, BLUE, x, y, z);
+      this._stroke(RIPOSTE, 0.55, p.x, p.y + 1, p.z, 2.2, WARM, x, y, z, 0.08);
+      this._stroke(EMBERS, 0.85, b.x, faceY, b.z, 4.8, WARM, 0, 0, 0, 0.21);
+      this._stroke(DOME, 0.64, b.x, faceY, b.z, 6, WARM, 0, 0, 0, 0.24, 0.55);
+      pw.shake = Math.max(pw.shake, 0.17);
+      this._say("Counter");
+      this._sound("parry");
+      en.guard = 0;
+    }
+  }
+  update(dt, input, p, c, m, pw, folk2, plants) {
+    const key2 = input.spell || "", pad = input.cast, en = this.encounters;
+    this.count = 0;
+    this.time += dt;
+    this.feedback -= dt;
+    this.warped = false;
+    this.tap = -1;
+    this.keep.swordCuts(pw.sword, folk2);
+    for (const k2 in this.cool) if (this.cool[k2] > 0) this.cool[k2] = Math.max(0, this.cool[k2] - dt);
+    en.guard = Math.max(0, en.guard - dt);
+    if (this.quick && !this.cool.guard && en.active) this._cast("guard", p, pw, m, folk2, 0, 1);
+    this.quick = false;
+    if (this.key !== key2 || pad.cancelled) {
+      this.held = "";
+      this.charge = 0;
+      this.key = key2;
+      this.feedback = 0;
+    }
+    if (key2 !== "lance" || !pad.down || pad.cancelled) this.streak = 0;
+    if (key2 && DELAY[key2] && !pad.cancelled) {
+      const area = clamp12(input.area ?? 0.5, 0, 1);
+      if ((pad.pressed || key2 === "lance" && pad.down) && !this.cool[key2]) this.held = key2;
+      if (this.held) {
+        this._target(key2, p, c, m, pw, folk2, plants, area);
+        const charged = key2 === "sun" || key2 === "bolt";
+        if (charged && pad.down && !pad.released) {
+          this.charge = Math.min(1, this.charge + dt / (key2 === "sun" ? 1.6 : 1.2));
+          this._charging(key2, area, m, p);
+        } else {
+          this._cast(key2, p, pw, m, folk2, area, charged ? 0.4 + 0.6 * this.charge : 1);
+          this.held = "";
+          this.charge = 0;
+        }
+      }
+    }
+    this._travel(dt, p, pw, m, folk2);
+    this.keep.step(dt, m, this.loop, p, pw);
+    const k = this.keep;
+    if (k.impact > 0) {
+      const floor2 = m.solidAt(k.ix, k.iz);
+      pw.sword._fxAdd(FX_RING, 0.43, 1, 0.6, k.ix, floor2 + 0.22, k.iz, 3 + 3 * k.impact, 0, 0);
+      pw.sword._fxAdd(FX_SPARKS, 0.5, 2, 0.7, k.ix - 2, floor2 + 0.42, k.iz, k.ix + 2, floor2 + 0.65, k.iz);
+      pw.shake = Math.max(pw.shake, 0.26 * k.impact * clamp12(1 - Math.hypot(k.ix - p.x, k.iz - p.z) / 54, 0, 1));
+      this._sound("shatter", k.impact * 0.8);
+    }
+    en.update(dt, p, m, pw);
+    if (en.guard > 0) this._show(SHIELD, p.x, p.y + 1, p.z, 1.8, WARM, Math.min(1, en.guard * 4), false, 1 - en.guard / 1.5);
+    if (en.active) this._duel(p, pw);
+    this._traces(dt);
+    return this.feedback > 0 ? this.message : "";
+  }
+  // Borrow the existing reflective light only when the player's own
+  // lamp is idle. No new light buffers, passes or weather sprites.
+  spill(map2) {
+    const lamp = this.radiance, b = this.burst;
+    let x, y, z, r, power = 0;
+    if (!b.sky && b.life > 0) {
+      const k = b.life / 0.68;
+      x = b.x;
+      y = b.y + 1.7;
+      z = b.z;
+      r = 2.8 * b.r;
+      power = 9 * b.power * k * k;
+    }
+    for (let i = 0; i < this.count; i++) {
+      const e = this.effects[i];
+      if (e.tint !== WARM || e.type !== STAR && e.type !== WALL) continue;
+      const level = e.type === STAR ? 0.27 * e.r * e.r : 1.4 * e.alpha;
+      if (level > power) {
+        power = level;
+        x = e.x;
+        y = e.y + (e.type === WALL ? 1.5 : 0);
+        z = e.z;
+        r = e.type === STAR ? 10 + 7 * e.r : 10 + e.r * 1.25;
+      }
+    }
+    if (power <= 0.01) {
+      lamp.fresh = true;
+      return null;
+    }
+    lamp.x = x;
+    lamp.y = y;
+    lamp.z = z;
+    lamp.radius = r;
+    lamp.charge = Math.min(1, power * 0.26);
+    lamp.power = power;
+    if (lamp.fresh || this.time - lamp.time >= 1 / 12 || Math.abs(x - lamp.lastX) + Math.abs(z - lamp.lastZ) > 6) {
+      lamp.time = this.time;
+      lamp.trace(map2);
+    }
+    return lamp;
+  }
+  get pose() {
+    return this.held ? gesture[this.held] : -1;
+  }
+};
+
+// src/game/encounters.js
+var elements = ["", "Wind", "Fire", "Water", "Gravity", "Ice", "Storm"];
+var forms = ["giant", "beast", "astral"];
+var heights2 = [4.5, 6, 8.2];
+var health = [220, 280, 350];
+var reach2 = [5, 14, 21];
+function roster(biome, rows) {
+  return rows.map(([name, weak, element, primary, secondary], index) => ({
+    biome,
+    index,
+    id: name.toLowerCase().replaceAll(" ", "-"),
+    name,
+    form: forms[index],
+    height: heights2[index],
+    radius: heights2[index] * 0.32,
+    maxHp: health[index],
+    weakness: elements[weak],
+    weak,
+    element,
+    primary,
+    secondary
+  }));
+}
+var BOSSES = {
+  prairie: roster("prairie", [
+    ["Cinder Sentinel", 3, 2, "Cinder stomp", "Falling embers"],
+    ["Briarhart", 2, 1, "Antler rush", "Briar vault"],
+    ["Eclipse", 6, 6, "Eclipse ray", "Umbra pulse"]
+  ]),
+  desert: roster("desert", [
+    ["Sun Colossus", 5, 1, "Dune quake", "Solar hammer"],
+    ["Dune Reaver", 3, 2, "Pincer rush", "Stinger dive"],
+    ["Hollow Sun", 4, 2, "Solar lance", "Corona wave"]
+  ]),
+  snow: roster("snow", [
+    ["Rime Guardian", 2, 5, "Glacier stomp", "Icefall"],
+    ["Frostfang", 6, 5, "Frost rush", "Winter pounce"],
+    ["Aurora Wraith", 2, 5, "Aurora ray", "Polar wave"]
+  ]),
+  jungle: roster("jungle", [
+    ["Moss Titan", 1, 3, "Root quake", "Monsoon hammer"],
+    ["Thorn Prowler", 5, 1, "Talon rush", "Canopy dive"],
+    ["Orchid Void", 6, 3, "Orchid lance", "Petal wave"]
+  ])
+};
+var moves = {
+  stomp: { tell: 1.65, duration: 0.32, r: 10, damage: 22, push: 10 },
+  meteor: { tell: 1.3, duration: 0.54, r: 4.8, damage: 19, push: 7 },
+  dash: { tell: 1.28, duration: 0.62, r: 2.3, damage: 17, push: 10 },
+  leap: { tell: 1.05, duration: 0.78, r: 4.7, damage: 21, push: 8 },
+  beam: { tell: 1.23, duration: 0.34, r: 1.85, damage: 14, push: 5 },
+  ring: { tell: 1.35, duration: 2.3, r: 35, damage: 17, push: 7 }
+};
+function lineDistance(x, z, ax, az, bx, bz) {
+  const dx = bx - ax, dz = bz - az;
+  const u = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+  return Math.hypot(x - ax - dx * u, z - az - dz * u);
+}
+function arc(sword2, x, y, z, r, width, sweep2 = TAU) {
+  sword2._fxNow(FX_ARC, 0.4, 2, width, x, y, z, r, -Math.PI / 2, sweep2, width);
+}
+function floor(map2, sw, x, z) {
+  const h = map2.solidAt(x, z);
+  return sw?.floorAt ? sw.floorAt(x, z, h) : h;
+}
+var Encounters = class {
+  constructor() {
+    this.warning = { active: false, kind: "", name: "", x: 0, y: 0, z: 0, r: 0, progress: 0 };
+    this.reset();
+  }
+  reset() {
+    this.active = false;
+    this.status = "idle";
+    this.boss = null;
+    this.playerHp = 100;
+    this.guard = 0;
+    this.warning.active = false;
+    this.hit = this.parry = this.impact = false;
+    this._age = this._turn = this._volley = this._frost = this._blade = this._burst = 0;
+    this._ax = this._az = this._ix = this._iy = this._iz = 0;
+  }
+  start(biome, index, player2, map2) {
+    const spec = BOSSES[biome]?.[index];
+    if (!spec || !Number.isInteger(index) || !map2 || !player2) return false;
+    this.reset();
+    const b = this.boss = {
+      ...spec,
+      hp: spec.maxHp,
+      phase: 1,
+      hurt: 0,
+      speed: 0,
+      action: "approach",
+      attack: "",
+      progress: 0,
+      x: 0,
+      y: 0,
+      z: 0,
+      yaw: 0
+    };
+    const distance = 18 + index * 4;
+    let best = Infinity;
+    for (const delta of [0, 0.33, -0.33, 0.7, -0.7, 1.4, -1.4, Math.PI]) {
+      const a = (player2.yaw || 0) + delta;
+      const x = player2.x + Math.sin(a) * distance, z = player2.z - Math.cos(a) * distance;
+      if (map2.inside && !map2.inside(x, z, b.radius + 1)) continue;
+      const y = map2.solidAt(x, z);
+      const wet = index !== 2 && map2.layers && map2._bilinear(map2.layers, x, z, 4, 3) > 0.5;
+      const ridge = map2.solidAt((player2.x + x) / 2, (player2.z + z) / 2) > (player2.y + y + b.height) / 2;
+      const cost = Math.abs(delta) + (wet ? 2 : 0) + (ridge ? 1.1 : 0);
+      if (cost < best) {
+        best = cost;
+        b.x = x;
+        b.y = y + (index === 2 ? 2.5 : 0);
+        b.z = z;
+        b.yaw = a + Math.PI;
+      }
+    }
+    if (!Number.isFinite(best)) {
+      this.reset();
+      return false;
+    }
+    this.active = true;
+    this.status = "fight";
+    this._setAction("approach", 2);
+    return true;
+  }
+  shift(dx, dz) {
+    if (!this.boss) return;
+    this.boss.x -= dx;
+    this.boss.z -= dz;
+    this.warning.x -= dx;
+    this.warning.z -= dz;
+    this._ax -= dx;
+    this._az -= dz;
+    this._ix -= dx;
+    this._iz -= dz;
+  }
+  _setAction(action, seconds) {
+    this.boss.action = action;
+    this.boss.progress = 0;
+    this._elapsed = 0;
+    this._duration = seconds;
+  }
+  _damage(amount) {
+    const b = this.boss;
+    const dealt = Math.min(b.hp, amount * (b.action === "recover" ? 1.4 : 1));
+    b.hp -= dealt;
+    b.hurt = Math.min(1, b.hurt + dealt * 0.18);
+    b.phase = b.hp <= b.maxHp / 3 ? 3 : b.hp <= 2 * b.maxHp / 3 ? 2 : 1;
+    if (b.hp <= 0) {
+      this.warning.active = false;
+      this._burst = b.speed = 0;
+      this._setAction("defeated", 0.76);
+    }
+    return dealt;
+  }
+  // Sphere versus upright cylinder, including the suspended astral body.
+  strike(x, y, z, radius, damage) {
+    if (!this.active || !this.boss.hp || !Number.isFinite(damage) || damage <= 0 || !(radius >= 0)) return 0;
+    const b = this.boss, dxz = Math.max(0, Math.hypot(x - b.x, z - b.z) - b.radius);
+    return Math.hypot(dxz, y - clamp(y, b.y, b.y + b.height)) <= radius ? this._damage(damage) : 0;
+  }
+  // Read the actual player strokes, including moving and released spells.
+  // A whole-map brush has less leverage than aiming at the creature itself.
+  _counter(dt, player2, powers2) {
+    const b = this.boss, sw = powers2.sword, a = powers2.b;
+    let dps = 0, heal = 0;
+    for (let i = 0; i < a.length; i += 12) {
+      const k = a[i + 3], s = a[i + 6], mode = a[i + 7], r = a[i + 2];
+      if (!k || !s || r <= 0) continue;
+      if (k === 9 && Math.hypot(player2.x - a[i], player2.z - a[i + 1]) <= r) {
+        heal = Math.max(heal, Math.min(1, s) * (mode === 4 ? 11 : 4));
+      }
+      if (k > 6 || k === 2 && mode === 3) continue;
+      const d = k === 2 || k === 3 || k === 5 ? lineDistance(b.x, b.z, a[i], a[i + 1], a[i + 8], a[i + 9]) : Math.hypot(b.x - a[i], b.z - a[i + 1]);
+      if (d > r + b.radius) continue;
+      if (k === 6) continue;
+      let force = 0;
+      if (k === 1) force = s / 45;
+      if (k === 2) force = mode === 2 ? 0.9 : s / 2150;
+      if (k === 3) force = s / 1.7;
+      if (k === 4) force = s / (mode === 2 ? 29 : 4);
+      if (k === 5) {
+        force = s * 1.25;
+        this._frost = 0.45;
+      }
+      const mult = (k === b.weak ? 1.75 : 1) * Math.min(1, 65 / r);
+      dps += Math.min(1, force) * (k === 2 ? 14 : 11) * mult;
+    }
+    this.playerHp = Math.min(100, this.playerHp + heal * dt);
+    const hole = powers2.hole;
+    if (hole?.on && Math.hypot(b.x - hole.x, b.z - hole.z) < hole.reach) dps += 14;
+    let damage = Math.min(dps, 28) * dt;
+    this._blade = Math.max(0, this._blade - dt);
+    if (this._blade === 0 && sw?.cuts?.(b.x, b.y, b.y + b.height, b.z, b.radius)) {
+      this._blade = 0.24;
+      damage += 24;
+    }
+    for (let k = 0; k < powers2.thunder.length; k++) {
+      const t = powers2.thunder[k];
+      if (Math.hypot(b.x - t.x, b.z - t.z) <= b.radius + (t.hit || 5)) {
+        damage += (b.weak === 6 ? 32 : 19) * Math.min(1.2, t.power || 1);
+        break;
+      }
+    }
+    if (damage > 0) this._damage(damage);
+  }
+  _prepare(player2, map2, sw) {
+    const b = this.boss, w = this.warning;
+    const d = Math.hypot(player2.x - b.x, player2.z - b.z);
+    const secondary = this._turn % 2 === 1;
+    const kind = b.index === 0 ? d > 9 || secondary ? "meteor" : "stomp" : b.index === 1 ? secondary ? "leap" : "dash" : secondary ? "ring" : "beam";
+    const move = moves[kind], centred = kind === "stomp" || kind === "ring";
+    this._ax = b.x;
+    this._az = b.z;
+    w.kind = b.attack = kind;
+    w.active = true;
+    w.r = move.r;
+    w.progress = 0;
+    w.name = kind === "meteor" || kind === "leap" || kind === "ring" ? b.secondary : b.primary;
+    w.x = centred ? b.x : player2.x;
+    w.z = centred ? b.z : player2.z;
+    if (kind === "dash" && d > 0.1) {
+      w.x += (player2.x - b.x) / d * 4;
+      w.z += (player2.z - b.z) / d * 4;
+    }
+    if (kind === "dash" || kind === "leap") {
+      const t = Math.min(1, 36 / (d + 4));
+      w.x = clamp(lerp(b.x, w.x, t), b.radius, map2.size - b.radius);
+      w.z = clamp(lerp(b.z, w.z, t), b.radius, map2.size - b.radius);
+    }
+    w.y = floor(map2, sw, w.x, w.z);
+    if (kind === "beam") w.y = player2.y + 1;
+    if (kind === "meteor" && player2.flying) w.y = player2.y;
+    b.yaw = Math.atan2(player2.x - b.x, b.z - player2.z);
+    this._struck = false;
+    this._setAction("windup", move.tell * (1 - 0.08 * (b.phase - 1)));
+  }
+  _tell(sw) {
+    const b = this.boss, w = this.warning, u = w.progress = b.progress;
+    const y = w.y + 0.45;
+    if (w.kind === "dash" || w.kind === "beam") {
+      const beam = w.kind === "beam";
+      sw._fxNow(FX_SLASH, 0.68, 2, 0.07, b.x, b.y + (beam ? b.height * 0.57 : 0.7), b.z, w.x, y, w.z);
+    }
+    const r = w.kind === "ring" ? 3 + u * 3 : w.r;
+    arc(sw, w.x, y, w.z, r, 0.24);
+    arc(sw, w.x, y + 0.1, w.z, r * 0.86, 0.32, TAU * u);
+    if (w.kind === "meteor") {
+      const h = y + 20 - 10 * u;
+      sw._fxNow(FX_SLASH, 0.4, 2, 0.33, w.x, h + 3, w.z, w.x, h, w.z);
+    }
+  }
+  _impact(x, y, z, kind, player2, sw, swept = false) {
+    const b = this.boss, w = this.warning, move = moves[kind];
+    this._struck = this.impact = true;
+    this._ix = x;
+    this._iy = y;
+    this._iz = z;
+    this._burst = 0.42;
+    const d = Math.hypot(player2.x - x, player2.z - z), h = player2.y - y;
+    if (kind === "beam") {
+      const by = b.y + b.height * 0.57;
+      const dx = x - b.x, dy = y - by, dz = z - b.z;
+      const px = player2.x - b.x, py = player2.y + 1 - by, pz = player2.z - b.z;
+      const t = clamp((px * dx + py * dy + pz * dz) / (dx * dx + dy * dy + dz * dz || 1), 0, 1);
+      if (Math.hypot(px - t * dx, py - t * dy, pz - t * dz) > move.r) return;
+    } else {
+      if (!swept && d > move.r) return;
+      if ((kind === "stomp" || kind === "ring") && h > 1.1) return;
+      if (kind === "meteor" && Math.abs(h) > 5) return;
+      if ((kind === "dash" || kind === "leap") && h > 3) return;
+    }
+    if (this.guard > 0 || sw.ward?.[3]) {
+      this.parry = true;
+      sw._fxNow(FX_SLASH, 0.18, 1, 0.32, player2.x, player2.y + 1, player2.z, b.x, b.y + b.height * 0.5, b.z);
+      this._damage(this.guard > 0 ? 32 : 14);
+      return;
+    }
+    this.hit = true;
+    this.playerHp = Math.max(0, this.playerHp - move.damage - (b.phase - 1) * 2);
+    player2.vx += (d > 0.1 ? (player2.x - x) / d : Math.sin(b.yaw)) * move.push;
+    player2.vz += (d > 0.1 ? (player2.z - z) / d : -Math.cos(b.yaw)) * move.push;
+    if (!player2.flying) {
+      player2.vy = Math.max(player2.vy, move.push * 0.5);
+      player2.onGround = false;
+    }
+    if (this.playerHp <= 0) {
+      this.status = "lost";
+      this.active = w.active = false;
+    }
+  }
+  _attack(player2, map2, sw) {
+    const b = this.boss, w = this.warning, k = w.kind, u = b.progress;
+    const ox = b.x, oz = b.z;
+    if (k === "dash" || k === "leap") {
+      const f = smoothstep(0, 1, u);
+      b.x = lerp(this._ax, w.x, f);
+      b.z = lerp(this._az, w.z, f);
+      const ground = floor(map2, sw, b.x, b.z);
+      b.y = ground + (k === "leap" ? Math.sin(u * Math.PI) * 4.5 : 0);
+      if (k === "dash") {
+        sw._fxNow(FX_SPARKS, u * 0.65, 2, 1, b.x, b.y + 0.5, b.z, this._ax, b.y, this._az);
+        if (!this._struck && lineDistance(player2.x, player2.z, ox, oz, b.x, b.z) <= w.r)
+          this._impact(b.x, ground, b.z, k, player2, sw, true);
+      }
+    } else if (k === "ring") {
+      const r = w.r * u, d = Math.hypot(player2.x - w.x, player2.z - w.z);
+      arc(sw, w.x, w.y + 0.38, w.z, r, 1.1);
+      if (!this._struck && d <= r + 0.55) this._impact(w.x, floor(map2, sw, player2.x, player2.z), w.z, k, player2, sw, true);
+    } else if (k === "beam") {
+      sw._fxNow(FX_SLASH, 0.16 + u * 0.54, 2, 0.55, b.x, b.y + b.height * 0.57, b.z, w.x, w.y, w.z);
+      if (!this._struck) this._impact(w.x, w.y, w.z, k, player2, sw);
+    } else if (k === "meteor") {
+      const y = w.y + 10 * (1 - u * u);
+      sw._fxNow(FX_SLASH, 0.2, 2, 0.7, w.x, y + 5, w.z, w.x, y, w.z);
+    }
+    if (u >= 1 && !this._struck && k !== "ring") this._impact(w.x, w.y, w.z, k, player2, sw);
+  }
+  // Borrow an empty pulse slot after Powers.update. It clears/replaces this
+  // transient brush next frame. Never evict a player spell or overwrite aim.
+  _aftermath(dt, powers2) {
+    const b = this.boss, w = this.warning, sw = powers2.sword;
+    const x = this._ix, y = this._iy, z = this._iz, t = 1 - this._burst / 0.42;
+    const r = Math.min(9, w.r + 1.7);
+    sw._fxNow(FX_RING, t, 2, 1.1, x, y, z, r, 0, 0);
+    sw._fxNow(FX_SPARKS, t, 2, 1.3, x, y, z, x, y + 3, z);
+    for (let s = 7; s >= 1; s--) if (!powers2.b[s * 12 + 3]) {
+      const element = b.element;
+      const force = element === 1 ? 45 : element === 2 ? 3600 : element === 3 ? 1.5 : element === 5 ? 3 : 1;
+      powers2._set(s, x, z, r, element, 0, 0, force * (1 - t), element === 1 ? 1 : 0, x, z, y, element === 5 ? 1.25 : 1);
+      break;
+    }
+    this._burst -= dt;
+  }
+  update(dt, player2, map2, powers2) {
+    this.hit = this.impact = this.parry = false;
+    if (!this.active || dt <= 0) return;
+    const b = this.boss, sw = powers2.sword;
+    if (b.action === "defeated") {
+      this._elapsed += dt;
+      b.progress = Math.min(1, this._elapsed / this._duration);
+      b.hurt = 1 - b.progress;
+      if (b.progress >= 1) {
+        this.status = "won";
+        this.active = false;
+      }
+      return;
+    }
+    const dx = player2.x - b.x, dz = player2.z - b.z, d = Math.hypot(dx, dz);
+    if (d > 180 || Math.abs(b.y - player2.y) > 140) {
+      this.reset();
+      return;
+    }
+    b.hurt = Math.max(0, b.hurt - dt * 2.4);
+    this._frost = Math.max(0, this._frost - dt);
+    this._counter(dt, player2, powers2);
+    if (!b.hp) return;
+    const clock2 = powers2.timeAt(b.x, b.z);
+    const step2 = dt * clamp(clock2.scale - 0.65 * clock2.rewind, 0.15, 1.35) * (this._frost > 0 ? 0.72 : 1);
+    const ox = b.x, oz = b.z;
+    this._age += step2;
+    this._elapsed += step2;
+    b.progress = Math.min(1, this._elapsed / this._duration);
+    if (b.action === "approach") {
+      b.yaw += wrapAngle(Math.atan2(dx, -dz) - b.yaw) * Math.min(1, step2 * 9);
+      const v = clamp((d - reach2[b.index]) * 1.6, -3, 6 + b.index) * step2 / (d || 1);
+      const side = Math.sin(this._age * 0.88) * (b.index + 0.4) * step2 / (d || 1);
+      b.x = clamp(b.x + dx * v - dz * side, b.radius, map2.size - b.radius);
+      b.z = clamp(b.z + dz * v + dx * side, b.radius, map2.size - b.radius);
+      b.y = floor(map2, sw, b.x, b.z) + (b.index === 2 ? 2.5 + 0.55 * Math.sin(this._age * 2) : 0);
+      if (b.progress >= 1) this._prepare(player2, map2, sw);
+    } else if (b.action === "windup") {
+      this._tell(sw);
+      if (b.progress >= 1) {
+        this.warning.active = false;
+        this._setAction("attack", moves[b.attack].duration);
+      }
+    } else if (b.action === "attack") {
+      this._attack(player2, map2, sw);
+      if (this.active && b.hp > 0 && b.progress >= 1) {
+        if (b.attack === "beam" && ++this._volley < b.phase) this._prepare(player2, map2, sw);
+        else {
+          this._turn++;
+          this._volley = 0;
+          this._setAction("recover", 1.4 - 0.15 * b.phase);
+        }
+      }
+    } else if (b.action === "recover" && b.progress >= 1) {
+      this._setAction("approach", 2.15 - 0.28 * b.phase);
+    }
+    if (!b.hp) return;
+    b.speed = Math.hypot(b.x - ox, b.z - oz) / dt;
+    if (this._burst > 0) this._aftermath(dt, powers2);
+  }
+};
+
+// src/game/bench-combat.js
+var casts = [
+  [["sun", 0.5, 2.36, 0.86], ["lance", 4.34, 5.82, 0.52]],
+  [["wave", 0.45, 0.67, 0.89], ["bolt", 1.67, 3.12, 0.79], ["shear", 5, 5.24, 0.62]],
+  [["lance", 0.5, 1.7, 0.55], ["sun", 2.14, 4, 0.95]],
+  [["keep", 0.54, 0.76, 0.5], ["shear", 1.62, 1.84, 0.7]]
+];
+var titles = ["Sunfall and Lance", "Firebreak, Skystrike and Sever", "Lance and Sunfall"];
+var names = { sun: "Sunfall", lance: "Lance", wave: "Firebreak", bolt: "Skystrike", shear: "Sever" };
+var CombatRoute = class {
+  constructor(place = "prairie") {
+    this.place = place;
+    this.script = BOSSES[place].map((boss, i) => ({
+      name: boss.name + " \xB7 " + titles[i],
+      dur: i === 0 ? 7 : 6.5,
+      ...i === 0 ? { at: [1536, 1536], yaw: 0.785 } : {}
+    }));
+    this.script.push({ name: "Destruction \xB7 Keep and Sever", dur: 7 });
+    this.tower = { raised: 0, cut: false, groups: 0, bonded: 0, impact: false, active: 0, rubble: 0, settled: 0 };
+    this.rows = BOSSES[place].map((b) => ({
+      name: b.name,
+      started: false,
+      damage: 0,
+      attack: "",
+      parried: false,
+      guarded: false,
+      impact: false,
+      peak: 0,
+      solar: false,
+      bolt: false,
+      counter: false,
+      casts: { sun: 0, lance: 0, bolt: 0, wave: 0, shear: 0 }
+    }));
+    this.index = -1;
+  }
+  drive(bench2, dt, input, p, c, map2, magic2) {
+    if (!magic2) return;
+    const i = bench2.segIndex, t = bench2.elapsed - bench2.segStart;
+    const en = magic2.encounters, row = this.rows[i], pad = input.cast;
+    if (i !== this.index) {
+      this.index = i;
+      this.next = 0;
+      this.down = false;
+      if (row) row.started = en.start(this.place, i, p, map2);
+      else en.reset();
+    }
+    if (!row) {
+      const tower = magic2.keep, k = (1 - Math.exp(-11 * dt)) / c.sens;
+      let yaw = 0.785, pitch = -0.32;
+      if (tower.bound) {
+        const dx = tower.x - p.x, dz = tower.z - p.z;
+        yaw = Math.atan2(dx, -dz);
+        input.flyPressed = this.tower.cut && !p.flying;
+        input.jumpHeld = this.tower.cut && t < 3.1;
+        const follow = Math.max(0, Math.min(1, (t - 2.35) / 1.6));
+        pitch = Math.atan2(p.y + 1.72 - tower.y - 4.14 + 3.5 * follow, Math.hypot(dx, dz));
+      }
+      input.lookDX = wrapAngle(yaw - c.yaw) * k;
+      input.lookDY = (pitch - c.pitch) * k;
+    } else if (en.active) {
+      const b = en.boss, dx = b.x - p.x, dz = b.z - p.z;
+      const pitch = Math.atan2(p.y + 1.72 - b.y - b.height * 0.48, Math.max(3, Math.hypot(dx, dz)));
+      const k = (1 - Math.exp(-10 * dt)) / c.sens;
+      input.lookDX = wrapAngle(Math.atan2(dx, -dz) - c.yaw) * k;
+      input.lookDY = (pitch - c.pitch) * k;
+      if (en.warning.active && en.warning.progress >= 0.7 && !row.guarded) {
+        magic2.quick = true;
+      }
+    }
+    const cue = casts[i][this.next];
+    pad.pressed = pad.released = false;
+    if (cue) {
+      input.spell = cue[0];
+      input.area = cue[3];
+      if (!this.down && t >= cue[1]) {
+        pad.pressed = true;
+        this.down = true;
+        this.press = t;
+      } else if (this.down && t >= cue[2]) {
+        pad.released = true;
+        this.down = false;
+        this.next++;
+      }
+    }
+    pad.down = this.down;
+    pad.heldMs = this.down || pad.released ? (t - this.press) * 1e3 : 0;
+  }
+  observe(magic2) {
+    if (!magic2 || this.index < 0) return;
+    const row = this.rows[this.index], en = magic2.encounters;
+    if (!row) {
+      const k = magic2.keep, r = this.tower;
+      if (magic2.cool.keep === DELAY.keep) r.raised = k.bound;
+      if (!r.raised) return;
+      if (magic2.cool.shear === DELAY.shear && k.bound > 0 && k.bound < r.raised) r.cut = true;
+      let bonded = 0, groups = 0;
+      for (let i = 0; i < k.sections.length; i++) {
+        if (k.sections[i].n) groups++;
+        bonded += k.sections[i].n;
+      }
+      r.groups = Math.max(r.groups, groups);
+      r.bonded = Math.max(r.bonded, bonded);
+      r.active = Math.max(r.active, k.moving);
+      if (k.impact > 0) r.impact = true;
+      if (r.impact) {
+        r.rubble = Math.max(r.rubble, k.n - k.bound - bonded);
+        r.settled = Math.max(r.settled, k.n - k.bound - k.moving);
+      }
+      return;
+    }
+    if (!row.started) return;
+    const key2 = magic2.key;
+    if (names[key2] && magic2.cool[key2] === DELAY[key2]) row.casts[key2]++;
+    if (magic2.cool.guard === DELAY.guard) row.guarded = true;
+    if (en.boss) {
+      row.damage = Math.max(row.damage, en.boss.maxHp - en.boss.hp);
+      if (en.impact) row.attack = en.boss.attack;
+    }
+    if (en.impact) row.impact = true;
+    if (en.parry) row.parried = true;
+    if (magic2.burst.life > 0 && magic2.burst.power >= 0.98) {
+      if (magic2.burst.sky) row.bolt = true;
+      else row.solar = true;
+    }
+    row.peak = Math.max(row.peak, magic2.count);
+    if (row.parried && !row.counter) {
+      for (let j = 0; j < magic2.count; j++) if (magic2.effects[j].type === RIPOSTE) row.counter = true;
+    }
+  }
+  issues() {
+    const errors = [];
+    for (const [i, r2] of this.rows.entries()) {
+      if (!r2.started) {
+        errors.push(r2.name + " did not spawn");
+        continue;
+      }
+      const misses = [];
+      for (const [key2] of casts[i]) {
+        if (!r2.casts[key2]) misses.push(names[key2] + " cast");
+        else if (key2 === "lance" && r2.casts.lance < 3) misses.push("Lance volley");
+        else if (key2 === "sun" && !r2.solar) misses.push("charged Sunfall impact");
+        else if (key2 === "bolt" && !r2.bolt) misses.push("charged Skystrike impact");
+      }
+      if (!r2.guarded) misses.push("guard");
+      if (!r2.impact) misses.push("boss attack");
+      if (!r2.damage) misses.push("damage to boss");
+      if (r2.parried && !r2.counter) misses.push("counter effect");
+      if (misses.length) errors.push(r2.name + " \xB7 missing " + misses.join(", "));
+    }
+    const r = this.tower;
+    if (!r.raised) errors.push("Keep did not rise");
+    else if (!r.cut || !r.bonded) errors.push("Sever did not separate a bonded tower section");
+    else if (!r.impact || !r.rubble || !r.active) errors.push("Falling section did not produce an impact and rubble");
+    return errors;
+  }
+  report() {
+    const lines = this.rows.map((r2, i) => {
+      if (!r2.started) return r2.name + " \xB7 no encounter recorded";
+      const spells = casts[i].map(([key2]) => names[key2] + " \xD7" + r2.casts[key2]).join(", ");
+      const defense = r2.parried ? "parried" : r2.guarded ? "guard raised" : "unguarded";
+      return r2.name + " \xB7 " + spells + " \xB7 " + Math.round(r2.damage) + " damage \xB7 " + (r2.attack || "no attack") + " " + defense + " \xB7 peak " + r2.peak + " spell effects";
+    });
+    const r = this.tower;
+    lines.push("Keep \xB7 " + r.raised + " stones \xB7 Sever " + (r.cut ? "connected" : "missed") + " \xB7 peak bonded sections " + r.groups + " / " + r.bonded + " stones \xB7 " + r.active + " peak moving blocks \xB7 impact " + (r.impact ? "yes" : "no") + " \xB7 " + r.rubble + " loose, " + r.settled + " settled");
+    return lines;
+  }
+};
+
+// src/core/bench-summary.js
+var clean = (s, n = 180) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+var fmt = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d) : "-";
+var stages = ["sim: particles", "sim: sand and snow", "pass: clouds", "pass: picture"];
+function summarizeLeg(bench2, label, extra = "") {
+  const info = bench2.h.info(), lines = info.lines || [];
+  const line = (prefix) => clean(lines.find((s) => s.startsWith(prefix)), 240);
+  const target = info.target || bench2._target, refresh = info.refresh || bench2._refresh;
+  const timers = bench2.h.timerNames || [], slots = stages.map((k) => timers.indexOf(k));
+  const indices = bench2.script.map(() => []), play2 = [];
+  for (let i = 10; i < bench2.n; i++) {
+    if (bench2.mode[i] !== 0 || !(bench2.interval[i] > 0)) continue;
+    indices[bench2.seg[i]].push(i);
+    play2.push(i);
+  }
+  function metrics(ids) {
+    const iv = summarize(ids.map((i) => bench2.interval[i]));
+    const gpu2 = summarize(ids.map((i) => bench2.busy[i]).filter((ms) => ms > 0));
+    const late = ids.filter((i) => bench2.interval[i] > target + refresh * 0.5).length;
+    return {
+      frames: iv.n,
+      seconds: iv.n * iv.mean / 1e3,
+      fps: iv.n ? 1e3 / iv.mean : null,
+      p95: iv.n ? iv.p95 : null,
+      max: iv.n ? iv.max : null,
+      late,
+      hitches: ids.filter((i) => bench2.interval[i] > 50).length,
+      gpuSamples: gpu2.n,
+      gpu: gpu2.n ? gpu2.mean : null,
+      gpu95: gpu2.n ? gpu2.p95 : null,
+      mp: iv.n ? summarize(ids.map((i) => bench2.res[i])).mean : null
+    };
+  }
+  const rows = indices.map((ids, i) => {
+    const base = i * (timers.length + 1), n = bench2.legGPU[base];
+    const costs = slots.map((k) => k >= 0 && n ? bench2.legGPU[base + 1 + k] / n : null);
+    return { name: clean(bench2.script[i].name, 48), ...metrics(ids), costs };
+  });
+  const shares = (levels) => [0, 1, 2].map((l) => play2.length ? Math.round(100 * play2.filter((i) => levels[i] === l).length / play2.length) : "-").join("/");
+  const errors = bench2.errors.slice(0, 3).map((s) => clean(s));
+  if (bench2.errors.length > 3) errors.push("+" + (bench2.errors.length - 3) + " more");
+  return {
+    label: clean(label, 60),
+    build: clean(info.build),
+    ended: (/* @__PURE__ */ new Date()).toISOString(),
+    device: [line("gpu:"), line("screen:"), line("ua:")].filter(Boolean),
+    target,
+    refresh,
+    ...metrics(play2),
+    rows,
+    flow: bench2.flowSegments ? metrics(play2.filter((i) => bench2.seg[i] < bench2.flowSegments)) : null,
+    page95: play2.length ? summarize(play2.map((i) => bench2.js[i])).p95 : null,
+    quality: clean(info.quality),
+    particles: shares(bench2.lvP),
+    simulation: shares(bench2.lvS),
+    changes: bench2.changes.length,
+    details: [
+      line("Particle pipeline"),
+      line("Peak carried"),
+      line("Independent grains"),
+      line("Grain shaders"),
+      line("Surfaces"),
+      ...extra.split("\n").map((s) => clean(s, 200))
+    ].filter(Boolean),
+    errors,
+    partial: bench2.running || !play2.length || rows.some((r) => !r.frames) || bench2.errors.some((e) => /hidden|interrupted|paused/i.test(e))
+  };
+}
+function suiteReport(legs, issue = "") {
+  const partial = !!issue || !legs.length || legs.some((l) => l.partial);
+  const frames = legs.reduce((n, l) => n + l.frames, 0), seconds = legs.reduce((n, l) => n + l.seconds, 0);
+  const first = legs[0], last = legs[legs.length - 1];
+  const build = first?.build || (globalThis.BUILD ? globalThis.BUILD.build + " (" + globalThis.BUILD.sha + ")" : "?");
+  const lines = [
+    `=== BIOMES PHONE build ${build} \xB7 ${last?.ended || (/* @__PURE__ */ new Date()).toISOString()} ===`,
+    `${partial ? "PARTIAL / INTERRUPTED" : "COMPLETE"} \xB7 ${legs.length} runs \xB7 ${frames} frames in ${fmt(seconds)} s of play \xB7 ${fmt(seconds ? frames / seconds : null, 2)} fps`
+  ];
+  if (issue) lines.push(clean(issue, 360));
+  if (!first) return [...lines, "=== end ==="].join("\n");
+  if (first) lines.push(...first.device);
+  lines.push(
+    "First 10 frames per run excluded from cadence. Late = target + half a refresh interval. Hitches >50 ms.",
+    "Stage | s | fps | p95 ms | late % | hitches | MP | GPU ms | particles / sand+snow / clouds / picture ms",
+    "GPU stages average all timed frames, including skipped steps. A dash means unavailable."
+  );
+  for (const l of legs) {
+    lines.push("", `-- ${l.label}${l.partial ? " (partial)" : ""} \xB7 ${l.ended.slice(11, 19)} UTC \xB7 ${fmt(1e3 / l.refresh)} Hz \xB7 target ${fmt(l.target)} ms --`);
+    if (l.build !== first.build) lines.push("Build " + l.build);
+    if (l.device.join() !== first.device.join()) lines.push(...l.device);
+    const percent = (n) => l.frames ? fmt(100 * n / l.frames, 2) + "%" : "-";
+    lines.push(
+      `${fmt(l.fps, 2)} fps \xB7 ${l.frames} frames in ${fmt(l.seconds)} s \xB7 p95/max ${fmt(l.p95)}/${fmt(l.max)} ms \xB7 late ${l.late} (${percent(l.late)}) \xB7 ${l.hitches} hitches`,
+      `GPU mean/p95 ${fmt(l.gpu)}/${fmt(l.gpu95)} ms (${l.gpuSamples} samples) \xB7 page p95 ${fmt(l.page95)} ms \xB7 mean ${fmt(l.mp, 2)} MP`,
+      `Particles full/half/quarter % ${l.particles} \xB7 simulation every 1/2/4 frames % ${l.simulation} \xB7 ${l.changes} changes`
+    );
+    if (l.flow) lines.push("FLOW alone \xB7 " + fmt(l.flow.fps, 2) + " fps \xB7 p95 " + fmt(l.flow.p95) + " ms \xB7 " + l.flow.late + " late \xB7 " + l.flow.hitches + " hitches");
+    if (l.quality) lines.push("Final quality \xB7 " + l.quality);
+    lines.push(...l.details);
+    for (const r of l.rows) {
+      if (!r.frames) {
+        lines.push(r.name + " | no samples");
+        continue;
+      }
+      lines.push([
+        r.name,
+        fmt(r.seconds),
+        fmt(r.fps, 2),
+        fmt(r.p95),
+        fmt(100 * r.late / r.frames, 2),
+        r.hitches,
+        fmt(r.mp, 2),
+        fmt(r.gpu),
+        r.costs.map((v) => fmt(v, 2)).join("/")
+      ].join(" | "));
+    }
+    lines.push("Errors \xB7 " + (l.errors.join(" \xB7 ") || "none"));
+  }
+  lines.push("=== end ===");
+  return lines.join("\n");
+}
+
+// src/game/phone-suite.js
+function fieldRun(place) {
+  const script = flowScript(place, true, true);
+  const flowSegments = script.length;
+  const face = 0.735, pitch = 0.55;
+  const pull = (t, yaw) => ({ t, power: 3, hold: 0.64, area: 0.16, pitch, yaw });
+  if (place === "prairie") {
+    for (const hover of [200, 300, 400]) {
+      script.push({ name: "Field at " + hover + " m", at: [1536, 1560], yaw: face, face, pitch: 0.99, hover, dur: 4 });
+    }
+  }
+  const close2 = script.length;
+  script.push(
+    {
+      name: "Double Gather at 7 m",
+      dur: 6,
+      at: [1536, 1560],
+      yaw: face,
+      face,
+      pitch,
+      hover: 7,
+      casts: [pull(0.85, face), pull(2.52, face + 0.34)]
+    },
+    { name: "50 m Gather, throw and recapture", dur: 8, face, pitch: 0.36, casts: [
+      { t: 0.2, power: 3, hold: 4.1, area: 1, pitch: 0.36, slide: 3.7, dir: [0.42, 1] },
+      { t: 4.95, power: 3, hold: 2.05, area: 1, pitch: 0.32 }
+    ] },
+    { name: "Traveling Whirl", dur: 6, face, pitch: 0.31, casts: [
+      { t: 0.32, power: 0, hold: 3.6, area: 0.29, pitch: 0.31, slide: 2.5, dir: [0.65, 0.85] }
+    ] }
+  );
+  return { place, label: place === "prairie" ? "Prairie" : "Dunes", script, flowSegments, close: close2 };
+}
+var PhoneSuite = class {
+  constructor() {
+    const combat = new CombatRoute("prairie");
+    this.plan = [fieldRun("prairie"), { label: "Prairie combat", place: "prairie", combat, script: combat.script }, fieldRun("desert")];
+    this.total = this.plan.reduce((n, r) => n + r.script.reduce((s, seg) => s + seg.dur, 0), 0);
+    this.results = [];
+    this.done = 0;
+    this.index = 0;
+    this.issue = "";
+  }
+  get leg() {
+    return this.plan[this.index];
+  }
+  get title() {
+    return this.index + 1 + "/" + this.plan.length + " \xB7 " + this.leg.label;
+  }
+  begin(bench2) {
+    this.lastSecond = -1;
+    this.high = 0;
+    this.pulls = 0;
+    this.throws = 0;
+    this.shot = -1;
+    this.travel = false;
+    this.mode = 0;
+    this.regrip = false;
+    bench2.combat = this.leg.combat;
+    bench2.flowSegments = this.leg.flowSegments;
+  }
+  // Inspect the actual power state. Reading the script alone would count
+  // a missed cast, a black hole or a lift as a successful Gather.
+  observe(bench2, player2, powers2) {
+    this.high = Math.max(this.high, player2.altitude);
+    if (bench2.combat || bench2.segIndex < bench2.flowSegments) return;
+    const mode = powers2.particleBall?.data[6] || 0;
+    if (this.mode !== mode) {
+      if (mode === 1) {
+        if (bench2.segIndex === this.leg.close) this.pulls++;
+        else if (this.throws) this.regrip = true;
+      }
+      if (mode === 3) {
+        const shot = powers2._tagged("throw");
+        if (shot && this.shot !== shot.no) {
+          this.shot = shot.no;
+          this.throws++;
+        }
+      }
+      this.mode = mode;
+    }
+    if (powers2.ability === "tornado" && powers2.sent) this.travel = true;
+  }
+  progress(bench2) {
+    const seconds = Math.floor(this.done + bench2.elapsed);
+    if (seconds === this.lastSecond) return;
+    this.lastSecond = seconds;
+    const left = Math.max(0, Math.ceil(this.total) - seconds);
+    return this.title + " \xB7 " + bench2.script[bench2.segIndex].name + " \xB7 " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+  }
+  collect(bench2) {
+    const { label, combat } = this.leg;
+    let detail = "";
+    if (combat) {
+      if (!bench2.running) bench2.errors.push(...combat.issues());
+      detail = combat.report().join("\n");
+    } else {
+      detail = "Max height " + Math.round(this.high) + " m \xB7 short holds " + this.pulls + "/2 \xB7 wide throws " + this.throws + " \xB7 second pull " + (this.regrip ? "yes" : "no") + " \xB7 traveling Whirl " + (this.travel ? "yes" : "no");
+      if (!bench2.running && (this.pulls !== 2 || !this.throws || !this.regrip || !this.travel))
+        bench2.errors.push("Particle sequence incomplete");
+    }
+    this.results.push(summarizeLeg(bench2, label, detail));
+    this.done += bench2.duration;
+    this.index++;
+  }
+  report(issue = "") {
+    return suiteReport(this.results, [this.issue, issue].filter(Boolean).join(" \xB7 "));
+  }
+};
+
 // src/audio/sound.js
 var mixKey = "biomes.sound.mix";
 var limit = (n, min, max) => Math.min(max, Math.max(min, n));
@@ -52840,966 +55399,6 @@ var Sound = class {
   }
 };
 
-// src/game/encounters.js
-var elements = ["", "Wind", "Fire", "Water", "Gravity", "Ice", "Storm"];
-var forms = ["giant", "beast", "astral"];
-var heights2 = [4.5, 6, 8.2];
-var health = [220, 280, 350];
-var reach2 = [5, 14, 21];
-function roster(biome, rows) {
-  return rows.map(([name, weak, element, primary, secondary], index) => ({
-    biome,
-    index,
-    id: name.toLowerCase().replaceAll(" ", "-"),
-    name,
-    form: forms[index],
-    height: heights2[index],
-    radius: heights2[index] * 0.32,
-    maxHp: health[index],
-    weakness: elements[weak],
-    weak,
-    element,
-    primary,
-    secondary
-  }));
-}
-var BOSSES = {
-  prairie: roster("prairie", [
-    ["Cinder Sentinel", 3, 2, "Cinder stomp", "Falling embers"],
-    ["Briarhart", 2, 1, "Antler rush", "Briar vault"],
-    ["Eclipse", 6, 6, "Eclipse ray", "Umbra pulse"]
-  ]),
-  desert: roster("desert", [
-    ["Sun Colossus", 5, 1, "Dune quake", "Solar hammer"],
-    ["Dune Reaver", 3, 2, "Pincer rush", "Stinger dive"],
-    ["Hollow Sun", 4, 2, "Solar lance", "Corona wave"]
-  ]),
-  snow: roster("snow", [
-    ["Rime Guardian", 2, 5, "Glacier stomp", "Icefall"],
-    ["Frostfang", 6, 5, "Frost rush", "Winter pounce"],
-    ["Aurora Wraith", 2, 5, "Aurora ray", "Polar wave"]
-  ]),
-  jungle: roster("jungle", [
-    ["Moss Titan", 1, 3, "Root quake", "Monsoon hammer"],
-    ["Thorn Prowler", 5, 1, "Talon rush", "Canopy dive"],
-    ["Orchid Void", 6, 3, "Orchid lance", "Petal wave"]
-  ])
-};
-var moves = {
-  stomp: { tell: 1.65, duration: 0.32, r: 10, damage: 22, push: 10 },
-  meteor: { tell: 1.3, duration: 0.54, r: 4.8, damage: 19, push: 7 },
-  dash: { tell: 1.28, duration: 0.62, r: 2.3, damage: 17, push: 10 },
-  leap: { tell: 1.05, duration: 0.78, r: 4.7, damage: 21, push: 8 },
-  beam: { tell: 1.23, duration: 0.34, r: 1.85, damage: 14, push: 5 },
-  ring: { tell: 1.35, duration: 2.3, r: 35, damage: 17, push: 7 }
-};
-function lineDistance(x, z, ax, az, bx, bz) {
-  const dx = bx - ax, dz = bz - az;
-  const u = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-  return Math.hypot(x - ax - dx * u, z - az - dz * u);
-}
-function arc(sword2, x, y, z, r, width, sweep2 = TAU) {
-  sword2._fxNow(FX_ARC, 0.4, 2, width, x, y, z, r, -Math.PI / 2, sweep2, width);
-}
-function floor(map2, sw, x, z) {
-  const h = map2.solidAt(x, z);
-  return sw?.floorAt ? sw.floorAt(x, z, h) : h;
-}
-var Encounters = class {
-  constructor() {
-    this.warning = { active: false, kind: "", name: "", x: 0, y: 0, z: 0, r: 0, progress: 0 };
-    this.reset();
-  }
-  reset() {
-    this.active = false;
-    this.status = "idle";
-    this.boss = null;
-    this.playerHp = 100;
-    this.guard = 0;
-    this.warning.active = false;
-    this.hit = this.parry = this.impact = false;
-    this._age = this._turn = this._volley = this._frost = this._blade = this._burst = 0;
-    this._ax = this._az = this._ix = this._iy = this._iz = 0;
-  }
-  start(biome, index, player2, map2) {
-    const spec = BOSSES[biome]?.[index];
-    if (!spec || !Number.isInteger(index) || !map2 || !player2) return false;
-    this.reset();
-    const b = this.boss = {
-      ...spec,
-      hp: spec.maxHp,
-      phase: 1,
-      hurt: 0,
-      speed: 0,
-      action: "approach",
-      attack: "",
-      progress: 0,
-      x: 0,
-      y: 0,
-      z: 0,
-      yaw: 0
-    };
-    const distance = 18 + index * 4;
-    let best = Infinity;
-    for (const delta of [0, 0.33, -0.33, 0.7, -0.7, 1.4, -1.4, Math.PI]) {
-      const a = (player2.yaw || 0) + delta;
-      const x = player2.x + Math.sin(a) * distance, z = player2.z - Math.cos(a) * distance;
-      if (map2.inside && !map2.inside(x, z, b.radius + 1)) continue;
-      const y = map2.solidAt(x, z);
-      const wet = index !== 2 && map2.layers && map2._bilinear(map2.layers, x, z, 4, 3) > 0.5;
-      const ridge = map2.solidAt((player2.x + x) / 2, (player2.z + z) / 2) > (player2.y + y + b.height) / 2;
-      const cost = Math.abs(delta) + (wet ? 2 : 0) + (ridge ? 1.1 : 0);
-      if (cost < best) {
-        best = cost;
-        b.x = x;
-        b.y = y + (index === 2 ? 2.5 : 0);
-        b.z = z;
-        b.yaw = a + Math.PI;
-      }
-    }
-    if (!Number.isFinite(best)) {
-      this.reset();
-      return false;
-    }
-    this.active = true;
-    this.status = "fight";
-    this._setAction("approach", 2);
-    return true;
-  }
-  shift(dx, dz) {
-    if (!this.boss) return;
-    this.boss.x -= dx;
-    this.boss.z -= dz;
-    this.warning.x -= dx;
-    this.warning.z -= dz;
-    this._ax -= dx;
-    this._az -= dz;
-    this._ix -= dx;
-    this._iz -= dz;
-  }
-  _setAction(action, seconds) {
-    this.boss.action = action;
-    this.boss.progress = 0;
-    this._elapsed = 0;
-    this._duration = seconds;
-  }
-  _damage(amount) {
-    const b = this.boss;
-    const dealt = Math.min(b.hp, amount * (b.action === "recover" ? 1.4 : 1));
-    b.hp -= dealt;
-    b.hurt = Math.min(1, b.hurt + dealt * 0.18);
-    b.phase = b.hp <= b.maxHp / 3 ? 3 : b.hp <= 2 * b.maxHp / 3 ? 2 : 1;
-    if (b.hp <= 0) {
-      this.warning.active = false;
-      this._burst = b.speed = 0;
-      this._setAction("defeated", 0.76);
-    }
-    return dealt;
-  }
-  // Sphere versus upright cylinder, including the suspended astral body.
-  strike(x, y, z, radius, damage) {
-    if (!this.active || !this.boss.hp || !Number.isFinite(damage) || damage <= 0 || !(radius >= 0)) return 0;
-    const b = this.boss, dxz = Math.max(0, Math.hypot(x - b.x, z - b.z) - b.radius);
-    return Math.hypot(dxz, y - clamp(y, b.y, b.y + b.height)) <= radius ? this._damage(damage) : 0;
-  }
-  // Read the actual player strokes, including moving and released spells.
-  // A whole-map brush has less leverage than aiming at the creature itself.
-  _counter(dt, player2, powers2) {
-    const b = this.boss, sw = powers2.sword, a = powers2.b;
-    let dps = 0, heal = 0;
-    for (let i = 0; i < a.length; i += 12) {
-      const k = a[i + 3], s = a[i + 6], mode = a[i + 7], r = a[i + 2];
-      if (!k || !s || r <= 0) continue;
-      if (k === 9 && Math.hypot(player2.x - a[i], player2.z - a[i + 1]) <= r) {
-        heal = Math.max(heal, Math.min(1, s) * (mode === 4 ? 11 : 4));
-      }
-      if (k > 6 || k === 2 && mode === 3) continue;
-      const d = k === 2 || k === 3 || k === 5 ? lineDistance(b.x, b.z, a[i], a[i + 1], a[i + 8], a[i + 9]) : Math.hypot(b.x - a[i], b.z - a[i + 1]);
-      if (d > r + b.radius) continue;
-      if (k === 6) continue;
-      let force = 0;
-      if (k === 1) force = s / 45;
-      if (k === 2) force = mode === 2 ? 0.9 : s / 2150;
-      if (k === 3) force = s / 1.7;
-      if (k === 4) force = s / (mode === 2 ? 29 : 4);
-      if (k === 5) {
-        force = s * 1.25;
-        this._frost = 0.45;
-      }
-      const mult = (k === b.weak ? 1.75 : 1) * Math.min(1, 65 / r);
-      dps += Math.min(1, force) * (k === 2 ? 14 : 11) * mult;
-    }
-    this.playerHp = Math.min(100, this.playerHp + heal * dt);
-    const hole = powers2.hole;
-    if (hole?.on && Math.hypot(b.x - hole.x, b.z - hole.z) < hole.reach) dps += 14;
-    let damage = Math.min(dps, 28) * dt;
-    this._blade = Math.max(0, this._blade - dt);
-    if (this._blade === 0 && sw?.cuts?.(b.x, b.y, b.y + b.height, b.z, b.radius)) {
-      this._blade = 0.24;
-      damage += 24;
-    }
-    for (let k = 0; k < powers2.thunder.length; k++) {
-      const t = powers2.thunder[k];
-      if (Math.hypot(b.x - t.x, b.z - t.z) <= b.radius + (t.hit || 5)) {
-        damage += (b.weak === 6 ? 32 : 19) * Math.min(1.2, t.power || 1);
-        break;
-      }
-    }
-    if (damage > 0) this._damage(damage);
-  }
-  _prepare(player2, map2, sw) {
-    const b = this.boss, w = this.warning;
-    const d = Math.hypot(player2.x - b.x, player2.z - b.z);
-    const secondary = this._turn % 2 === 1;
-    const kind = b.index === 0 ? d > 9 || secondary ? "meteor" : "stomp" : b.index === 1 ? secondary ? "leap" : "dash" : secondary ? "ring" : "beam";
-    const move = moves[kind], centred = kind === "stomp" || kind === "ring";
-    this._ax = b.x;
-    this._az = b.z;
-    w.kind = b.attack = kind;
-    w.active = true;
-    w.r = move.r;
-    w.progress = 0;
-    w.name = kind === "meteor" || kind === "leap" || kind === "ring" ? b.secondary : b.primary;
-    w.x = centred ? b.x : player2.x;
-    w.z = centred ? b.z : player2.z;
-    if (kind === "dash" && d > 0.1) {
-      w.x += (player2.x - b.x) / d * 4;
-      w.z += (player2.z - b.z) / d * 4;
-    }
-    if (kind === "dash" || kind === "leap") {
-      const t = Math.min(1, 36 / (d + 4));
-      w.x = clamp(lerp(b.x, w.x, t), b.radius, map2.size - b.radius);
-      w.z = clamp(lerp(b.z, w.z, t), b.radius, map2.size - b.radius);
-    }
-    w.y = floor(map2, sw, w.x, w.z);
-    if (kind === "beam") w.y = player2.y + 1;
-    if (kind === "meteor" && player2.flying) w.y = player2.y;
-    b.yaw = Math.atan2(player2.x - b.x, b.z - player2.z);
-    this._struck = false;
-    this._setAction("windup", move.tell * (1 - 0.08 * (b.phase - 1)));
-  }
-  _tell(sw) {
-    const b = this.boss, w = this.warning, u = w.progress = b.progress;
-    const y = w.y + 0.45;
-    if (w.kind === "dash" || w.kind === "beam") {
-      const beam = w.kind === "beam";
-      sw._fxNow(FX_SLASH, 0.68, 2, 0.07, b.x, b.y + (beam ? b.height * 0.57 : 0.7), b.z, w.x, y, w.z);
-    }
-    const r = w.kind === "ring" ? 3 + u * 3 : w.r;
-    arc(sw, w.x, y, w.z, r, 0.24);
-    arc(sw, w.x, y + 0.1, w.z, r * 0.86, 0.32, TAU * u);
-    if (w.kind === "meteor") {
-      const h = y + 20 - 10 * u;
-      sw._fxNow(FX_SLASH, 0.4, 2, 0.33, w.x, h + 3, w.z, w.x, h, w.z);
-    }
-  }
-  _impact(x, y, z, kind, player2, sw, swept = false) {
-    const b = this.boss, w = this.warning, move = moves[kind];
-    this._struck = this.impact = true;
-    this._ix = x;
-    this._iy = y;
-    this._iz = z;
-    this._burst = 0.42;
-    const d = Math.hypot(player2.x - x, player2.z - z), h = player2.y - y;
-    if (kind === "beam") {
-      const by = b.y + b.height * 0.57;
-      const dx = x - b.x, dy = y - by, dz = z - b.z;
-      const px = player2.x - b.x, py = player2.y + 1 - by, pz = player2.z - b.z;
-      const t = clamp((px * dx + py * dy + pz * dz) / (dx * dx + dy * dy + dz * dz || 1), 0, 1);
-      if (Math.hypot(px - t * dx, py - t * dy, pz - t * dz) > move.r) return;
-    } else {
-      if (!swept && d > move.r) return;
-      if ((kind === "stomp" || kind === "ring") && h > 1.1) return;
-      if (kind === "meteor" && Math.abs(h) > 5) return;
-      if ((kind === "dash" || kind === "leap") && h > 3) return;
-    }
-    if (this.guard > 0 || sw.ward?.[3]) {
-      this.parry = true;
-      sw._fxNow(FX_SLASH, 0.18, 1, 0.32, player2.x, player2.y + 1, player2.z, b.x, b.y + b.height * 0.5, b.z);
-      this._damage(this.guard > 0 ? 32 : 14);
-      return;
-    }
-    this.hit = true;
-    this.playerHp = Math.max(0, this.playerHp - move.damage - (b.phase - 1) * 2);
-    player2.vx += (d > 0.1 ? (player2.x - x) / d : Math.sin(b.yaw)) * move.push;
-    player2.vz += (d > 0.1 ? (player2.z - z) / d : -Math.cos(b.yaw)) * move.push;
-    if (!player2.flying) {
-      player2.vy = Math.max(player2.vy, move.push * 0.5);
-      player2.onGround = false;
-    }
-    if (this.playerHp <= 0) {
-      this.status = "lost";
-      this.active = w.active = false;
-    }
-  }
-  _attack(player2, map2, sw) {
-    const b = this.boss, w = this.warning, k = w.kind, u = b.progress;
-    const ox = b.x, oz = b.z;
-    if (k === "dash" || k === "leap") {
-      const f = smoothstep(0, 1, u);
-      b.x = lerp(this._ax, w.x, f);
-      b.z = lerp(this._az, w.z, f);
-      const ground = floor(map2, sw, b.x, b.z);
-      b.y = ground + (k === "leap" ? Math.sin(u * Math.PI) * 4.5 : 0);
-      if (k === "dash") {
-        sw._fxNow(FX_SPARKS, u * 0.65, 2, 1, b.x, b.y + 0.5, b.z, this._ax, b.y, this._az);
-        if (!this._struck && lineDistance(player2.x, player2.z, ox, oz, b.x, b.z) <= w.r)
-          this._impact(b.x, ground, b.z, k, player2, sw, true);
-      }
-    } else if (k === "ring") {
-      const r = w.r * u, d = Math.hypot(player2.x - w.x, player2.z - w.z);
-      arc(sw, w.x, w.y + 0.38, w.z, r, 1.1);
-      if (!this._struck && d <= r + 0.55) this._impact(w.x, floor(map2, sw, player2.x, player2.z), w.z, k, player2, sw, true);
-    } else if (k === "beam") {
-      sw._fxNow(FX_SLASH, 0.16 + u * 0.54, 2, 0.55, b.x, b.y + b.height * 0.57, b.z, w.x, w.y, w.z);
-      if (!this._struck) this._impact(w.x, w.y, w.z, k, player2, sw);
-    } else if (k === "meteor") {
-      const y = w.y + 10 * (1 - u * u);
-      sw._fxNow(FX_SLASH, 0.2, 2, 0.7, w.x, y + 5, w.z, w.x, y, w.z);
-    }
-    if (u >= 1 && !this._struck && k !== "ring") this._impact(w.x, w.y, w.z, k, player2, sw);
-  }
-  // Borrow an empty pulse slot after Powers.update. It clears/replaces this
-  // transient brush next frame. Never evict a player spell or overwrite aim.
-  _aftermath(dt, powers2) {
-    const b = this.boss, w = this.warning, sw = powers2.sword;
-    const x = this._ix, y = this._iy, z = this._iz, t = 1 - this._burst / 0.42;
-    const r = Math.min(9, w.r + 1.7);
-    sw._fxNow(FX_RING, t, 2, 1.1, x, y, z, r, 0, 0);
-    sw._fxNow(FX_SPARKS, t, 2, 1.3, x, y, z, x, y + 3, z);
-    for (let s = 7; s >= 1; s--) if (!powers2.b[s * 12 + 3]) {
-      const element = b.element;
-      const force = element === 1 ? 45 : element === 2 ? 3600 : element === 3 ? 1.5 : element === 5 ? 3 : 1;
-      powers2._set(s, x, z, r, element, 0, 0, force * (1 - t), element === 1 ? 1 : 0, x, z, y, element === 5 ? 1.25 : 1);
-      break;
-    }
-    this._burst -= dt;
-  }
-  update(dt, player2, map2, powers2) {
-    this.hit = this.impact = this.parry = false;
-    if (!this.active || dt <= 0) return;
-    const b = this.boss, sw = powers2.sword;
-    if (b.action === "defeated") {
-      this._elapsed += dt;
-      b.progress = Math.min(1, this._elapsed / this._duration);
-      b.hurt = 1 - b.progress;
-      if (b.progress >= 1) {
-        this.status = "won";
-        this.active = false;
-      }
-      return;
-    }
-    const dx = player2.x - b.x, dz = player2.z - b.z, d = Math.hypot(dx, dz);
-    if (d > 180 || Math.abs(b.y - player2.y) > 140) {
-      this.reset();
-      return;
-    }
-    b.hurt = Math.max(0, b.hurt - dt * 2.4);
-    this._frost = Math.max(0, this._frost - dt);
-    this._counter(dt, player2, powers2);
-    if (!b.hp) return;
-    const clock2 = powers2.timeAt(b.x, b.z);
-    const step2 = dt * clamp(clock2.scale - 0.65 * clock2.rewind, 0.15, 1.35) * (this._frost > 0 ? 0.72 : 1);
-    const ox = b.x, oz = b.z;
-    this._age += step2;
-    this._elapsed += step2;
-    b.progress = Math.min(1, this._elapsed / this._duration);
-    if (b.action === "approach") {
-      b.yaw += wrapAngle(Math.atan2(dx, -dz) - b.yaw) * Math.min(1, step2 * 9);
-      const v = clamp((d - reach2[b.index]) * 1.6, -3, 6 + b.index) * step2 / (d || 1);
-      const side = Math.sin(this._age * 0.88) * (b.index + 0.4) * step2 / (d || 1);
-      b.x = clamp(b.x + dx * v - dz * side, b.radius, map2.size - b.radius);
-      b.z = clamp(b.z + dz * v + dx * side, b.radius, map2.size - b.radius);
-      b.y = floor(map2, sw, b.x, b.z) + (b.index === 2 ? 2.5 + 0.55 * Math.sin(this._age * 2) : 0);
-      if (b.progress >= 1) this._prepare(player2, map2, sw);
-    } else if (b.action === "windup") {
-      this._tell(sw);
-      if (b.progress >= 1) {
-        this.warning.active = false;
-        this._setAction("attack", moves[b.attack].duration);
-      }
-    } else if (b.action === "attack") {
-      this._attack(player2, map2, sw);
-      if (this.active && b.hp > 0 && b.progress >= 1) {
-        if (b.attack === "beam" && ++this._volley < b.phase) this._prepare(player2, map2, sw);
-        else {
-          this._turn++;
-          this._volley = 0;
-          this._setAction("recover", 1.4 - 0.15 * b.phase);
-        }
-      }
-    } else if (b.action === "recover" && b.progress >= 1) {
-      this._setAction("approach", 2.15 - 0.28 * b.phase);
-    }
-    if (!b.hp) return;
-    b.speed = Math.hypot(b.x - ox, b.z - oz) / dt;
-    if (this._burst > 0) this._aftermath(dt, powers2);
-  }
-};
-
-// src/game/arcana.js
-var TAU5 = 2 * Math.PI;
-var clamp12 = (x, a, b) => Math.min(b, Math.max(a, x));
-var DELAY = { guard: 3.8, door: 0.28, loop: 0.75, keep: 1.5, shear: 1.3, sun: 2.4, bolt: 1.9, lance: 0.39, wave: 2.1 };
-var SIGIL = 0;
-var SHIELD = 1;
-var STAR = 2;
-var RUPTURE = 3;
-var FLARE = 4;
-var WALL = 5;
-var BOLT2 = 6;
-var BEAM = 7;
-var SLASH = 8;
-var RIPOSTE = 9;
-var DOME = 10;
-var EMBERS = 11;
-var PRISM = 12;
-var WARM = 0;
-var BLUE = 1;
-var CRIMSON = 2;
-var gesture = { guard: 3, door: 9, loop: 9, keep: 7, shear: 4, sun: 11, bolt: 5, lance: 8, wave: 1 };
-var idle = { sel: 0, area: 0.35, cast: { pressed: false, down: false, released: false, heldMs: 0, mag: 0, dx: 0, dy: 0, peak: 0, cancelled: false } };
-var ordinaryInput = (input) => input.spell ? idle : input;
-var Arcana = class {
-  constructor(encounters2, sound2) {
-    this.encounters = encounters2;
-    this.sound = sound2;
-    this.keep = new Keep();
-    this.cool = {};
-    this.effects = Array.from({ length: 36 }, () => ({}));
-    this.trails = Array.from({ length: 24 }, () => ({}));
-    this.loop = {};
-    this.sun = {};
-    this.aim = {};
-    this.wave = {};
-    this.burst = {};
-    this.reset();
-  }
-  reset() {
-    this.keep.reset();
-    this.encounters.reset();
-    for (const k in DELAY) this.cool[k] = 0;
-    this.key = "";
-    this.held = "";
-    this.charge = 0;
-    this.count = 0;
-    this.streak = 0;
-    this.trailCount = 0;
-    this.loop.life = this.sun.life = this.wave.life = this.burst.life = this.time = 0;
-    this.message = "";
-    this.feedback = 0;
-    this.warped = false;
-    this.tap = -1;
-    this.quick = false;
-  }
-  shift(dx, dz) {
-    this.encounters.shift(dx, dz);
-    this.keep.shift(dx, dz);
-    for (const q of [this.loop, this.sun, this.wave, this.burst]) if (q.life > 0) {
-      q.x -= dx;
-      q.z -= dz;
-    }
-    if (this.sun.life > 0) {
-      this.sun.ax -= dx;
-      this.sun.az -= dz;
-    }
-    for (let i = 0; i < this.trailCount; i++) {
-      this.trails[i].x -= dx;
-      this.trails[i].z -= dz;
-    }
-  }
-  _show(type, x, y, z, r, tint2, alpha = 1, flat2 = true, phase = 0, dx = 0, dy = 0, dz = 0) {
-    if (this.count === this.effects.length) return;
-    const o = this.effects[this.count++];
-    o.type = type;
-    o.x = x;
-    o.y = y;
-    o.z = z;
-    o.r = r;
-    o.tint = tint2;
-    o.alpha = alpha;
-    o.flat = flat2;
-    o.phase = phase;
-    o.dx = dx;
-    o.dy = dy;
-    o.dz = dz;
-  }
-  _stroke(type, seconds, x, y, z, r, tint2, dx = 0, dy = 0, dz = 0, delay = 0, alpha = 1) {
-    if (this.trailCount === this.trails.length) return;
-    const o = this.trails[this.trailCount++];
-    o.type = type;
-    o.x = x;
-    o.y = y;
-    o.z = z;
-    o.r = r;
-    o.tint = tint2;
-    o.alpha = alpha;
-    o.seconds = seconds;
-    o.age = -delay;
-    o.dx = dx;
-    o.dy = dy;
-    o.dz = dz;
-  }
-  _traces(dt) {
-    for (let i = this.trailCount - 1; i >= 0; i--) {
-      const o = this.trails[i];
-      if (o.age >= 0) {
-        const u = o.age / o.seconds;
-        this._show(o.type, o.x, o.y, o.z, o.r, o.tint, o.alpha * Math.min(1, (1 - u) * 3), false, u, o.dx, o.dy, o.dz);
-      }
-      if ((o.age += dt) >= o.seconds) {
-        this.trails[i] = this.trails[--this.trailCount];
-        this.trails[this.trailCount] = o;
-      }
-    }
-  }
-  _say(msg) {
-    this.message = msg;
-    this.feedback = 1.45;
-  }
-  _sound(key2, q = 1) {
-    this.sound?.spell(key2, q, 0);
-  }
-  // Use the sight ray for masonry. A bounded cone around the reticle
-  // accommodates the difference between the chase camera and the hand.
-  _target(key2, p, c, m, pw, folk2, plants, area) {
-    const a = this.aim, en = this.encounters, b = en.boss;
-    const free = key2 === "door" || key2 === "keep" || key2 === "loop";
-    const t = free ? c.aim : pw.sword.aimAt(c, m, folk2, plants);
-    const max = key2 === "door" ? 260 : key2 === "loop" ? 48 : key2 === "keep" ? 64 : 240;
-    const len2 = Math.hypot(c.dx, c.dz);
-    a.ux = len2 > 1e-4 ? c.dx / len2 : Math.sin(c.yaw);
-    a.uz = len2 > 1e-4 ? c.dz / len2 : -Math.cos(c.yaw);
-    const range = t?.hit ? Math.hypot(t.x - p.x, t.z - p.z) : Infinity;
-    const reach3 = Number.isFinite(range) ? clamp12(range, 4, max) : key2 === "loop" ? 7 : key2 === "keep" ? 18 : key2 === "door" ? 35 : 60 + area * 42;
-    a.x = clamp12(p.x + a.ux * reach3, 12, m.size - 12);
-    a.z = clamp12(p.z + a.uz * reach3, 12, m.size - 12);
-    a.y = m.solidAt(a.x, a.z);
-    a.hx = p.x + 7 * c.dx - 3.65 * a.uz;
-    a.hy = p.y + 4.3 + 7 * c.dy;
-    a.hz = p.z + 7 * c.dz + 3.65 * a.ux;
-    if (free) return;
-    a.tree = false;
-    if (t.hit && range <= max) {
-      a.x = t.x;
-      a.y = t.y;
-      a.z = t.z;
-      a.tree = t.what === 3;
-    }
-    const hit = this.keep.ray(c, Math.min(max, t.hit ? t.dist + 0.1 : max));
-    if (hit) {
-      a.x = c.x + hit * c.dx;
-      a.y = c.y + hit * c.dy;
-      a.z = c.z + hit * c.dz;
-      a.tree = false;
-      return;
-    }
-    if (en.active) {
-      const x = b.x - c.x, z = b.z - c.z, y = b.y + b.height * 0.52 - c.y;
-      const along = x * c.dx + z * c.dz + y * c.dy, across = Math.abs(x * a.uz - z * a.ux);
-      if (along > 0 && along < max && across < b.radius + 1.3 + along * 0.105 && Math.abs(y - along * c.dy) < b.height + along * 0.22 && (!t.hit || t.dist > along - b.radius - 3)) {
-        a.x = b.x;
-        a.y = b.y + b.height * 0.5;
-        a.z = b.z;
-        a.tree = false;
-      }
-    }
-  }
-  _rift(p, pw, m, a, area) {
-    const list = pw._ends;
-    if (list.length === 2) list.length = 0;
-    let x = a.x, z = a.z, di = 0, dj = 0;
-    const size = m.cell || 1;
-    if (list.length) {
-      const entry = list[0];
-      di = Math.round((x - entry.x) / size);
-      dj = Math.round((z - entry.z) / size);
-      if (Math.hypot(di, dj) * size < 6) {
-        this._say("Aim further from the first gate");
-        return;
-      }
-      x = entry.x + di * size;
-      z = entry.z + dj * size;
-    } else pw._pr = 1.8 + 2.5 * area;
-    const yaw = Math.atan2(p.x - x, z - p.z);
-    list.push({ x, z, yaw, open: 0, di, dj });
-    pw._plife = 45;
-    pw.portalGen++;
-    pw._portals(0);
-    this._say(list.length === 1 ? "Aim at the exit and cast again" : "Rift linked \xB7 walk through");
-  }
-  _fracture(x, y, z, r, blade2, pw, m, folk2, tree = false) {
-    const stones = this.keep.breakAt(x, y, z, r, blade2);
-    const ground = m.solidAt(x, z);
-    let cut = blade2 || tree;
-    if (!cut && folk2?.houses) for (const h of folk2.houses) {
-      if (h.damage < 0.7 && Math.hypot(h.x - x, h.z - z) < r + h.rad && Math.abs(h.y - y) < r + h.hh) {
-        cut = true;
-        break;
-      }
-    }
-    if (cut) pw.sword._level(x, z, r, ground + clamp12(y - ground, 0.95, 3), 0, TAU5, 0, 1, 1, 0);
-    if (stones || cut) this._sound("shatter", Math.min(1, 0.35 + stones / 75));
-    return !!(stones || cut);
-  }
-  _impact(p, pw, m, folk2, x, y, z, r, power, sky, tree) {
-    if (sky) {
-      pw._strike(x, z, power, 0, 0.34, power > 0.8 ? "giant" : null);
-      const hit = pw.thunder[pw.thunder.length - 1];
-      if (hit.x !== x || hit.z !== z) {
-        x = hit.x;
-        z = hit.z;
-        y = m.solidAt(x, z);
-        tree = false;
-      }
-    }
-    const floor2 = m.solidAt(x, z), tint2 = sky ? BLUE : WARM;
-    this.encounters.strike(x, y, z, r, power * (sky ? 48 : 62));
-    if (sky) {
-      const h = 36 + power * 24;
-      this._stroke(BOLT2, 0.5, x, y + h, z, 0.5 + 0.7 * power, BLUE, 0, -h, 0);
-      for (let i = 0; i < (power > 0.8 ? 4 : 2); i++) {
-        const a = i * 2.4, dx = Math.cos(a) * r, dz = Math.sin(a) * r;
-        this._stroke(
-          BOLT2,
-          0.32,
-          x,
-          y + 0.9,
-          z,
-          0.32 + 0.21 * power,
-          BLUE,
-          dx,
-          m.solidAt(x + dx, z + dz) - y - 0.68,
-          dz,
-          0.04 + 0.025 * i,
-          0.78
-        );
-      }
-    } else {
-      const heat = pw._pulse(1 + 1.15 * power, x, z, r, 2, 0, 0, 7700 * power, 1, floor2, 1);
-      heat.tag = "burst";
-      heat.ride = null;
-      pw._pulse(0.92, x, z, r * 1.85, 15, 0, 0, 0.94 * power, 0, floor2, 0, void 0, void 0, 2.4 * r);
-    }
-    this._fracture(x, y, z, r, false, pw, m, folk2, tree);
-    pw.sword._fxAdd(FX_RING, 0.72, sky ? 1 : 2, 1.45, x, floor2 + 0.45, z, 1.75 * r, 0, 0);
-    pw.sword._fxAdd(FX_SPARKS, 0.65, 2, 1.2, x, y, z, x, y + r, z);
-    this._stroke(DOME, 0.93, x, floor2 + 0.45, z, 1.58 * r, tint2, 0, 0, 0, 0.045, 0.81);
-    this._stroke(EMBERS, 1.24, x, y + 0.5, z, 0.54 * r, tint2);
-    Object.assign(this.burst, { x, y: Math.max(y, floor2 + 0.8), z, r, life: 0.68, sky, power });
-    pw.shake = Math.max(pw.shake, 0.45 * power * clamp12(1 - Math.hypot(x - p.x, z - p.z) / 110, 0, 1));
-    this._sound("impact", power);
-  }
-  _cast(key2, p, pw, m, folk2, area, q) {
-    const a = this.aim, x = a.x, y = a.y, z = a.z, sw = pw.sword, en = this.encounters;
-    this.cool[key2] = DELAY[key2];
-    this.tap = gesture[key2];
-    this._sound(key2, q);
-    if (key2 === "guard") {
-      en.guard = 1.5;
-      return;
-    }
-    if (key2 === "door") {
-      this._rift(p, pw, m, a, area);
-      return;
-    }
-    if (key2 === "loop") {
-      Object.assign(this.loop, { life: 30, x, y, z, r: 1.6 + area * 1.45, top: y + 8 + 8 * area });
-      this._say("Walk into the blue seal \xB7 steer out to escape");
-      return;
-    }
-    if (key2 === "keep") {
-      if (Math.hypot(p.x - x, p.z - z) < 6 || Math.abs(m.solidAt(x + 2, z) - m.solidAt(x - 2, z)) > 3) {
-        this._say("Aim at open ground at least 6 m away");
-        this.cool.keep = 0;
-        return;
-      }
-      this.keep.raise(m, x, z, Math.atan2(-a.ux, -a.uz));
-      this._stroke(DOME, 0.68, x, y + 0.3, z, 5, WARM, 0, 0, 0, 0, 0.55);
-      this._stroke(EMBERS, 0.85, x, y + 0.4, z, 4, WARM);
-      return;
-    }
-    if (key2 === "sun") {
-      const span = Math.hypot(a.hx - x, a.hy - y, a.hz - z);
-      const flight2 = clamp12(0.39 + span / 100, 0.48, 1.65);
-      Object.assign(this.sun, {
-        ax: a.hx,
-        ay: a.hy,
-        az: a.hz,
-        x,
-        y,
-        z,
-        tree: a.tree,
-        power: q,
-        r: 2 + q * (12 + 5 * area),
-        size: 1 + 3.4 * this.charge,
-        arc: Math.min(18, 1.4 + span * 0.077),
-        flight: flight2,
-        life: flight2
-      });
-      this._stroke(EMBERS, 0.5, a.hx, a.hy, a.hz, 1 + q * 2, WARM);
-    } else if (key2 === "bolt") {
-      this._impact(p, pw, m, folk2, x, y, z, 2.8 + (8 + 3 * area) * q, q, true, a.tree);
-    } else if (key2 === "wave") {
-      Object.assign(this.wave, {
-        life: 1.8,
-        x: p.x,
-        y: p.y,
-        z: p.z,
-        ux: a.ux,
-        uz: a.uz,
-        hit: false,
-        area,
-        breached: false,
-        step: 0
-      });
-    } else if (key2 === "shear") {
-      const r = 5 + area * 8;
-      this._stroke(
-        SLASH,
-        0.41,
-        x - a.uz * r,
-        y - 0.19 * r,
-        z + a.ux * r,
-        1.2,
-        WARM,
-        2 * a.uz * r,
-        0.38 * r,
-        -2 * a.ux * r
-      );
-      this._stroke(EMBERS, 0.65, x, y, z, 0.46 * r, WARM, 0, 0, 0, 0.09);
-      sw._fxAdd(FX_SPARKS, 0.48, 2, 0.9, x - a.uz * r, y, z + a.ux * r, x + a.uz * r, y, z - a.ux * r);
-      this._fracture(x, y, z, r, true, pw, m, folk2);
-      en.strike(x, y, z, r, 28);
-    } else if (key2 === "lance") {
-      const hx = p.x - a.uz * 0.39, hy = p.y + 1.35, hz = p.z + a.ux * 0.39;
-      const volley = ++this.streak % 3 === 0;
-      this._stroke(BEAM, 0.25, hx, hy, hz, volley ? 0.52 : 0.32, CRIMSON, x - hx, y - hy, z - hz);
-      if (volley) this._stroke(PRISM, 0.39, hx, hy, hz, 0.24, CRIMSON, x - hx, y - hy, z - hz);
-      this._stroke(EMBERS, 0.36, x, y, z, volley ? 3 : 1.5, CRIMSON);
-      sw._fxAdd(FX_SPARKS, 0.3, 1, 0.6, x, y, z, x, y + 1, z);
-      en.strike(x, y, z, 1.7 + area, volley ? 17 : 10);
-      if (volley) this._fracture(x, y, z, 3.5 + area, false, pw, m, folk2, a.tree);
-      else this.keep.breakAt(x, y, z, 1.4, true);
-      pw._pulse(0.2, x, z, volley ? 3 : 1.6, 6, 0, 0, volley ? 0.66 : 0.33, 0, y, 1);
-    }
-  }
-  _front(w, dt, pw, m, folk2) {
-    const stride = Math.min(dt, w.life) * (33 + 9 * w.area);
-    w.life = Math.max(0, w.life - dt);
-    w.x += stride * w.ux;
-    w.z += stride * w.uz;
-    if (w.x < 1 || w.z < 1 || w.x >= m.size - 1 || w.z >= m.size - 1) {
-      w.life = 0;
-      return;
-    }
-    w.y = m.solidAt(w.x, w.z);
-    const u = 1 - w.life / 1.8, half = 4 + (5 + 5 * w.area) * (2 * u - u * u);
-    const en = this.encounters, b = en.boss;
-    this._show(WALL, w.x, w.y + 0.3, w.z, half, WARM, Math.min(1, w.life * 5), false, u, w.ux, 0, w.uz);
-    if (!w.hit && en.active) {
-      const x = b.x - w.x, z = b.z - w.z;
-      const lateral = clamp12(x * w.uz - z * w.ux, -half, half);
-      const along = clamp12(x * w.ux + z * w.uz, -stride, 0);
-      const cx = w.x + lateral * w.uz + along * w.ux, cz = w.z - lateral * w.ux + along * w.uz;
-      w.hit = en.strike(cx, m.solidAt(cx, cz) + 1.9, cz, 2.35, 39) > 0;
-    }
-    for (let j = 7; j > 0; j--) if (!pw.b[j * 12 + 3]) {
-      const dx = half * w.uz, dz = -half * w.ux;
-      pw._set(j, w.x + dx, w.z + dz, 2.85, 2, w.ux, w.uz, 8500, 1, w.x - dx, w.z - dz, w.y, 1);
-      break;
-    }
-    w.step -= stride;
-    if (!w.breached && w.step <= 0) {
-      w.step = 4;
-      w.breached = this._fracture(w.x, w.y + 1.25, w.z, half * 0.84, false, pw, m, folk2);
-    }
-  }
-  _travel(dt, p, pw, m, folk2) {
-    const s = this.sun, w = this.wave, l = this.loop, b = this.burst;
-    if (b.life > 0) {
-      b.life -= dt;
-      const k = Math.max(0, b.life / 0.68);
-      this._show(FLARE, b.x, b.y, b.z, b.r * (1.08 - k * 0.65), b.sky ? BLUE : WARM, k * k, false, 1 - k);
-      pw.shake = Math.max(pw.shake, 0.32 * b.power * k ** 6 * clamp12(1 - Math.hypot(b.x - p.x, b.z - p.z) / 110, 0, 1));
-    }
-    if (s.life > 0) {
-      s.life = Math.max(0, s.life - dt);
-      const t = 1 - s.life / s.flight, k = t * (0.44 + 0.56 * t);
-      const x = s.ax + (s.x - s.ax) * k, y = s.ay + (s.y - s.ay) * k + 4 * s.arc * k * (1 - k), z = s.az + (s.z - s.az) * k;
-      if (s.life > 0) {
-        this._show(STAR, x, y, z, s.size * (1 + 0.18 * k), WARM, 1, false, t);
-        this._show(SIGIL, s.x, m.solidAt(s.x, s.z) + 0.42, s.z, s.r * (1 - 0.33 * k), WARM, 0.7, true, t);
-      } else this._impact(p, pw, m, folk2, s.x, s.y, s.z, s.r, s.power, false, s.tree);
-    }
-    if (w.life > 0) {
-      this._front(w, dt, pw, m, folk2);
-    }
-    if (l.life > 0) {
-      l.life = Math.max(0, l.life - dt);
-      const alpha = Math.min(1, l.life * 2);
-      const phase = (30 - l.life) % 1;
-      this._show(RUPTURE, l.x, l.y + 0.23, l.z, l.r, BLUE, alpha, true, phase);
-      this._show(RUPTURE, l.x, l.top, l.z, l.r, BLUE, alpha, true, 1 - phase);
-      this._show(SIGIL, l.x, l.y + 1.25, l.z, l.r * 1.02, BLUE, alpha * 0.8);
-      for (let j = 0; j < 6; j++) {
-        const k = (this.time * 0.55 + j * 0.375) % 1, angle = j * 2.4 + k * 1.6;
-        const x = l.x + Math.cos(angle) * l.r * 0.9, z = l.z + Math.sin(angle) * l.r * 0.9;
-        this._show(FLARE, x, l.y + 1.2 + (1 - k * k) * (l.top - l.y - 1.2), z, 0.12 + 0.11 * k, BLUE, alpha, false);
-      }
-      if (!p.flying && p.vy <= 0 && (p.x - l.x) ** 2 + (p.z - l.z) ** 2 < l.r * l.r && p.y <= l.y + 0.53 && p.y >= l.y - 1) {
-        p.y = l.top - 0.14;
-        p.vy = clamp12(p.vy, -27, -2);
-        p.onGround = false;
-        this.warped = true;
-        this._sound("loop", 0.48);
-        this._stroke(EMBERS, 0.48, l.x, l.top, l.z, l.r, BLUE);
-      }
-    }
-  }
-  _charging(key2, area, m, p) {
-    const a = this.aim, u = this.charge, sky = key2 === "bolt", tint2 = sky ? BLUE : WARM;
-    const r = sky ? 2.8 + (8 + 3 * area) * (0.4 + 0.6 * u) : 2 + (12 + 5 * area) * (0.4 + 0.6 * u);
-    this._show(SIGIL, a.x, m.solidAt(a.x, a.z) + 0.42, a.z, r, tint2, 0.72, true, u);
-    if (!sky) {
-      this._show(STAR, a.hx, a.hy, a.hz, 1 + 3.4 * u, WARM, 1, false, u);
-      if (u > 0.35) this._show(SIGIL, a.x, a.y + 5 * u, a.z, r * 0.74, WARM, (u - 0.35) * 0.88, true, u);
-      if (u > 0.72) this._show(SIGIL, a.x, a.y + 10 * u, a.z, r * 0.52, WARM, (u - 0.72) * 2, true, u);
-    } else {
-      const hx = p.x + 1.6 * a.ux - 0.69 * a.uz, hy = p.y + 1.6, hz = p.z + 1.6 * a.uz + 0.69 * a.ux;
-      this._show(SIGIL, hx, hy, hz, 0.61 + u * 0.84, BLUE, 0.66, false, u, a.ux, 0, a.uz);
-      this._show(SIGIL, a.x, a.y + 5 + 6 * u, a.z, r * 0.64, BLUE, 0.72, true, u);
-      this._show(BOLT2, hx, hy, hz, 0.16 + 0.15 * u, BLUE, 0.5, false, u, a.x - hx, a.y + 0.5 - hy, a.z - hz);
-    }
-  }
-  _duel(p, pw) {
-    const en = this.encounters, b = en.boss, w = en.warning;
-    const faceY = b.y + b.height * 0.57, dx = w.x - b.x, dy = w.y - faceY, dz = w.z - b.z;
-    const tint2 = b.element === 2 ? WARM : b.element === 5 || b.element === 3 ? BLUE : CRIMSON;
-    if (w.active) {
-      const u = w.progress;
-      this._show(SIGIL, w.x, w.y + 0.25, w.z, Math.min(9, w.r), CRIMSON, 0.55 + 0.4 * u, true, u);
-      if (w.kind === "meteor") {
-        const k = u * u * (3 - 2 * u);
-        this._show(
-          STAR,
-          b.x + k * dx,
-          faceY + k * (dy + 10) + 4 * k * (1 - k),
-          b.z + k * dz,
-          0.65 + 2.25 * u,
-          tint2,
-          1,
-          false,
-          u
-        );
-      } else if (w.kind === "dash" || w.kind === "leap") {
-        this._show(SLASH, b.x, b.y + 0.68, b.z, 0.57, CRIMSON, 0.28 + 0.42 * u, false, u, dx, w.y - b.y, dz);
-      } else if (b.index === 2) {
-        for (let i = 0; i < 2; i++) {
-          const angle = i * Math.PI + this.time * 0.74;
-          this._show(
-            SIGIL,
-            b.x + Math.cos(angle) * 5,
-            faceY + Math.sin(angle) * 4,
-            b.z,
-            1.6 + u * 0.9,
-            CRIMSON,
-            0.84,
-            false,
-            u
-          );
-        }
-        if (w.kind === "beam") this._show(PRISM, b.x, faceY, b.z, 0.22, CRIMSON, 0.56, false, u, dx, dy, dz);
-      }
-    }
-    if (b.action === "attack") {
-      const u = b.progress;
-      if (w.kind === "meteor") this._show(STAR, w.x, w.y + 10 * (1 - u * u), w.z, 2.9, tint2, 1, false, u);
-      if (w.kind === "beam") this._show(BEAM, b.x, faceY, b.z, 0.93, CRIMSON, 1, false, u, dx, dy, dz);
-      if (w.kind === "ring") {
-        for (let i = 0; i < 6; i++) {
-          const a = i * TAU5 / 6 + u * 2;
-          this._show(
-            FLARE,
-            w.x + w.r * u * Math.cos(a),
-            w.y + 0.65,
-            w.z + w.r * u * Math.sin(a),
-            0.56 + u * 0.62,
-            CRIMSON,
-            0.78,
-            false,
-            u
-          );
-        }
-      }
-    }
-    if (en.impact) {
-      const x = en._ix, y = en._iy, z = en._iz, r = Math.min(10, w.r + 1.8);
-      this.keep.breakAt(x, y, z, w.r);
-      if (w.kind !== "ring") {
-        this._stroke(DOME, 0.56, x, y + 0.38, z, r, tint2, 0, 0, 0, 0, 0.58);
-        this._stroke(EMBERS, 0.74, x, y + 0.5, z, r * 0.8, tint2);
-      }
-    }
-    if (en.parry) {
-      const x = b.x - p.x, y = faceY - p.y - 1, z = b.z - p.z;
-      this._stroke(PRISM, 0.32, p.x, p.y + 1, p.z, 0.22, BLUE, x, y, z);
-      this._stroke(RIPOSTE, 0.55, p.x, p.y + 1, p.z, 2.2, WARM, x, y, z, 0.08);
-      this._stroke(EMBERS, 0.85, b.x, faceY, b.z, 4.8, WARM, 0, 0, 0, 0.21);
-      this._stroke(DOME, 0.64, b.x, faceY, b.z, 6, WARM, 0, 0, 0, 0.24, 0.55);
-      pw.shake = Math.max(pw.shake, 0.17);
-      this._say("Counter");
-      this._sound("parry");
-      en.guard = 0;
-    }
-  }
-  update(dt, input, p, c, m, pw, folk2, plants) {
-    const key2 = input.spell || "", pad = input.cast, en = this.encounters;
-    this.count = 0;
-    this.time += dt;
-    this.feedback -= dt;
-    this.warped = false;
-    this.tap = -1;
-    for (const k in this.cool) if (this.cool[k] > 0) this.cool[k] = Math.max(0, this.cool[k] - dt);
-    en.guard = Math.max(0, en.guard - dt);
-    if (this.quick && !this.cool.guard && en.active) this._cast("guard", p, pw, m, folk2, 0, 1);
-    this.quick = false;
-    if (this.key !== key2 || pad.cancelled) {
-      this.held = "";
-      this.charge = 0;
-      this.key = key2;
-      this.feedback = 0;
-    }
-    if (key2 !== "lance" || !pad.down || pad.cancelled) this.streak = 0;
-    if (key2 && DELAY[key2] && !pad.cancelled) {
-      const area = clamp12(input.area ?? 0.5, 0, 1);
-      if ((pad.pressed || key2 === "lance" && pad.down) && !this.cool[key2]) this.held = key2;
-      if (this.held) {
-        this._target(key2, p, c, m, pw, folk2, plants, area);
-        const charged = key2 === "sun" || key2 === "bolt";
-        if (charged && pad.down && !pad.released) {
-          this.charge = Math.min(1, this.charge + dt / (key2 === "sun" ? 1.6 : 1.2));
-          this._charging(key2, area, m, p);
-        } else {
-          this._cast(key2, p, pw, m, folk2, area, charged ? 0.4 + 0.6 * this.charge : 1);
-          this.held = "";
-          this.charge = 0;
-        }
-      }
-    }
-    this._travel(dt, p, pw, m, folk2);
-    this.keep.step(dt, m, this.loop, p, pw);
-    en.update(dt, p, m, pw);
-    if (en.guard > 0) this._show(SHIELD, p.x, p.y + 1, p.z, 1.8, WARM, Math.min(1, en.guard * 4), false, 1 - en.guard / 1.5);
-    if (en.active) this._duel(p, pw);
-    this._traces(dt);
-    return this.feedback > 0 ? this.message : "";
-  }
-  get pose() {
-    return this.held ? gesture[this.held] : -1;
-  }
-};
-
 // src/ui/arcana.js
 var book = glyph('<path d="M16 10C12 7 7 6 3 7v18c4-1 9 0 13 3 4-3 9-4 13-3V7c-4-1-9 0-13 3Zm0 1v17"/><path d="m16 1 1.5 4.5L22 7l-4.5 1.5L16 13l-1.5-4.5L10 7l4.5-1.5Z" fill="currentColor"/>');
 var helm = glyph('<path d="M10 12 4 8 2 3l1 10 5 3 1 8 5 4V17l-5-2 7 1 7-1-5 2v11l5-4 1-8 5-3 1-10-2 5-6 4M9 11l7-6 7 6"/>');
@@ -54128,586 +55727,6 @@ var ArcanaUI = class {
     }
   }
 };
-
-// src/game/benchscript.js
-var WIND3 = 0;
-var FIRE2 = 1;
-var WATER2 = 2;
-var GRAV = 3;
-var ICE3 = 4;
-var BOLT3 = 5;
-var MIST2 = 6;
-var GROW = 7;
-var TIME = 8;
-var SPACE2 = 9;
-var LADDER2 = [0, 10, 20, 30, 45, 60, 80, 100, 125, 150, 180];
-function testScript(totalSeconds = 600) {
-  const s = [
-    { name: "ladder, cool", dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, ladder: LADDER2, rung: 4 },
-    { name: "parts switched off one by one", dur: 2, face: 0.6, cost: true },
-    {
-      name: "walk, run, jump",
-      dur: 25,
-      go: [[1520, 1525, "walk"], [1490, 1600], [1440, 1640, "sprint"]],
-      jumpEvery: 4,
-      casts: [{ t: 6, power: WIND3 }, { t: 14, power: GRAV }, { t: 20, power: WATER2 }]
-    },
-    {
-      name: "hollow: water, gravity, wind",
-      dur: 45,
-      at: [1440, 1650],
-      yaw: 0.4,
-      face: 0.4,
-      casts: [
-        { t: 1, power: WATER2, hold: 16, pitch: 0.06 },
-        { t: 19, power: GRAV, hold: 8, pitch: 0.06, dir: [0, 1] },
-        { t: 29, power: WIND3, hold: 8, pitch: 0.06, sweep: 0.3, dir: [0, 1] },
-        { t: 39, power: GRAV, pitch: 0.06 },
-        { t: 41, power: FIRE2, hold: 3, pitch: 0.06 }
-      ]
-    },
-    {
-      name: "dunes: wind, whirl, slam, glass",
-      dur: 75,
-      at: [2300, 1300],
-      yaw: 1.3,
-      go: [[2380, 1310, "sprint"], [2440, 1270, "sprint"]],
-      face: 1.3,
-      casts: [
-        { t: 12, power: WIND3, hold: 10, pitch: 0.05, sweep: 0.35, dir: [0, 1] },
-        { t: 24, power: WIND3, hold: 9, pitch: 0.07 },
-        { t: 35, power: GRAV, pitch: 0.06 },
-        { t: 38, power: WATER2, hold: 6, pitch: 0.08 },
-        { t: 46, power: FIRE2, hold: 8, pitch: 0.08 },
-        { t: 56, power: GRAV, hold: 9, pitch: 0.07, dir: [0, 1] },
-        { t: 67, power: WIND3 },
-        { t: 70, power: WIND3 }
-      ]
-    },
-    {
-      name: "meadow: fire, wind, water, rain",
-      dur: 80,
-      at: [900, 2150],
-      yaw: 3,
-      face: 3,
-      go: [[900, 2170, "walk"]],
-      casts: [
-        { t: 3, power: FIRE2, pitch: 0.09 },
-        { t: 6, power: FIRE2, hold: 5, pitch: 0.07, sweep: 0.5 },
-        { t: 20, power: WIND3, hold: 10, pitch: 0.06, sweep: 0.2, dir: [0, 1] },
-        { t: 34, power: GRAV, hold: 6, pitch: 0.07, dir: [0, 1] },
-        { t: 44, power: WATER2, hold: 9, pitch: 0.07, sweep: 0.4 },
-        { t: 56, power: WATER2, hold: 10, pitch: 0.06, area: 0.72 },
-        { t: 70, power: FIRE2, hold: 6, pitch: 0.05, sweep: 0.6 }
-      ]
-    },
-    {
-      name: "snow slope: slam, heat, blizzard",
-      dur: 75,
-      at: [1536, 800],
-      yaw: 0,
-      face: 0,
-      go: [[1536, 770, "run"]],
-      casts: [
-        { t: 4, power: GRAV, pitch: -0.02 },
-        { t: 12, power: FIRE2, hold: 9, pitch: 0 },
-        { t: 24, power: WIND3, hold: 10, pitch: -0.02, sweep: 0.4, dir: [0, 1] },
-        { t: 37, power: WATER2, hold: 6, pitch: 0 },
-        { t: 46, power: GRAV, hold: 9, pitch: 0 },
-        { t: 58, power: GRAV, pitch: -0.05 },
-        { t: 62, power: WATER2, hold: 9, pitch: 0.06, area: 0.72 }
-      ]
-    },
-    {
-      name: "lake: waves, gather, rain",
-      dur: 60,
-      at: [905, 1500],
-      yaw: -1.57,
-      face: -1.57,
-      go: [[880, 1500, "run"]],
-      casts: [
-        { t: 4, power: WIND3, hold: 9, pitch: 0.05, sweep: 0.3, dir: [0, 1] },
-        { t: 15, power: GRAV, hold: 11, pitch: 0.05, dir: [0, 1] },
-        { t: 28, power: WATER2, pitch: 0.06 },
-        { t: 31, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 },
-        { t: 42, power: FIRE2, hold: 8, pitch: 0.05 },
-        { t: 52, power: GRAV, pitch: 0.05 }
-      ]
-    },
-    {
-      name: "everything at once",
-      dur: 110,
-      at: [860, 2300],
-      yaw: 2.4,
-      jumpEvery: 5,
-      go: [[900, 2330, "sprint"], [960, 2300, "sprint"], [960, 2240, "sprint"], [900, 2210, "sprint"], [850, 2250, "sprint"], [880, 2320, "sprint"], [950, 2330, "sprint"], [980, 2260, "sprint"], [920, 2200, "sprint"], [860, 2240, "sprint"], [900, 2300, "run"]],
-      casts: [
-        { t: 2, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.6 },
-        { t: 10, power: WIND3, hold: 9, pitch: 0.05, sweep: 0.4, dir: [0, 1] },
-        { t: 21, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 },
-        { t: 31, power: GRAV, hold: 8, pitch: 0.06, dir: [0, 1] },
-        { t: 41, power: FIRE2, hold: 7, pitch: 0.05, sweep: 0.7 },
-        { t: 50, power: WIND3, hold: 10, pitch: 0.06 },
-        { t: 62, power: GRAV },
-        { t: 65, power: WATER2, hold: 8, pitch: 0.07, sweep: 0.3 },
-        { t: 75, power: FIRE2, hold: 8, pitch: 0.06, sweep: 0.5 },
-        { t: 85, power: WIND3, hold: 9, pitch: 0.04, sweep: 0.5, dir: [0, 1] },
-        { t: 96, power: GRAV, hold: 8, pitch: 0.05, dir: [0, 1] },
-        { t: 106, power: WIND3 }
-      ]
-    }
-  ];
-  const ladderSecs = LADDER2.length * 4;
-  const used = s.reduce((a, x) => a + x.dur, 0) + 21 + 2 * ladderSecs + 2;
-  const rest = Math.max(20, totalSeconds - used);
-  const casts = [];
-  const ways = [[0, 1], void 0, [1, 0], [0, -1], [-1, 0]];
-  for (let t = 3, i = 0; t < rest - 8; t += 11, i++) casts.push({ t, power: i % 5, hold: 7, pitch: 0.06, sweep: 0.4, area: 0.15 + 0.12 * (i % 6), dir: ways[i % 5] });
-  s.push({ name: "long run", dur: rest, go: [[1e3, 2150, "sprint"], [1200, 1900, "sprint"], [1400, 1700, "sprint"], [1536, 1500, "sprint"], [1700, 1400, "sprint"], [1900, 1350, "sprint"], [2150, 1320, "sprint"], [2400, 1300, "sprint"]], jumpEvery: 6, casts });
-  s.push({ name: "ladder, warm", dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, ladder: LADDER2, rung: 4 });
-  return s;
-}
-var FLIGHT_NAME = "flight: climb to 300 m, across the map, look down, dive";
-function flight(from, to, back) {
-  const yaw = Math.atan2(to[0] - from[0], -(to[1] - from[1]));
-  return { name: FLIGHT_NAME, dur: 48, at: from, yaw, face: yaw, pitch: 0.1, fly: { to, back, high: 300 } };
-}
-var FlightPilot = class {
-  constructor(seg) {
-    this.seg = seg;
-    this.step = "take off";
-    this.since = 0;
-    this.pressedAt = -1e9;
-    this.t = -1;
-    this.low = 0;
-    this.holdYaw = 0;
-  }
-  // A flight with hold: at its height and still for a moment (the Costs run measures from then on).
-  get holding() {
-    return this.step === "hold" && this.since > 2;
-  }
-  // t: seconds into the scene. input: the driver standing in for the thumbs (its fields are overwritten).
-  drive(t, dt, input, player2, camera2) {
-    if (t < this.t) {
-      this.step = "take off";
-      this.since = 0;
-      this.pressedAt = -1e9;
-      this.low = 0;
-    }
-    this.t = t;
-    this.since += dt;
-    const f = this.seg.fly, high = f.hold && f.hold.height || f.high || 300, to = f.to, back = f.back || f.to;
-    const toward = (p) => Math.atan2(p[0] - player2.x, -(p[1] - player2.z));
-    const next = (step2) => {
-      this.step = step2;
-      this.since = 0;
-    };
-    let yaw = toward(to), pitch = 0.1, moveY = 0, sprint = false, rise = false, press = false;
-    const tap = (gap = 1) => {
-      if (t - this.pressedAt > gap) {
-        press = true;
-        this.pressedAt = t;
-      }
-    };
-    switch (this.step) {
-      case "take off":
-        if (!player2.flying && this.since > 0.3) tap();
-        if (player2.flying && this.since > 1) next("climb");
-        break;
-      case "climb":
-        pitch = -0.35;
-        moveY = 1;
-        sprint = true;
-        rise = player2.altitude < high - 60;
-        if (player2.altitude > high - 10) {
-          this.holdYaw = toward(to);
-          next(f.hold ? "hold" : "across");
-        }
-        break;
-      case "hold":
-        yaw = this.holdYaw;
-        pitch = f.hold.pitch ?? 0.1;
-        rise = player2.altitude < high - 15;
-        break;
-      case "across": {
-        pitch = clamp((player2.altitude - high) / 80, -0.35, 0.35);
-        moveY = 1;
-        sprint = true;
-        if (Math.hypot(to[0] - player2.x, to[1] - player2.z) < 120 || this.since > 12) {
-          this.down = toward(back);
-          next("hover");
-        }
-        break;
-      }
-      case "hover":
-        yaw = this.down;
-        pitch = 1.3;
-        if (this.since > 5) next("dive");
-        break;
-      case "dive":
-        yaw = this.down;
-        pitch = 0.62;
-        moveY = 1;
-        sprint = true;
-        if (player2.altitude < 15) next("skim");
-        break;
-      case "skim":
-        yaw = this.down;
-        pitch = player2.altitude > 3 ? 0.45 : 0.06;
-        moveY = 0.7;
-        this.low = player2.altitude < 4 ? this.low + dt : 0;
-        if (this.low > 1.5 || this.since > 8) next("land");
-        break;
-      default:
-        yaw = camera2.yaw;
-        pitch = 0.2;
-        if (player2.flying) tap(player2.fast ? 0.05 : 1);
-    }
-    input.moveX = 0;
-    input.moveY = moveY;
-    input.sprint = sprint;
-    input.jumpHeld = rise;
-    input.jumpPressed = false;
-    input.flyPressed = press;
-    input.descend = false;
-    const k = Math.min(1, dt * 3.5);
-    input.lookDX = wrapAngle(yaw - camera2.yaw) * k / camera2.sens;
-    input.lookDY = (pitch - camera2.pitch) * k / camera2.sens;
-  }
-};
-function checkScript(place = "test") {
-  if (place === "snow") return [
-    { name: "from the moraine: the lake and the peak, then down onto the ice", dur: 16, at: [1392, 1716], yaw: 0.72, face: 0.72, pitch: 0.04, go: [[1450, 1640, "walk"]] },
-    {
-      name: "on the ice: heat, wind over the melt, a crush",
-      dur: 30,
-      at: [1560, 1500],
-      yaw: 0.9,
-      face: 0.9,
-      casts: [{ t: 2, power: FIRE2, hold: 6, pitch: 0.08 }, { t: 10, power: WIND3, hold: 6, pitch: 0.07, dir: [1, 0], area: 0.3 }, { t: 18, power: GRAV, hold: 4, pitch: 0.08, dir: [0, -1], area: 0.25 }, { t: 24, power: ICE3, hold: 4, pitch: 0.08, dir: [0, 1] }]
-    },
-    {
-      name: "among the pines: fire, wind into it, water on it, a lift",
-      dur: 36,
-      at: [1010, 2240],
-      yaw: 0.6,
-      face: 0.6,
-      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.06, area: 0.25 }, { t: 9, power: WIND3, hold: 7, pitch: 0.05, dir: [0, 1], area: 0.3 }, { t: 18, power: WATER2, hold: 7, pitch: 0.06, area: 0.3 }, { t: 27, power: GRAV, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.1 }]
-    },
-    {
-      name: "on the slope: a slam for a slide, a whirl in the snow, two winds",
-      dur: 36,
-      at: [1820, 1560],
-      yaw: -0.9,
-      face: -0.9,
-      pitch: 0,
-      casts: [{ t: 2, power: GRAV, pitch: -0.02, area: 0.3 }, { t: 6, power: WIND3, hold: 7, pitch: 0.04, area: 0.22 }, { t: 15, power: WIND3, hold: 5, pitch: 0.04, dir: [1, 0], area: 0.3 }, { t: 21, power: WIND3, hold: 5, pitch: 0.04, dir: [-1, 0], area: 0.3 }, { t: 28, power: WATER2, hold: 6, pitch: 0.04, area: 0.3 }]
-    },
-    {
-      name: "a gather that falls in on itself, and a run down the valley",
-      dur: 34,
-      at: [1392, 1716],
-      yaw: 3.9,
-      jumpEvery: 6,
-      go: [[1340, 1790, "walk"], [1250, 1920, "sprint"], [1150, 2060, "sprint"], [1040, 2200, "sprint"]],
-      casts: [{ t: 1, power: GRAV, hold: 3.2, pitch: 0.1, area: 0 }, { t: 14, power: ICE3 }, { t: 16, power: FIRE2 }, { t: 18, power: WATER2 }]
-    },
-    flight([1300, 1900], [1800, 1150], [1560, 1500])
-  ];
-  if (place === "prairie") return [
-    { name: "from the hill: grass and flowers, then a walk into them", dur: 12, at: [1536, 1560], yaw: 0.785, face: 0.785, pitch: 0.08, go: [[1570, 1526, "walk"]] },
-    // (what each part of the picture costs is no longer measured here: forcing quality up for it cost the check 4
-    // hitches and 8 s of overload, and it timed the finish, which follows the clock. The Costs run measures it.)
-    {
-      name: "in the flowers: a breeze, a storm, a whirl, a touch of heat, a lift",
-      dur: 34,
-      at: [1560, 1536],
-      yaw: 0.785,
-      face: 0.785,
-      casts: [
-        { t: 1, power: WIND3, hold: 5, pitch: 0.1, dir: [1, 0], area: 0.3, str: 0.15 },
-        { t: 7, power: WIND3, hold: 6, pitch: 0.1, dir: [1, 0], area: 0.3, str: 1 },
-        { t: 14, power: WIND3, hold: 6, pitch: 0.1, area: 0.22 },
-        { t: 21, power: FIRE2, hold: 5, pitch: 0.12, dir: [0, 1], str: 0.05 },
-        { t: 27, power: GRAV, hold: 5, pitch: 0.1, dir: [0, 1], area: 0.25, str: 0.9 }
-      ]
-    },
-    {
-      name: "giant dandelions: a moderate wind blows them away, then a storm",
-      dur: 16,
-      at: [1752, 1662],
-      yaw: 2.03,
-      face: 2.03,
-      casts: [{ t: 2, power: WIND3, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.5, str: 0.28 }, { t: 9.5, power: WIND3, hold: 5, pitch: 0.06, dir: [1, 0], area: 0.5, str: 1 }]
-    },
-    {
-      name: "tall grass: fire with the wind behind it, then water on it",
-      dur: 36,
-      at: [1250, 1560],
-      yaw: -1.2,
-      face: -1.2,
-      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.08, area: 0.25 }, { t: 9, power: WIND3, hold: 8, pitch: 0.06, dir: [0, 1], area: 0.4, str: 0.6 }, { t: 20, power: WATER2, hold: 9, pitch: 0.07, area: 0.5 }, { t: 31, power: ICE3, hold: 4, pitch: 0.08 }]
-    },
-    {
-      name: "among the sunflowers: a crush, two winds against each other, a black hole",
-      dur: 36,
-      at: [1600, 1496],
-      yaw: 0.785,
-      face: 0.785,
-      casts: [
-        { t: 2, power: GRAV, hold: 4, pitch: 0.06, dir: [0, -1], area: 0.3 },
-        { t: 8, power: WIND3, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 },
-        { t: 13.5, power: WIND3, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
-        { t: 20, power: GRAV, hold: 3.2, pitch: 0.08, area: 0 },
-        { t: 32, power: WATER2 },
-        { t: 34, power: ICE3 }
-      ]
-    },
-    // (a storm (30 m: benchArea keeps the old slider place's size); mist, then a wind that blows it away; bloom; time slowed, then rewound; a pair of portals, a
-    // blink, and water poured into the entrance. The blink is held 0.15 s, still a tap, while the view tips down:
-    // a hop of a few metres that stays out of the entrance, so the water at the same aim as the pair falls into it)
-    {
-      name: "lightning, mist, bloom, time and space at the pond",
-      dur: 40,
-      at: [1480, 1838],
-      yaw: 3.14,
-      face: 3.14,
-      casts: [
-        { t: 1, power: BOLT3, hold: 5, pitch: 0.1, area: 0.8 },
-        { t: 6.5, power: MIST2, hold: 4, pitch: 0.1, area: 0.8 },
-        { t: 11.5, power: WIND3, hold: 4.5, pitch: 0.1, dir: [1, 0], area: 0.6, str: 0.7 },
-        { t: 17, power: GROW, hold: 4, pitch: 0.16, area: 0.6 },
-        { t: 22.5, power: TIME, hold: 3, pitch: 0.12, area: 0.6 },
-        { t: 27, power: TIME, hold: 3, pitch: 0.12, dir: [0, -1], area: 0.6 },
-        { t: 31.5, power: SPACE2, hold: 2, pitch: 0.12, dir: [0, 1], str: 0.6, area: 0.3 },
-        { t: 35, power: SPACE2, hold: 0.15, pitch: 1.2 },
-        { t: 36.5, power: WATER2, hold: 3, pitch: 0.12 }
-      ]
-    },
-    flight([1e3, 1536], [2100, 1536], [1536, 1536])
-  ];
-  if (place === "desert") return [
-    { name: "oasis from the rock, then down into the grass", dur: 16, at: [734, 2236], yaw: 0.82, face: 0.82, pitch: 0.16, go: [[790, 2180, "walk"]] },
-    {
-      name: "under the palms: wind, fire in the grass, water on it",
-      dur: 32,
-      at: [985, 2140],
-      yaw: -1,
-      face: -1,
-      casts: [{ t: 2, power: WIND3, hold: 6, pitch: 0.05, area: 0.3 }, { t: 10, power: FIRE2, hold: 5, pitch: 0.1, sweep: 0.5, dir: [1, 0] }, { t: 19, power: WATER2, hold: 7, pitch: 0.1, sweep: 0.3 }, { t: 28, power: GRAV, pitch: 0.08 }]
-    },
-    {
-      name: "dunes: wind, then water and heat close by",
-      dur: 34,
-      at: [1500, 1420],
-      yaw: 1.2,
-      face: 1.2,
-      casts: [{ t: 3, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.35, dir: [0, 1], area: 0.38 }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 29, power: GRAV, hold: 4.5, pitch: 0.06, dir: [0, 1], area: 0.3 }]
-    },
-    {
-      name: "riverbed: a jet, ice on it, heat on the ice, a crush",
-      dur: 34,
-      at: [1010, 1560],
-      yaw: 2.75,
-      face: 2.75,
-      casts: [
-        { t: 2, power: WATER2, hold: 7, pitch: 0.07, dir: [0, 1] },
-        { t: 10, power: ICE3, hold: 6, pitch: 0.07, area: 0.25 },
-        { t: 17, power: FIRE2, hold: 6, pitch: 0.07 },
-        { t: 24, power: ICE3, hold: 4, pitch: 0.07, dir: [0, 1] },
-        { t: 29, power: GRAV, hold: 4, pitch: 0.07, dir: [0, -1], area: 0.3 }
-      ]
-    },
-    {
-      name: "dunes: two winds against each other, a whirl, a black hole",
-      dur: 40,
-      at: [1500, 1420],
-      yaw: 1.2,
-      face: 1.2,
-      casts: [
-        { t: 2, power: WIND3, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 },
-        { t: 7.5, power: WIND3, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
-        { t: 14, power: WIND3, hold: 6, pitch: 0.06, area: 0.2 },
-        { t: 22, power: GRAV, hold: 3.2, pitch: 0.07, area: 0 },
-        { t: 34, power: FIRE2 },
-        { t: 36, power: WATER2 },
-        { t: 38, power: ICE3 }
-      ]
-    },
-    flight([1e3, 1536], [2100, 1536], [1536, 1536])
-  ];
-  return [
-    { name: "calm: standing, then walking", dur: 14, at: [1536, 1500], yaw: 0.6, face: 0.6, go: [[1522, 1522, "walk"]] },
-    {
-      name: "dunes: wind, then water and heat close by",
-      dur: 34,
-      at: [2420, 1280],
-      yaw: 1.3,
-      face: 1.3,
-      casts: [{ t: 3, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.35, dir: [0, 1] }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 30, power: GRAV, pitch: 0.06 }]
-    },
-    {
-      name: "meadow: fire, wind, rain",
-      dur: 32,
-      at: [900, 2150],
-      yaw: 3,
-      face: 3,
-      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.07, sweep: 0.5 }, { t: 9, power: WIND3, hold: 7, pitch: 0.06, sweep: 0.2, dir: [0, 1] }, { t: 18, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 }, { t: 28, power: GRAV, pitch: 0.06 }]
-    },
-    {
-      name: "snow slope: heat, blizzard",
-      dur: 22,
-      at: [1536, 800],
-      yaw: 0,
-      face: 0,
-      casts: [{ t: 2, power: FIRE2, hold: 7, pitch: 0 }, { t: 11, power: WIND3, hold: 8, pitch: -0.02, sweep: 0.4, dir: [0, 1] }]
-    },
-    {
-      name: "everything at once",
-      dur: 38,
-      at: [860, 2300],
-      yaw: 2.4,
-      jumpEvery: 5,
-      go: [[900, 2330, "sprint"], [960, 2300, "sprint"], [960, 2240, "sprint"], [900, 2210, "sprint"], [850, 2250, "sprint"], [880, 2320, "run"]],
-      casts: [
-        { t: 2, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.6 },
-        { t: 10, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.4, dir: [0, 1] },
-        { t: 19, power: WATER2, hold: 7, pitch: 0.07, sweep: 0.3 },
-        { t: 28, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.5 },
-        { t: 35, power: GRAV }
-      ]
-    },
-    flight([1536, 2050], [1536, 1e3], [1536, 1500])
-  ];
-}
-var COST_PARTS = ["terrain", "farLand", "trees", "groves", "plants", "flowers", "folkNear", "folkFar", "sky", "clouds", "particles", "rest"];
-var HEAVY_PARTS = ["particles", "clouds", "sky", "terrain", "plants", "trees", "flowers", "rest"];
-var FOREST_PARTS = ["leafCards", "farTrees", "treeShadows"];
-var HEAVY_CASTS = [
-  [0.5, FIRE2, 3, 0.8, -0.4],
-  [4.5, ICE3, 3, 0.8, 0.4],
-  [8.5, GROW, 2, 0.8, 0],
-  [11.5, MIST2, 3, 1, 0],
-  [15.5, TIME, 2, 1, 0],
-  [18.5, WIND3, 3, 1, 0, [1, 0]],
-  [22.5, WATER2, 4, 1, 0],
-  [27.5, BOLT3, 5.3, 1, 0]
-];
-var COST_SPOTS = {
-  prairie: { at: [1560, 1536], yaw: 0.785, pitch: 0.08, to: [2100, 1536] },
-  snow: { at: [1392, 1716], yaw: 0.72, pitch: 0.04, to: [1800, 1150] },
-  desert: { at: [734, 2236], yaw: 0.82, pitch: 0.16, to: [1536, 1536] },
-  test: { at: [1536, 1500], yaw: 0.6, pitch: 0.2, to: [1536, 1e3] },
-  // (under the roof, 500 m from the glade the Jungle starts in, where the forest stands thickest within reach of it
-  // (canopy 0.9: tools/tests/stills-exact.js 'forest', the same spot and bearing); then up, toward the glade)
-  jungle: { at: [1717, 2002], yaw: 1.8, pitch: 0.04, to: [1536, 1536], parts: [...COST_PARTS, ...FOREST_PARTS] }
-};
-function costsScript(place = "test", { settle: settle2 = 0, light = false } = {}) {
-  const p = COST_SPOTS[place] || COST_SPOTS.test;
-  return [
-    ...settle2 > 0 ? [{ name: "the governor finds its levels", dur: settle2, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch }] : [],
-    { name: "on the ground: each part off and on", dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch, costs: { parts: p.parts || COST_PARTS, leg: "on the ground", sweep: true } },
-    { name: "up to 300 m, then each part off and on", dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: 0.1, fly: { to: p.to, hold: { height: 300 } }, costs: { parts: p.parts || COST_PARTS, leg: "hovering 300 m up", wait: true } },
-    {
-      name: "every power over the whole map, the storm last",
-      dur: 34,
-      at: p.at,
-      yaw: p.yaw,
-      face: p.yaw,
-      pitch: p.pitch,
-      casts: HEAVY_CASTS.map(([t, power, hold, area, dy, dir]) => ({ t, power, hold, area, yaw: p.yaw + dy, pitch: 0.08, ...dir ? { dir } : {} }))
-    },
-    { name: "under the storm: each part off and on", dur: 1, face: p.yaw, pitch: p.pitch, costs: { parts: HEAVY_PARTS, leg: "under a storm over the whole map, every power cast", sweep: false } },
-    // Finish the normal route first. Casting another power ends the storm.
-    ...light ? [
-      {
-        name: "charge Light nearby",
-        at: p.at,
-        yaw: p.yaw,
-        face: p.yaw,
-        pitch: 0.32,
-        dur: 4,
-        casts: [{ t: 0.7, power: 11, hold: 2.5, area: 0.57, pitch: 0.32 }]
-      },
-      {
-        name: "Light on and off",
-        face: p.yaw,
-        pitch: 0.32,
-        dur: 1,
-        costs: { parts: ["lamp"], leg: "charged Light nearby", sweep: false }
-      }
-    ] : []
-  ];
-}
-function flowScript(place, light, throws = false) {
-  const p = COST_SPOTS[place] || COST_SPOTS.prairie;
-  const spot = { face: p.yaw, pitch: 0.16 };
-  const hold = (power, seconds, dir, t = 0.6) => ({ t, power, hold: seconds, dir, area: 0.23, pitch: 0.16 });
-  return [
-    {
-      ...spot,
-      name: light ? "Charge Light" : "At rest",
-      at: p.at,
-      yaw: p.yaw,
-      dur: 7,
-      casts: light ? [{ t: 1, power: 11, hold: 3, area: 0.57, pitch: 0.32 }] : []
-    },
-    { ...spot, name: "Whirl and release", dur: 7, casts: [hold(WIND3, 4.5)] },
-    { ...spot, name: "Gather and release", dur: 7, casts: [hold(GRAV, 4.5)] },
-    ...throws ? [
-      // Slide only after packing. First send it straight back past
-      // the player, then across the field while the debris is settling.
-      { ...spot, name: "Throw past camera", dur: 6, casts: [{ ...hold(GRAV, 3.35, [0.03, -1], 0.23), slide: 3, area: 0.39, pitch: 0.21 }] },
-      { ...spot, name: "Throw across field", dur: 6, casts: [{ ...hold(GRAV, 3.35, [1, 0.12], 0.23), slide: 3, area: 0.39, pitch: 0.21 }] }
-    ] : [
-      { ...spot, name: "Lift and crush", dur: 7, casts: [hold(GRAV, 2.5, [0, 1]), hold(GRAV, 2, [0, -1], 4)] },
-      { ...spot, name: "Crosswind", dur: 5, casts: [hold(WIND3, 3.5, [1, 0])] }
-    ],
-    { ...spot, name: "Storm", dur: 8, casts: [{ t: 0.5, power: BOLT3, hold: 5.3, pitch: 0.08, area: 1 }] },
-    { name: "Climb through the storm", dur: 19, fly: { to: p.to, hold: { height: 300, pitch: 0.6 } } }
-  ];
-}
-function quickScript(seconds = 12) {
-  return [
-    { name: "ladder, cool", dur: 1, ladder: [0, 2, 4], rung: 1.2 },
-    { name: "parts switched off one by one", dur: 1, cost: true },
-    {
-      name: "a bit of everything",
-      dur: seconds,
-      go: [[0, 0, "run"]],
-      relative: true,
-      casts: [{ t: 1, power: WIND3, hold: 2, pitch: 0.06 }, { t: 4, power: WATER2, hold: 2, pitch: 0.08 }, { t: 7, power: FIRE2, pitch: 0.08 }, { t: 9, power: GRAV, hold: 2, pitch: 0.07, dir: [0, 1] }]
-    }
-  ];
-}
-function swordSegment(at = [1536, 1536], yaw = 0.6) {
-  const S = 10, I = (t, ability, extra = {}) => ({ t, power: S, realm: 1, ability, pitch: 0.12, ...extra });
-  return [
-    {
-      name: "the Sword",
-      dur: 26,
-      at,
-      yaw,
-      face: yaw,
-      pitch: 0.12,
-      casts: [
-        I(1, 0),
-        I(2, 0, { hold: 0.8, sweep: 0.5 }),
-        I(3.5, 1),
-        I(4.5, 1, { hold: 0.8, sweep: 0.8, area: 0.4 }),
-        I(6, 2),
-        I(7, 2, { hold: 2, sweep: 0.6 }),
-        I(10, 3),
-        I(11.5, 4),
-        I(12.5, 4, { hold: 1.5 }),
-        I(15, 0, { hold: 0.6, sweep: 0.4, area: 0.8 }),
-        { t: 17, power: S, realm: 2, ability: 0, area: 0.5, pitch: 0.1 },
-        { t: 20, power: S, realm: 2, ability: 1, hold: 0.8, sweep: 0.6, area: 0.3, pitch: 0.2 }
-      ]
-    },
-    { name: "the Sword: its drawing off and on", dur: 1, at, yaw, face: yaw, pitch: 0.12, costs: { parts: ["sword"], leg: "the Sword", sweep: false } }
-  ];
-}
 
 // src/core/roof-snow.js
 function roofSnow(depth, dt, temp5, wind, shock, g, snow, fire) {
@@ -61437,6 +62456,7 @@ var lastStep = 0;
 var plungeIn = 0;
 var plungeVy = 0;
 var bench = null;
+var phoneSuite = null;
 var gpuErrors = [];
 var calibration = { ref: 0, unit: 0 };
 var benchIdx = new Int32Array(64).fill(-1);
@@ -61770,6 +62790,11 @@ function setSun(el) {
 function problem(e) {
   playing = false;
   pacer.stop();
+  if (phoneSuite) {
+    const message = e instanceof Problem ? e.title + " \xB7 " + e.detail : String(e?.stack || e);
+    endPhoneSuite("Stopped during " + phoneSuite.title + " \xB7 " + message);
+    return;
+  }
   if (e instanceof Problem) window.showProblem(e.title, e.message, e.detail);
   else window.showProblem(
     "Something went wrong",
@@ -61791,7 +62816,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.C645HFXR.js"),
+    import("./fallback.GO4TKLJ2.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -61826,7 +62851,7 @@ async function play(placeId) {
     touch.setEnabled(true);
     shell.hideStart();
     shell.loading("Loading", 0.02, "Starting the graphics");
-    await shell.enterPlay();
+    if (!phoneSuite || !phoneSuite.index) await shell.enterPlay();
     if (glMode) return await explore(placeId);
     if (!gpu) {
       try {
@@ -61843,6 +62868,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
           ));
         } });
       } catch (err) {
+        if (phoneSuite) throw err;
         if (!canvas.getContext("webgl2")) throw err;
         console.warn("WebGPU startup failed, entering exploration", err);
         return await explore(placeId);
@@ -61905,11 +62931,13 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     ].filter(Boolean).join(" \xB7 "));
     folk = params.has("nofolk") ? null : new Folk(map, far);
     if (folk && folk.city) folk.city.valve = !params.has("nogov");
+    const loadedEngine = engine;
     engine.onGpuDone = (no, ms) => {
+      if (engine !== loadedEngine || !frameStart[no & 63]) return;
       const total = performance.now() - frameStart[no & 63];
       stat.lastTotal = total;
       stat.total.push(total);
-      if (bench && bench.running) bench.gpuDone(benchIdx[no & 63], total);
+      if (bench && (bench.running || phoneSuite)) bench.gpuDone(benchIdx[no & 63], total);
     };
     governor = new Governor({
       cap: params.has("cap") ? +params.get("cap") : void 0,
@@ -61924,14 +62952,14 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     addKnobs(governor, engine, { params, resSteps: RES_STEPS });
     if (params.has("clouds")) governor.force("clouds", Math.max(0, Math.min(3, +params.get("clouds") || 0)));
     {
-      let casts = powers.casts;
+      let casts2 = powers.casts;
       governor.setContextSource((c) => {
         c.x = camera.x + (map.world ? map.world.x0 : 0);
         c.z = camera.z + (map.world ? map.world.z0 : 0);
         c.yaw = camera.yaw;
         c.above = Math.max(0, camera.y - map.solidAt(camera.x, camera.z));
-        c.casting = powers.active >= 0 || powers.casts !== casts;
-        casts = powers.casts;
+        c.casting = powers.active >= 0 || powers.casts !== casts2;
+        casts2 = powers.casts;
         c.place = map.meta.id;
         if (bench) governor.benching = true;
       });
@@ -62008,13 +63036,13 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     if (params.get("at") === "canopy" && !params.has("bench") && (m.id === "snow" || dawn && map.world)) {
       const metres = Number(params.get("height"));
       const floor2 = m.id === "prairie" ? 5 : 50;
-      const rise = Number.isFinite(metres) && metres >= floor2 && metres <= 300 ? metres : 200;
+      const rise = Number.isFinite(metres) && metres >= floor2 && metres <= 400 ? metres : 200;
       player.takeOff();
       player.y += rise;
       player.altitude = rise;
       player.vy = 0;
       player.flyBlend = 1;
-      camera.pitch = rise < 50 ? 0.39 : rise === 300 ? 0.81 : 0.61;
+      camera.pitch = rise < 50 ? 0.39 : rise > 300 ? 0.99 : rise === 300 ? 0.81 : 0.61;
     }
     camera.snap(player);
     if (devils[0].demo) {
@@ -62127,9 +63155,10 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     calibration.unit = Governor.calibrate(cal.unit);
     governor.setReference(calibration.ref);
     if (engine.timer) engine.timer.onResult = (no, ms, busy, ran) => {
+      if (engine !== loadedEngine) return;
       stat.busy.push(busy);
       governor.workSample(busy, ms[engine.clockSlot]);
-      if (bench && bench.running) bench.gpuTimes(benchIdx[no & 63], ms, busy, ran);
+      if (bench && (bench.running || phoneSuite)) bench.gpuTimes(benchIdx[no & 63], ms, busy, ran);
     };
     shell.loaded();
     shell.inGame(true);
@@ -62137,8 +63166,8 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     arcanaUI?.enter(engine.bossDraw && !params.has("bench") ? map.meta.id : null);
     if (magic && !params.has("bench") && /^[123]$/.test(params.get("boss"))) challenge(Number(params.get("boss")) - 1);
     if (grainView) shell.toast("One inch above the ground \xB7 Move to return", 5e3);
-    else if (!bench && !params.has("nogov") && !encounters.active) shell.toast("Choose a power \xB7 set its size on the right \xB7 hold the big button and slide your thumb to send it", 7e3);
-    if (!bench && folk && folk.city && !far && !cityTold) {
+    else if (!phoneSuite && !bench && !params.has("nogov") && !encounters.active) shell.toast("Choose a power \xB7 set its size on the right \xB7 hold the big button and slide your thumb to send it", 7e3);
+    if (!phoneSuite && !bench && folk && folk.city && !far && !cityTold) {
       cityTold = true;
       setTimeout(() => {
         if (playing) shell.toast("A city lies 4 km down the creek, to the south", 7e3);
@@ -62337,7 +63366,7 @@ function followWindow() {
   world.splashes.shift(dx, dz);
   const move = `${(performance.now() - t).toFixed(1)} ms total, sim ${engine.shiftSimMs.toFixed(1)} ms, plants ${engine.shiftPlantsMs.toFixed(1)} ms`;
   events.mark(`the window moved to ${stream.x0}, ${stream.z0} (${move})`);
-  if (bench?.running && params.get("bench") === "flow") bench.note("window move \xB7 " + move);
+  if (bench?.running && (phoneSuite || params.get("bench") === "flow")) bench.note("window move \xB7 " + move);
 }
 function showGrain(a) {
   camera.inspectGround(a.x, a.y, a.z, 0.0254, 1.25, canvas.clientWidth / Math.max(1, canvas.clientHeight));
@@ -62349,7 +63378,7 @@ function closeGrain() {
   }
 }
 function frame(t, interval) {
-  if (!playing || paused) return;
+  if (!playing || paused || phoneSuite && document.hidden) return;
   if (gpu.readback && gpu.readback.busy) return;
   const t0 = clock(), real0 = performance.now();
   const dt = Math.min(0.1, Math.max(1e-3, interval / 1e3));
@@ -62363,6 +63392,7 @@ function frame(t, interval) {
       return;
     }
     const seg = bench.script[bench.segIndex];
+    bench.combat?.drive(bench, dt, input, player, camera, map, magic);
     if (seg && seg.fly && input !== touch) {
       if (!pilot2 || pilot2.seg !== seg) pilot2 = new FlightPilot(seg);
       pilot2.drive(bench.elapsed - bench.segStart, dt, input, player, camera);
@@ -62490,18 +63520,19 @@ function frame(t, interval) {
   const swordOn = !spell && (input.sel === SWORD || sword.held);
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;
   let hint = powers.update(dt, ordinaryInput(input), player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
-  if (magic && engine.bossDraw && !bench) {
+  if (magic && engine.bossDraw && (!bench || bench.combat)) {
     const combat = encounters.active;
     hint = magic.update(dt, input, player, camera, map, powers, folk, engine.plants) || hint;
+    bench?.combat?.observe(magic);
     if (magic.warped) camera.snap(player);
     if (encounters.hit) hurtSeen = 1;
     if (combat || encounters.active) sound.encounter(encounters, player, camera);
-    arcanaUI.update(spell, magic.cool[spell] || 0, magic.cool.guard, interval);
+    if (!bench) arcanaUI.update(spell, magic.cool[spell] || 0, magic.cool.guard, interval);
   }
   world.castKind = powers.active;
   world.castTap = powers.tapped;
   world.castCharge = powers.charge;
-  if (magic && !bench && (magic.pose >= 0 || magic.tap >= 0)) {
+  if (magic && (!bench || bench.combat) && (magic.pose >= 0 || magic.tap >= 0)) {
     world.castKind = magic.pose;
     world.castTap = magic.tap;
     world.castCharge = magic.charge;
@@ -62551,6 +63582,7 @@ function frame(t, interval) {
   rv[1] = rt.z;
   rv[2] = rt.r;
   rv[3] = touch.enabled || bench ? rt.kind : 0;
+  if (phoneSuite && (bench?.combat || bench?.script[bench.segIndex]?.hover >= 200)) rv[3] = 0;
   rv[4] = rt.dx;
   rv[5] = rt.dz;
   rv[6] = rt.arrow;
@@ -62805,7 +63837,11 @@ function frame(t, interval) {
   pageW[7] = performance.now() - tGov;
   if (bench && bench.running) {
     benchIdx[engine.frameNo & 63] = bench.record(interval, js, engine.megapixels(), events, t0, engine.sim.seeThrough, pageW);
-    if (stat.frames % 30 === 0) {
+    if (phoneSuite) {
+      phoneSuite.observe(bench, player, powers);
+      const label = phoneSuite.progress(bench);
+      if (label) shell.phoneProgress(label);
+    } else if (stat.frames % 30 === 0) {
       const e = bench.elapsed, d = bench.duration, mm = (t2) => `${Math.floor(t2 / 60)}:${String(Math.floor(t2 % 60)).padStart(2, "0")}`;
       shell.hint(`measuring ${mm(e)} of about ${mm(d)}`);
     }
@@ -62842,6 +63878,17 @@ var PART_NAMES = {
   treeShadows: "the trees' shadows"
 };
 async function startBenchmark(kind) {
+  if (kind !== "all") return runBenchmark(kind);
+  if (phoneSuite) return;
+  window.__benchReport = null;
+  phoneSuite = new PhoneSuite();
+  if (glMode) {
+    endPhoneSuite("The phone check needs WebGPU. Open the test in a WebGPU browser. WebGL2 exploration is still available.");
+    return;
+  }
+  await runBenchmark("flow", phoneSuite).catch(problem);
+}
+async function runBenchmark(kind, suite = null) {
   if (glMode) {
     shell.toast("The simulation benchmark requires WebGPU.", 4e3);
     return;
@@ -62849,10 +63896,59 @@ async function startBenchmark(kind) {
   if (kind === true) kind = "quick";
   else if (!kind) kind = "full";
   const quick = kind === "quick", costs = kind === "costs", flow = kind === "flow";
-  const where = params.get("benchplace") || params.get("place") || (kind === "check" || costs || flow ? "prairie" : "test");
-  await play(kind === "full" ? "test" : where);
+  const where = suite?.leg.place || params.get("benchplace") || params.get("place") || (kind === "check" || costs || flow ? "prairie" : "test");
+  if (suite) {
+    shell.phoneProgress(suite.title);
+    camera.pitch = 0.22;
+    camera.fly = player.flyBlend = 0;
+    camera._level = 0;
+    camera._d = camera.dist;
+    pilot2 = null;
+    stormSeen = 0;
+    world.whirls.fill(0);
+    scene.whirlOn.fill(0);
+    for (const [i, v] of devils.entries()) {
+      v.life = 0;
+      v.wait = i ? 16 : 5;
+    }
+    frameStart.fill(0);
+  }
+  if (suite?.leg.combat) {
+    if (!magic || !engine.bossDraw || !engine.arcanaDraw) {
+      suite.issue = "Combat unavailable on this device";
+      suite.done += suite.leg.script.reduce((t, s) => t + s.dur, 0);
+      suite.index++;
+      return runBenchmark("flow", suite);
+    }
+    powers.reset();
+    engine.endStorms();
+    engine.sim.reset();
+    engine.wake?.reset();
+    engine.flowers.clearGrown();
+    engine.resetSky();
+    await gpu.device.queue.onSubmittedWorkDone();
+    if (suite !== phoneSuite) return;
+    playing = true;
+    paused = false;
+    pacer.start(frame);
+  } else {
+    await play(kind === "full" ? "test" : where);
+    if (suite && suite !== phoneSuite) return;
+  }
   if (glMode) return;
   if (!playing) return;
+  if (suite) {
+    benchIdx.fill(-1);
+    frameStart.fill(0);
+    stat.total.clear();
+    stat.interval.clear();
+    stat.busy.clear();
+    stat.js.clear();
+    stat.frames = stat.late = 0;
+    stat.lastTotal = 20;
+    shell.loaded();
+    shell.inGame(true);
+  }
   touch.setEnabled(false);
   magic?.reset();
   arcanaUI?.enter(null);
@@ -62885,13 +63981,13 @@ async function startBenchmark(kind) {
       }
     }
   }
-  const names = engine.sim.stages.map((s) => s.name).filter((n) => n !== "probe");
+  const names2 = engine.sim.stages.map((s) => s.name).filter((n) => n !== "probe");
   engine.sim.peakCarried = engine.sim.peakDrawn = engine.sim.peakTufts = 0;
   if (engine.skyBudget) engine.skyBudget.peak = engine.skyBudget.level;
   const drawParts = ["terrain", "plants", "figure", "folk", "sky", "particles", "clouds"];
   const testLight = lightPower && params.get("benchlight") === "1" && !params.has("benchsword");
-  const script = flow ? flowScript(map.meta.id, lightPower, params.get("throws") === "1") : quick ? quickScript(+(params.get("benchsecs") || 12)) : kind === "check" ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id, { settle: costsSettle, light: testLight }) : testScript(+(params.get("benchsecs") || 600));
-  if (params.has("benchsword")) script.push(...swordSegment([player.x, player.z], camera.yaw));
+  const script = suite ? suite.leg.script : flow ? flowScript(map.meta.id, lightPower, params.get("throws") === "1") : quick ? quickScript(+(params.get("benchsecs") || 12)) : kind === "check" ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id, { settle: costsSettle, light: testLight }) : testScript(+(params.get("benchsecs") || 600));
+  if (!suite && params.has("benchsword")) script.push(...swordSegment([player.x, player.z], camera.yaw));
   const resKnob = governor.knob("resolution");
   let resKept = -1;
   bench = new Benchmark(script, {
@@ -62920,7 +64016,7 @@ async function startBenchmark(kind) {
         resKept = -1;
       }
     },
-    parts: [...names.map((n) => "sim: " + n), ...drawParts.map((n) => "draw: " + n)].slice(0, +(params.get("benchparts") || 99)),
+    parts: [...names2.map((n) => "sim: " + n), ...drawParts.map((n) => "draw: " + n)].slice(0, +(params.get("benchparts") || 99)),
     timerNames: engine.timer ? engine.timer.names : [],
     clockSlot: engine.timer ? engine.clockSlot : -1,
     unitSlot: engine.timer ? engine._tUnit : -1,
@@ -62957,6 +64053,16 @@ async function startBenchmark(kind) {
       powers.endStorms();
       engine.endStorms();
       player.place(x, map.solidAt(x, z), z, yaw);
+      const seg = bench.script[bench.segIndex];
+      if (seg.hover) {
+        player.takeOff();
+        player.vy = 0;
+        player.y += seg.hover;
+        player.altitude = seg.hover;
+        player.flyBlend = camera.fly = 1;
+        camera.pitch = seg.pitch;
+        camera._level = 0;
+      }
       camera.yaw = yaw;
       camera.snap(player);
       camera._fx = void 0;
@@ -63015,6 +64121,7 @@ async function startBenchmark(kind) {
       partNames: PART_NAMES
     })
   });
+  suite?.begin(bench);
   bench.driver.areaOf = benchArea;
   bench.driver.onCast = (power) => {
     if (power !== 5) {
@@ -63027,7 +64134,48 @@ async function startBenchmark(kind) {
   }
   bench.start();
 }
+function endPhoneSuite(issue = "") {
+  const suite = phoneSuite;
+  if (!suite) return;
+  playing = false;
+  pacer.stop();
+  if (bench && bench.n && suite.leg) suite.collect(bench);
+  const text = suite.report(issue);
+  phoneSuite = bench = pilot2 = null;
+  magic?.reset();
+  powers.reset();
+  touch.setEnabled(true);
+  sound.pause(true);
+  shell.loaded();
+  shell.hint("");
+  shell.phoneProgress("");
+  shell.leavePlay();
+  const partial = issue || suite.issue || suite.results.some((r) => r.partial);
+  shell.report(partial ? "Partial phone check" : "Phone check finished", text);
+  window.__benchReport = text;
+}
+async function nextPhoneLeg(suite) {
+  playing = false;
+  pacer.stop();
+  shell.hint("");
+  await gpu.device.queue.onSubmittedWorkDone();
+  await new Promise(requestAnimationFrame);
+  if (suite !== phoneSuite) return;
+  suite.collect(bench);
+  bench = null;
+  if (!suite.leg) {
+    endPhoneSuite();
+    return;
+  }
+  shell.inGame(false);
+  shell.loading(suite.title, 0.01, "Preparing the next test");
+  await runBenchmark("flow", suite);
+}
 function finishBenchmark() {
+  if (phoneSuite) {
+    nextPhoneLeg(phoneSuite).catch(problem);
+    return;
+  }
   const text = bench.report();
   bench = null;
   playing = false;
@@ -63044,6 +64192,11 @@ shell.onBenchmark = (kind) => {
   startBenchmark(kind);
 };
 shell.onMenu = (act2) => {
+  if (phoneSuite && (act2 === "quit" || act2 === "reset")) {
+    endPhoneSuite("Stopped during " + phoneSuite.title);
+    return;
+  }
+  if (phoneSuite && act2 === "pause" && bench?.running) bench.errors.push("Paused during " + bench.script[bench.segIndex].name);
   if (compatibility && act2 === "reset") {
     compatibility.reset();
     paused = false;
@@ -63143,5 +64296,5 @@ window.__game = { magic, encounters, arcanaUI, cloudPush, play: (id) => {
   return governor;
 }, scene, airPoint };
 shell.showStart(AVAILABLE);
-if (params.has("bench") && navigator.gpu && params.get("webgl") !== "1") startBenchmark(params.get("bench") || "full");
+if (params.get("bench") === "all" || params.has("bench") && navigator.gpu && params.get("webgl") !== "1") startBenchmark(params.get("bench") || "full");
 else if (params.has("place")) play(params.get("place"));
