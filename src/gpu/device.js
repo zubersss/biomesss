@@ -20,6 +20,11 @@ export async function initGPU(canvas, opt = {}) {
   }
   let adapter = null;
   try { adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); } catch (e) {}
+  if (!adapter) {
+    await new Promise(r => setTimeout(r, 350));
+    try { adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); } catch (e) {}
+    if (!adapter) try { adapter = await navigator.gpu.requestAdapter(); } catch (e) {}
+  }
   if (!adapter) throw new Problem('The graphics chip was not offered', 'The browser has WebGPU but did not hand over the graphics chip. Closing other tabs and reloading sometimes helps.');
   const info = adapter.info || {};
   // (?bare: a device with none of the optional features and only WebGPU's guaranteed limits, the least any phone may

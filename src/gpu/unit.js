@@ -27,6 +27,10 @@ const CODE = /* wgsl */`
 
 export class LoadUnit {
   constructor(device) { this.device = device; }
+  static prewarm(device) {
+    const lay = layout(device, 'load unit', [L.tex(0, 'c'), L.tex(1, 'c'), L.store(2, 'rgba16float'), L.store(3, 'rgba16float')]);
+    return computePipeline(device, 'load unit', [lay], CODE).catch(() => {});
+  }
   async load() {
     const d = this.device;
     this.tex = [0, 1, 2, 3].map(i => texture2D(d, 'load unit ' + i, N, N, 'rgba16float', USE.sim));
@@ -38,6 +42,7 @@ export class LoadUnit {
   }
   // Adds n units of load to the frame, as one compute pass.
   run(enc, n, desc) {
+    if (!this.pipeline) return;
     const pass = enc.beginComputePass(desc);
     pass.setPipeline(this.pipeline);
     for (let i = 0; i < n; i++) { pass.setBindGroup(0, this.groups[this.flip]); pass.dispatchWorkgroups(N / 8, N / 8); this.flip = 1 - this.flip; }

@@ -3273,7 +3273,53 @@ export class Plants {
     this.draws += draws; this.tris += n * 9; this.groveDraws = draws; this.groveCards = n;
   }
 
-  async load(map, hdrFormat, depthState) {
+  static prewarm(device, lFrame, hdrFormat, depthState, aaa = {}) {
+    const snowPine = aaa.pine;
+    const canopy = !!snowPine?.canopy;
+    const hasImp = !!aaa.hasImpostors;
+    const folMode = aaa.hasFoliage ? (aaa.folVer >= 3 ? 2 : 1) : 0;
+    const pixels = canopy || (hasImp && boughs) ? CANOPY_PX : hasImp ? FAR_PX_IMP : FAR_PX;
+    const pLay = layout(device, 'plants', [L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v'), L.tex(2, 'v'), L.tex(3, 'v'), L.tex(4, 'v'), L.samp(5, 'v'), L.tex(6, 'v'), L.tex(7, 'v'), L.tex(8, 'v'), L.tex(9, 'v'), L.tex(10, 'f', 'float', '2d-array'), L.tex(11, 'f', 'float', '2d-array'), L.samp(12, 'f'), L.tex(13, 'f', 'float', '2d-array'), L.tex(14, 'f', 'float', '2d-array'), L.samp(15, 'f')]);
+    const facts = FACTS_ON, cover = COVER_ON;
+    const pSolidSrc = plantsShader(pixels.lo, pixels.hi, 'solid', 0, facts);
+    const pCutoutSrc = plantsShader(pixels.lo, pixels.hi, 'cutout', folMode, facts, cover, snowPine);
+    const plantBufs = [
+      { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
+      facts ? { arrayStride: FACT_FLOATS * 4, stepMode: 'instance', attributes: [3, 4, 5, 6, 7, 8].map((l, k) => ({ shaderLocation: l, offset: k * 16, format: 'float32x4' })) }
+        : { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }] }];
+    const coverDepth = { ...depthState, depthWriteEnabled: false, depthCompare: 'equal' };
+    const darken = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
+    const groveLay = layout(device, 'far groves', [L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v'), L.tex(2, 'v'), L.tex(3, 'v'), L.samp(4, 'v')]);
+    const jobs = [
+      renderPipeline(device, 'plants solid', [lFrame, pLay], pSolidSrc, { buffers: plantBufs, targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' }).catch(() => {}),
+      renderPipeline(device, 'plants cutout', [lFrame, pLay], pCutoutSrc, { buffers: plantBufs, targets: [{ format: hdrFormat }], depth: cover ? coverDepth : depthState, cullMode: 'none' }).catch(() => {}),
+      renderPipeline(device, 'tree shadows', [lFrame, pLay], TREE_SHADOWS, {
+        buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
+        targets: [{ format: hdrFormat, blend: darken }], depth: { ...depthState, depthWriteEnabled: false }, cullMode: 'none', topology: 'triangle-strip' }).catch(() => {}),
+      renderPipeline(device, 'far groves', [lFrame, groveLay], GROVES, {
+        buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
+        targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' }).catch(() => {}),
+    ];
+    if (cover) jobs.push(renderPipeline(device, 'plants cover', [lFrame, pLay], pCutoutSrc, { buffers: plantBufs, targets: [{ format: hdrFormat, writeMask: 0 }], depth: depthState, cullMode: 'none', fs: 'fsCover', constants: { COVER_ONLY: true } }).catch(() => {}));
+    if (facts) {
+      const fFrameLay = layout(device, 'plant facts frame', [L.ubo(0, 'c')]);
+      const fLay = layout(device, 'plant facts', [L.tex(0, 'c', 'unfilterable-float'), L.tex(1, 'c'), L.tex(2, 'c'), L.tex(3, 'c'), L.tex(4, 'c'), L.samp(5, 'c'), L.tex(6, 'c'), L.tex(7, 'c'), L.tex(8, 'c'), L.tex(9, 'c'),
+        L.buf(10, 'c', true), L.buf(11, 'c', true), L.buf(12, 'c')]);
+      jobs.push(computePipeline(device, 'plant facts', [fFrameLay, fLay], PLANT_FACTS).catch(() => {}));
+    }
+    if (FAR_ON) {
+      const fit = !!(hasImp && aaa.impBounds);
+      const farLay = layout(device, 'trees from afar', [L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v'), L.tex(2, 'v'), L.tex(3, 'v'), L.tex(4, 'v'), L.samp(5, 'v'), L.tex(6, 'v'), L.tex(7, 'f', 'float', '2d-array'), L.tex(8, 'f', 'float', '2d-array'), L.samp(9, 'f'), ...(fit?[L.buf(10,'v',true)]:[])]);
+      const fSrc = hasImp ? treeFarShader(pixels.lo, pixels.hi, true, FARFLAT_ON, canopy, aaa.understorey, fit) : TREE_FAR;
+      jobs.push(renderPipeline(device, 'trees from afar', [lFrame, farLay], fSrc, {
+        buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
+        targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none', topology: 'triangle-strip' }).catch(() => {}));
+    }
+    return Promise.all(jobs);
+  }
+
+  async load(map, hdrFormat, depthState, opts = null) {
+    const deferWave2 = !!(opts && opts.deferWave2);
     const { device, sim, lFrame, sLin, paintTex } = this.engine;
     // the kind of tree whose crowns the ground paints from afar (the crown colour's w: 1 pines, 2 broad-leaved, 3 palms;
     // 0 where no trees grow is left as the engine set it)
@@ -3362,6 +3408,7 @@ export class Plants {
       facts ? { arrayStride: FACT_FLOATS * 4, stepMode: 'instance', attributes: [3, 4, 5, 6, 7, 8].map((l, k) => ({ shaderLocation: l, offset: k * 16, format: 'float32x4' })) }
         : { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }] }];
     this._solidRuns = new Int32Array(5 * 4096); this._nSolidRuns = 0; this._solidD = new Float64Array(4096); this._solidOrder = new Int32Array(4096);
+    let pFactsP = null;
     if (facts) {
       this.factFrameLayout = layout(device, 'plant facts frame', [L.ubo(0, 'c')]);
       this.factFrameGroup = bindGroup(device, 'plant facts frame', this.factFrameLayout, [this.engine.frameUBO]);
@@ -3371,31 +3418,11 @@ export class Plants {
       this._runTab = new Uint32Array((MAX_FACT_RUNS + 1) * 4); this._nFactRuns = 0; this._nFactRows = 0;
       this.runBuf = device.createBuffer({ label: 'plant fact runs', size: this._runTab.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
       this._factRoom(8192);
-      this.pFacts = await computePipeline(device, 'plant facts', [this.factFrameLayout, this.factLayout], PLANT_FACTS);
+      pFactsP = computePipeline(device, 'plant facts', [this.factFrameLayout, this.factLayout], PLANT_FACTS);
     }
-    // (with cover the leaf cards' own pipeline tests for equal depth and writes none; pCover writes it first)
     const coverDepth = { ...depthState, depthWriteEnabled: false, depthCompare: 'equal' };
-    [this.pSolid, this.pipeline, this.pCover, this.pCut] = await Promise.all([
-      renderPipeline(device, 'plants solid', [lFrame, this.layout], pSolidSrc, { buffers: plantBufs, targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' }),
-      renderPipeline(device, 'plants cutout', [lFrame, this.layout], pCutoutSrc, { buffers: plantBufs, targets: [{ format: hdrFormat }], depth: cover ? coverDepth : depthState, cullMode: 'none' }),
-      cover ? renderPipeline(device, 'plants cover', [lFrame, this.layout], pCutoutSrc, { buffers: plantBufs, targets: [{ format: hdrFormat, writeMask: 0 }], depth: depthState, cullMode: 'none', fs: 'fsCover', constants: { COVER_ONLY: true } }) : null,
-      renderPipeline(device, 'plants cut', [lFrame, this.layout], pCutSrc, {
-        buffers: [
-          { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
-          { arrayStride: PIECE * 4, stepMode: 'instance', attributes: [3, 4, 5, 6, 7].map((l, k) => ({ shaderLocation: l, offset: k * 16, format: 'float32x4' })) }],
-        targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' }),
-    ]);
-    this._cutRuns = new Int32Array(5 * 4096); this._nCutRuns = 0;
-    // (the trees' shadows: laid over the land after it is drawn, darkening it; they write no depth)
-    // (a shadow, and a far tree's card below, is four corners drawn as a strip: the two triangles it was as six corners,
-    // with the same diagonal, so the picture is the same to the bit (tools/tests/stills-exact.js) and a third fewer
-    // corners run shaders that read 20 to 27 textures each: 105 thousand trees' worth in the Jungle, build 1131)
     const darken = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
-    this.pShadow = await renderPipeline(device, 'tree shadows', [lFrame, this.layout], TREE_SHADOWS, {
-      buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
-      targets: [{ format: hdrFormat, blend: darken }], depth: { ...depthState, depthWriteEnabled: false }, cullMode: 'none', topology: 'triangle-strip' });
-    this._shadowRuns = new Int32Array(3 * 4096); this._nShadowRuns = 0;
-    // (the trees from afar: dedicated 8-texture bind group for Colab 8x8 Octahedral 3D Impostors + procedural fallback)
+    let pFarP = null;
     if (FAR_ON) {
       const impAlb = (aaa.impAlbTex || aaa.folAlbTex).view;
       const impNrm = (aaa.impNrmTex || aaa.folNrmTex).view;
@@ -3405,14 +3432,40 @@ export class Plants {
       for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.farGroups.push(bindGroup(device, `trees far ${k}.${c}`, this.farLayout,
         [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, sim.viewAt('E', c, k), impAlb, impNrm, this.engine.sFol, ...(fit?[aaa.impBounds]:[])]));
       const fSrc = hasImp ? treeFarShader(this._farLo, this._farHi, true, FARFLAT_ON, canopy, aaa.understorey, fit) : TREE_FAR;
-      this.pFar = await renderPipeline(device, 'trees from afar', [lFrame, this.farLayout], fSrc, {
+      pFarP = renderPipeline(device, 'trees from afar', [lFrame, this.farLayout], fSrc, {
         buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
         targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none', topology: 'triangle-strip' });
       this._farRuns = new Int32Array(3 * 4096); this._nFarRuns = 0;
     }
+    this._cutRuns = new Int32Array(5 * 4096); this._nCutRuns = 0;
+    this._shadowRuns = new Int32Array(3 * 4096); this._nShadowRuns = 0;
     this._loadCuts(pl);
-    await this.loadGroves(map, hdrFormat, depthState);
+    const pCutDesc = {
+      buffers: [
+        { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
+        { arrayStride: PIECE * 4, stepMode: 'instance', attributes: [3, 4, 5, 6, 7].map((l, k) => ({ shaderLocation: l, offset: k * 16, format: 'float32x4' })) }],
+      targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' };
+    this._cutWave2 = deferWave2 ? { device, lFrame, layout: this.layout, pCutSrc, pCutDesc } : null;
+    [this.pFacts, this.pSolid, this.pipeline, this.pCover, this.pCut, this.pShadow, this.pFar] = await Promise.all([
+      pFactsP,
+      renderPipeline(device, 'plants solid', [lFrame, this.layout], pSolidSrc, { buffers: plantBufs, targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' }),
+      renderPipeline(device, 'plants cutout', [lFrame, this.layout], pCutoutSrc, { buffers: plantBufs, targets: [{ format: hdrFormat }], depth: cover ? coverDepth : depthState, cullMode: 'none' }),
+      cover ? renderPipeline(device, 'plants cover', [lFrame, this.layout], pCutoutSrc, { buffers: plantBufs, targets: [{ format: hdrFormat, writeMask: 0 }], depth: depthState, cullMode: 'none', fs: 'fsCover', constants: { COVER_ONLY: true } }) : null,
+      deferWave2 ? Promise.resolve(null) : renderPipeline(device, 'plants cut', [lFrame, this.layout], pCutSrc, pCutDesc),
+      renderPipeline(device, 'tree shadows', [lFrame, this.layout], TREE_SHADOWS, {
+        buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
+        targets: [{ format: hdrFormat, blend: darken }], depth: { ...depthState, depthWriteEnabled: false }, cullMode: 'none', topology: 'triangle-strip' }),
+      pFarP,
+      this.loadGroves(map, hdrFormat, depthState),
+    ]);
     return true;
+  }
+  async loadWave2() {
+    const c = this._cutWave2;
+    if (!c || this._destroyed) return;
+    this._cutWave2 = null;
+    const p = await renderPipeline(c.device, 'plants cut', [c.lFrame, c.layout], c.pCutSrc, c.pCutDesc);
+    if (!this._destroyed) this.pCut = p;
   }
 
   // The window has moved: its plants are new (pl: as map.plants). The places are written again (into a bigger
@@ -3762,7 +3815,7 @@ export class Plants {
     c.draws += n; c.tris += trees * 2; this.shadowTrees = trees;
   }
 
-  destroy() { this.vb?.destroy(); this.ib?.destroy(); this.inst?.destroy(); this.groves?.inst.destroy(); this.groves?.ib.destroy(); this.cutBuf?.destroy(); this.factBuf?.destroy(); this.runBuf?.destroy(); }
+  destroy() { this._destroyed = true; this._cutWave2 = null; this.vb?.destroy(); this.ib?.destroy(); this.inst?.destroy(); this.groves?.inst.destroy(); this.groves?.ib.destroy(); this.cutBuf?.destroy(); this.factBuf?.destroy(); this.runBuf?.destroy(); }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Trees the Sword cut (see PLANTS_CUT). Made once at load: the size shadow (a copy of the places, where cut ones are

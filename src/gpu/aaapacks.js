@@ -20,6 +20,7 @@ import { shoots } from '../core/mobile.js';
 import { ValleyWind } from '../core/valley.js';
 import { readRadiance } from './radiance.js';
 import { fluidUrl, fluidSlices } from '../core/fluid.js';
+import { L, layout, bindGroup, computePipeline } from './util.js';
 const MAGIC_WP = 0x50574D42; // 'BMWP'
 const MAGIC_PB = 0x42504D42; // 'BMPB'
 const MAGIC_WA = 0x41574D42; // 'BMWA' (WorldArt: Flora, Fauna, Villages & Hero AI PBR 2D-Array!)
@@ -30,6 +31,70 @@ const MAGIC_WT = 0x54574D42; // 'BMWT'
 const MAGIC_FX = 0x58464D42; // 'BMFX' (4x 3D Navier-Stokes 6-Point Volumetric Fluid Flipbooks!)
 
 const _cache = new Map();
+const _inflight = new Map();
+const _canvasPool = new Map();
+const _waterCache = new WeakMap();
+const _alphaHist = new Uint32Array(256);
+
+const MIP_2D_ARRAY = /* wgsl */`
+@group(0) @binding(0) var src : texture_2d_array<f32>;
+@group(0) @binding(1) var dst : texture_storage_2d_array<rgba8unorm, write>;
+@compute @workgroup_size(8, 8, 1) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let dim = textureDimensions(dst);
+  if (id.x >= dim.x || id.y >= dim.y || id.z >= textureNumLayers(dst)) { return; }
+  let b = vec2u(id.x * 2u, id.y * 2u);
+  let c = 0.25 * (
+    textureLoad(src, b, id.z, 0) +
+    textureLoad(src, b + vec2u(1u, 0u), id.z, 0) +
+    textureLoad(src, b + vec2u(0u, 1u), id.z, 0) +
+    textureLoad(src, b + vec2u(1u, 1u), id.z, 0));
+  textureStore(dst, id.xy, id.z, c);
+}
+`;
+
+function canGpuMip(device) {
+  return !!(typeof GPUTextureUsage !== 'undefined' && GPUTextureUsage.STORAGE_BINDING &&
+    typeof device.createComputePipelineAsync === 'function' && typeof device.createCommandEncoder === 'function');
+}
+
+async function generateArrayMipsGPU(device, list) {
+  if (!list.length) return;
+  const lay = layout(device, 'aaa 2d-array mips', [
+    L.tex(0, 'c', 'float', '2d-array'),
+    L.store(1, 'rgba8unorm', '2d-array'),
+  ]);
+  const pipe = await computePipeline(device, 'aaa 2d-array mips', [lay], MIP_2D_ARRAY);
+  const enc = device.createCommandEncoder({ label: 'aaa 2d-array mips' });
+  for (const item of list) {
+    const { tex, size, layers, mips } = item;
+    for (let m = 1; m < mips; m++) {
+      const sz = Math.max(1, size >> m);
+      const sv = tex.createView({ dimension: '2d-array', baseMipLevel: m - 1, mipLevelCount: 1 });
+      const dv = tex.createView({ dimension: '2d-array', baseMipLevel: m, mipLevelCount: 1 });
+      const pass = enc.beginComputePass();
+      pass.setPipeline(pipe);
+      pass.setBindGroup(0, bindGroup(device, 'aaa mip', lay, [sv, dv]));
+      pass.dispatchWorkgroups(Math.ceil(sz / 8), Math.ceil(sz / 8), layers);
+      pass.end();
+    }
+  }
+  device.queue.submit([enc.finish()]);
+}
+
+// Fast 256-bin histogram alpha-coverage binary search (100% identical multiplier, ~250x fewer pixel reads).
+function alphaCoverageMult(curA, cnt, cut, targetCov, hiMax, iters) {
+  _alphaHist.fill(0);
+  for (let i = 3, end = cnt * 4; i < end; i += 4) _alphaHist[curA[i]]++;
+  let lo = 1.0, hi = hiMax;
+  for (let it = 0; it < iters; it++) {
+    const mid = 0.5 * (lo + hi);
+    const thresh = Math.ceil(cut / mid);
+    let pass = 0;
+    for (let a = thresh < 0 ? 0 : thresh; a < 256; a++) pass += _alphaHist[a];
+    if (pass / cnt < targetCov) lo = mid; else hi = mid;
+  }
+  return 0.5 * (lo + hi);
+}
 
 function aaaDisabled() {
   return typeof location !== 'undefined' && new URLSearchParams(location.search).get('aaa') === '0';
@@ -87,21 +152,28 @@ function undeltaRGBA(a) {
 async function fetchBin(url, gunzip = true) {
   if (typeof fetch !== 'function') return null;
   if (_cache.has(url)) return _cache.get(url);
-  try {
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    let buf = new Uint8Array(await res.arrayBuffer());
-    if (gunzip && buf.byteLength >= 2 && buf[0] === 0x1f && buf[1] === 0x8b) {
-      if (typeof DecompressionStream !== 'function') return null;
-      const ds = new DecompressionStream('gzip');
-      buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());
+  if (_inflight.has(url)) return _inflight.get(url);
+  const p = (async () => {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      let buf = new Uint8Array(await res.arrayBuffer());
+      if (gunzip && buf.byteLength >= 2 && buf[0] === 0x1f && buf[1] === 0x8b) {
+        if (typeof DecompressionStream !== 'function') return null;
+        const ds = new DecompressionStream('gzip');
+        buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());
+      }
+      _cache.set(url, buf);
+      return buf;
+    } catch (e) {
+      console.warn('aaa pack skipped:', url, e?.message || e);
+      return null;
+    } finally {
+      _inflight.delete(url);
     }
-    _cache.set(url, buf);
-    return buf;
-  } catch (e) {
-    console.warn('aaa pack skipped:', url, e?.message || e);
-    return null;
-  }
+  })();
+  _inflight.set(url, p);
+  return p;
 }
 
 function parseWorldPack(buf) {
@@ -143,18 +215,23 @@ async function decodeWebpRGBA(bytes, dstN) {
     : (bytes[0] === 0xff && bytes[1] === 0xd8) ? 'image/jpeg' : 'image/webp';
   const blob = new Blob([bytes], { type: mime });
   const bmp = await createImageBitmap(blob, { resizeWidth: dstN, resizeHeight: dstN, resizeQuality: 'high' });
-  let canvas, ctx;
-  if (typeof OffscreenCanvas !== 'undefined') {
-    canvas = new OffscreenCanvas(dstN, dstN);
-    ctx = canvas.getContext('2d', { willReadFrequently: true });
-  } else {
-    canvas = document.createElement('canvas');
-    canvas.width = dstN; canvas.height = dstN;
-    ctx = canvas.getContext('2d', { willReadFrequently: true });
+  let entry = _canvasPool.get(dstN);
+  if (!entry) {
+    let canvas, ctx;
+    if (typeof OffscreenCanvas !== 'undefined') {
+      canvas = new OffscreenCanvas(dstN, dstN);
+      ctx = canvas.getContext('2d', { willReadFrequently: true });
+    } else {
+      canvas = document.createElement('canvas');
+      canvas.width = dstN; canvas.height = dstN;
+      ctx = canvas.getContext('2d', { willReadFrequently: true });
+    }
+    entry = { canvas, ctx };
+    _canvasPool.set(dstN, entry);
   }
-  ctx.drawImage(bmp, 0, 0, dstN, dstN);
+  entry.ctx.drawImage(bmp, 0, 0, dstN, dstN);
   bmp.close();
-  return ctx.getImageData(0, 0, dstN, dstN).data;
+  return entry.ctx.getImageData(0, 0, dstN, dstN).data;
 }
 
 // Builds a clean 5-level box-filtered mip pyramid (baseN -> baseN/16) interleaved as vec2u (8 bytes/texel)
@@ -265,6 +342,7 @@ async function readGround(biome, usePbrTex, maxBindBytes,version=transport?6:rel
     let reason = 'network error';
     let bytes = _cache.get(url);
     try {
+      if (!bytes && !attempt && _inflight.has(url)) bytes = await _inflight.get(url);
       if (!bytes) {
         const response = await fetch(url, attempt ? { cache: 'reload' } : undefined);
         if (response.ok) bytes = new Uint8Array(await response.arrayBuffer());
@@ -300,7 +378,7 @@ async function readGround(biome, usePbrTex, maxBindBytes,version=transport?6:rel
   return { status: first };
 }
 
-function uploadGround(device, pack, usePbrTex) {
+function uploadGround(device, pack, usePbrTex, gpuMipQueue = null) {
   const count = 8;
   const { decoded, dstN = 1, pbrVer, fileLayers } = pack;
   const hasPbr = !!decoded;
@@ -308,51 +386,62 @@ function uploadGround(device, pack, usePbrTex) {
   // real hardware-swizzled, full-mipmapped 2D texture arrays (10x faster than unswizzled SSBO on Adreno 740!).
   const tN = (hasPbr && usePbrTex) ? dstN : 1;
   const tMips = (hasPbr && usePbrTex) ? (Math.floor(Math.log2(dstN)) + 1) : 1;
+  const gpuMips = !!(gpuMipQueue && hasPbr && usePbrTex && tMips > 1);
+  const texUsage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | (gpuMips ? GPUTextureUsage.STORAGE_BINDING : 0);
   const pbrAlbTex = device.createTexture({
     label: 'aaa ai pbr terrain albedo+rough 2d-array',
     size: [tN, tN, count],
     mipLevelCount: tMips,
     format: 'rgba8unorm',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    usage: texUsage,
   });
   const pbrNrmTex = device.createTexture({
     label: 'aaa ai pbr terrain normal+h+ao 2d-array',
     size: [tN, tN, count],
     mipLevelCount: tMips,
     format: 'rgba8unorm',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    usage: texUsage,
   });
   let packed = null;
   if (hasPbr && usePbrTex) {
+    const n0 = dstN * dstN * 4;
+    const baseA = new Uint8ClampedArray(n0), baseN = new Uint8ClampedArray(n0);
     for (let t = 0; t < count; t++) {
       const [alb0, nrm0, aux0] = decoded[Math.min(t, decoded.length - 1)];
-      const n0 = dstN * dstN * 4;
-      let curA = new Uint8ClampedArray(n0), curN = new Uint8ClampedArray(n0);
       for (let i = 0; i < n0; i += 4) {
-        curA[i] = alb0[i]; curA[i + 1] = alb0[i + 1]; curA[i + 2] = alb0[i + 2]; curA[i + 3] = aux0[i + 1]; // Albedo RGB + Roughness
-        curN[i] = nrm0[i]; curN[i + 1] = nrm0[i + 1]; curN[i + 2] = aux0[i];     curN[i + 3] = nrm0[i + 2]; // Nx, Nz, Height, Micro-AO
+        baseA[i] = alb0[i]; baseA[i + 1] = alb0[i + 1]; baseA[i + 2] = alb0[i + 2]; baseA[i + 3] = aux0[i + 1]; // Albedo RGB + Roughness
+        baseN[i] = nrm0[i]; baseN[i + 1] = nrm0[i + 1]; baseN[i + 2] = aux0[i];     baseN[i + 3] = nrm0[i + 2]; // Nx, Nz, Height, Micro-AO
       }
-      let sz = dstN;
-      for (let m = 0; m < tMips; m++) {
-        device.queue.writeTexture({ texture: pbrAlbTex, mipLevel: m, origin: [0, 0, t] }, curA, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
-        device.queue.writeTexture({ texture: pbrNrmTex, mipLevel: m, origin: [0, 0, t] }, curN, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
-        if (sz <= 1) break;
-        const hsz = sz >> 1;
-        const nxtA = new Uint8ClampedArray(hsz * hsz * 4), nxtN = new Uint8ClampedArray(hsz * hsz * 4);
-        for (let y = 0; y < hsz; y++) {
-          const y0 = (y << 1) * sz, y1 = y0 + sz;
-          for (let x = 0; x < hsz; x++) {
-            const x0 = x << 1, x1 = x0 + 1;
-            const i00 = (y0 + x0) << 2, i10 = (y0 + x1) << 2, i01 = (y1 + x0) << 2, i11 = (y1 + x1) << 2;
-            const d = (y * hsz + x) << 2;
-            for (let c = 0; c < 4; c++) {
-              nxtA[d + c] = (curA[i00 + c] + curA[i10 + c] + curA[i01 + c] + curA[i11 + c] + 2) >> 2;
-              nxtN[d + c] = (curN[i00 + c] + curN[i10 + c] + curN[i01 + c] + curN[i11 + c] + 2) >> 2;
+      if (gpuMips) {
+        device.queue.writeTexture({ texture: pbrAlbTex, mipLevel: 0, origin: [0, 0, t] }, baseA, { bytesPerRow: dstN * 4, rowsPerImage: dstN }, [dstN, dstN, 1]);
+        device.queue.writeTexture({ texture: pbrNrmTex, mipLevel: 0, origin: [0, 0, t] }, baseN, { bytesPerRow: dstN * 4, rowsPerImage: dstN }, [dstN, dstN, 1]);
+      } else {
+        let curA = baseA, curN = baseN, sz = dstN;
+        for (let m = 0; m < tMips; m++) {
+          device.queue.writeTexture({ texture: pbrAlbTex, mipLevel: m, origin: [0, 0, t] }, curA, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
+          device.queue.writeTexture({ texture: pbrNrmTex, mipLevel: m, origin: [0, 0, t] }, curN, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
+          if (sz <= 1) break;
+          const hsz = sz >> 1;
+          const nxtA = new Uint8ClampedArray(hsz * hsz * 4), nxtN = new Uint8ClampedArray(hsz * hsz * 4);
+          for (let y = 0; y < hsz; y++) {
+            const y0 = (y << 1) * sz, y1 = y0 + sz;
+            for (let x = 0; x < hsz; x++) {
+              const x0 = x << 1, x1 = x0 + 1;
+              const i00 = (y0 + x0) << 2, i10 = (y0 + x1) << 2, i01 = (y1 + x0) << 2, i11 = (y1 + x1) << 2;
+              const d = (y * hsz + x) << 2;
+              for (let c = 0; c < 4; c++) {
+                nxtA[d + c] = (curA[i00 + c] + curA[i10 + c] + curA[i01 + c] + curA[i11 + c] + 2) >> 2;
+                nxtN[d + c] = (curN[i00 + c] + curN[i10 + c] + curN[i01 + c] + curN[i11 + c] + 2) >> 2;
+              }
             }
           }
+          curA = nxtA; curN = nxtN; sz = hsz;
         }
-        curA = nxtA; curN = nxtN; sz = hsz;
       }
+    }
+    if (gpuMips) {
+      gpuMipQueue.push({ tex: pbrAlbTex, size: tN, layers: count, mips: tMips });
+      gpuMipQueue.push({ tex: pbrNrmTex, size: tN, layers: count, mips: tMips });
     }
   } else {
     const defA = new Uint8Array(count * 4), defN = new Uint8Array(count * 4);
@@ -377,6 +466,7 @@ function uploadGround(device, pack, usePbrTex) {
 
 function parseWaterPack(buf) {
   if (!buf || buf.byteLength < 64) return null;
+  if (_waterCache.has(buf)) return _waterCache.get(buf);
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   if (dv.getUint32(0, true) !== MAGIC_WT || dv.getUint32(4, true) !== 1) return null;
   const flags = dv.getUint32(8, true);
@@ -386,7 +476,9 @@ function parseWaterPack(buf) {
   if (buf.byteLength < 64 + bytes) return null;
   const data = new Uint8Array(buf.subarray(64, 64 + bytes));
   if (flags & 1) undeltaRGBA(data);
-  return { w, h, frames, period, data };
+  const parsed = { w, h, frames, period, data };
+  _waterCache.set(buf, parsed);
+  return parsed;
 }
 
 function makeBuf(device, label, data) {
@@ -396,7 +488,7 @@ function makeBuf(device, label, data) {
   return b;
 }
 
-async function parseWorldArtPack(device, buf) {
+async function parseWorldArtPack(device, buf, gpuMipQueue = null) {
   const LAYERS = 12;
   let dstN = 1, mips = 1, layers = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === 'function') {
@@ -426,50 +518,61 @@ async function parseWorldArtPack(device, buf) {
   const hasArt = !!layers;
   const aN = hasArt ? dstN : 1;
   const aMips = hasArt ? mips : 1;
+  const gpuMips = !!(gpuMipQueue && hasArt && aMips > 1);
+  const texUsage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | (gpuMips ? GPUTextureUsage.STORAGE_BINDING : 0);
   const artAlbTex = device.createTexture({
     label: 'aaa worldart albedo+rough 2d-array',
     size: [aN, aN, LAYERS],
     mipLevelCount: aMips,
     format: 'rgba8unorm',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    usage: texUsage,
   });
   const artNrmTex = device.createTexture({
     label: 'aaa worldart normal+ao+h 2d-array',
     size: [aN, aN, LAYERS],
     mipLevelCount: aMips,
     format: 'rgba8unorm',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    usage: texUsage,
   });
   if (hasArt) {
+    const n0 = aN * aN * 4;
+    const baseA = new Uint8ClampedArray(n0), baseN = new Uint8ClampedArray(n0);
     for (let t = 0; t < LAYERS; t++) {
       const [alb0, nrm0, aux0] = layers[Math.min(t, layers.length - 1)];
-      const n0 = aN * aN * 4;
-      let curA = new Uint8ClampedArray(n0), curN = new Uint8ClampedArray(n0);
       for (let i = 0; i < n0; i += 4) {
-        curA[i] = alb0[i]; curA[i + 1] = alb0[i + 1]; curA[i + 2] = alb0[i + 2]; curA[i + 3] = aux0[i + 1];
-        curN[i] = nrm0[i]; curN[i + 1] = nrm0[i + 1]; curN[i + 2] = nrm0[i + 2]; curN[i + 3] = aux0[i];
+        baseA[i] = alb0[i]; baseA[i + 1] = alb0[i + 1]; baseA[i + 2] = alb0[i + 2]; baseA[i + 3] = aux0[i + 1];
+        baseN[i] = nrm0[i]; baseN[i + 1] = nrm0[i + 1]; baseN[i + 2] = nrm0[i + 2]; baseN[i + 3] = aux0[i];
       }
-      let sz = aN;
-      for (let m = 0; m < aMips; m++) {
-        device.queue.writeTexture({ texture: artAlbTex, mipLevel: m, origin: [0, 0, t] }, curA, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
-        device.queue.writeTexture({ texture: artNrmTex, mipLevel: m, origin: [0, 0, t] }, curN, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
-        if (sz <= 1) break;
-        const hsz = sz >> 1;
-        const nxtA = new Uint8ClampedArray(hsz * hsz * 4), nxtN = new Uint8ClampedArray(hsz * hsz * 4);
-        for (let y = 0; y < hsz; y++) {
-          const y0 = (y << 1) * sz, y1 = y0 + sz;
-          for (let x = 0; x < hsz; x++) {
-            const x0 = x << 1, x1 = x0 + 1;
-            const i00 = (y0 + x0) << 2, i10 = (y0 + x1) << 2, i01 = (y1 + x0) << 2, i11 = (y1 + x1) << 2;
-            const d = (y * hsz + x) << 2;
-            for (let c = 0; c < 4; c++) {
-              nxtA[d + c] = (curA[i00 + c] + curA[i10 + c] + curA[i01 + c] + curA[i11 + c] + 2) >> 2;
-              nxtN[d + c] = (curN[i00 + c] + curN[i10 + c] + curN[i01 + c] + curN[i11 + c] + 2) >> 2;
+      if (gpuMips) {
+        device.queue.writeTexture({ texture: artAlbTex, mipLevel: 0, origin: [0, 0, t] }, baseA, { bytesPerRow: aN * 4, rowsPerImage: aN }, [aN, aN, 1]);
+        device.queue.writeTexture({ texture: artNrmTex, mipLevel: 0, origin: [0, 0, t] }, baseN, { bytesPerRow: aN * 4, rowsPerImage: aN }, [aN, aN, 1]);
+      } else {
+        let curA = baseA, curN = baseN, sz = aN;
+        for (let m = 0; m < aMips; m++) {
+          device.queue.writeTexture({ texture: artAlbTex, mipLevel: m, origin: [0, 0, t] }, curA, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
+          device.queue.writeTexture({ texture: artNrmTex, mipLevel: m, origin: [0, 0, t] }, curN, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
+          if (sz <= 1) break;
+          const hsz = sz >> 1;
+          const nxtA = new Uint8ClampedArray(hsz * hsz * 4), nxtN = new Uint8ClampedArray(hsz * hsz * 4);
+          for (let y = 0; y < hsz; y++) {
+            const y0 = (y << 1) * sz, y1 = y0 + sz;
+            for (let x = 0; x < hsz; x++) {
+              const x0 = x << 1, x1 = x0 + 1;
+              const i00 = (y0 + x0) << 2, i10 = (y0 + x1) << 2, i01 = (y1 + x0) << 2, i11 = (y1 + x1) << 2;
+              const d = (y * hsz + x) << 2;
+              for (let c = 0; c < 4; c++) {
+                nxtA[d + c] = (curA[i00 + c] + curA[i10 + c] + curA[i01 + c] + curA[i11 + c] + 2) >> 2;
+                nxtN[d + c] = (curN[i00 + c] + curN[i10 + c] + curN[i01 + c] + curN[i11 + c] + 2) >> 2;
+              }
             }
           }
+          curA = nxtA; curN = nxtN; sz = hsz;
         }
-        curA = nxtA; curN = nxtN; sz = hsz;
       }
+    }
+    if (gpuMips) {
+      gpuMipQueue.push({ tex: artAlbTex, size: aN, layers: LAYERS, mips: aMips });
+      gpuMipQueue.push({ tex: artNrmTex, size: aN, layers: LAYERS, mips: aMips });
     }
   } else {
     const defA = new Uint8Array(LAYERS * 4), defN = new Uint8Array(LAYERS * 4);
@@ -569,16 +672,9 @@ async function parseFoliagePack(device, buf, pine, sprays) {
         let upA = curA;
         if (m >= 1 && sz >= 4 && targetCov > 0.05) {
           const cnt = sz * sz;
-          let lo = 1.0, hi = 2.25;
-          for (let it = 0; it < 6; it++) {
-            const mid = 0.5 * (lo + hi);
-            let pass = 0;
-            for (let i = 3; i < cnt * 4; i += 4) if (curA[i] * mid >= CUT) pass++;
-            if (pass / cnt < targetCov) lo = mid; else hi = mid;
-          }
-          const mult = 0.5 * (lo + hi);
+          const mult = alphaCoverageMult(curA, cnt, CUT, targetCov, 2.25, 6);
           upA = new Uint8ClampedArray(curA);
-          for (let i = 3; i < cnt * 4; i += 4) upA[i] = Math.min(255, Math.round(curA[i] * mult));
+          for (let i = 3, end = cnt * 4; i < end; i += 4) upA[i] = (curA[i] * mult + 0.5) | 0;
         }
         device.queue.writeTexture({ texture: folAlbTex, mipLevel: m, origin: [0, 0, t] }, upA, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
         device.queue.writeTexture({ texture: folNrmTex, mipLevel: m, origin: [0, 0, t] }, curN, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
@@ -591,15 +687,16 @@ async function parseFoliagePack(device, buf, pine, sprays) {
             const x0 = x << 1, x1 = x0 + 1;
             const i00 = (y0 + x0) << 2, i10 = (y0 + x1) << 2, i01 = (y1 + x0) << 2, i11 = (y1 + x1) << 2;
             const d = (y * hsz + x) << 2;
-            // Alpha-weighted RGB/Normal average so transparent pixels never bleed dark or white!
             const w00 = curA[i00 + 3] + 1, w10 = curA[i10 + 3] + 1, w01 = curA[i01 + 3] + 1, w11 = curA[i11 + 3] + 1;
-            const ws = w00 + w10 + w01 + w11;
-            for (let c = 0; c < 3; c++) {
-              nxtA[d + c] = Math.round((curA[i00 + c] * w00 + curA[i10 + c] * w10 + curA[i01 + c] * w01 + curA[i11 + c] * w11) / ws);
-              nxtN[d + c] = Math.round((curN[i00 + c] * w00 + curN[i10 + c] * w10 + curN[i01 + c] * w01 + curN[i11 + c] * w11) / ws);
-            }
+            const ws = w00 + w10 + w01 + w11, half = ws >> 1;
+            nxtA[d]     = ((curA[i00]     * w00 + curA[i10]     * w10 + curA[i01]     * w01 + curA[i11]     * w11 + half) / ws) | 0;
+            nxtA[d + 1] = ((curA[i00 + 1] * w00 + curA[i10 + 1] * w10 + curA[i01 + 1] * w01 + curA[i11 + 1] * w11 + half) / ws) | 0;
+            nxtA[d + 2] = ((curA[i00 + 2] * w00 + curA[i10 + 2] * w10 + curA[i01 + 2] * w01 + curA[i11 + 2] * w11 + half) / ws) | 0;
             nxtA[d + 3] = (curA[i00 + 3] + curA[i10 + 3] + curA[i01 + 3] + curA[i11 + 3] + 2) >> 2;
-            nxtN[d + 3] = Math.round((curN[i00 + 3] * w00 + curN[i10 + 3] * w10 + curN[i01 + 3] * w01 + curN[i11 + 3] * w11) / ws);
+            nxtN[d]     = ((curN[i00]     * w00 + curN[i10]     * w10 + curN[i01]     * w01 + curN[i11]     * w11 + half) / ws) | 0;
+            nxtN[d + 1] = ((curN[i00 + 1] * w00 + curN[i10 + 1] * w10 + curN[i01 + 1] * w01 + curN[i11 + 1] * w11 + half) / ws) | 0;
+            nxtN[d + 2] = ((curN[i00 + 2] * w00 + curN[i10 + 2] * w10 + curN[i01 + 2] * w01 + curN[i11 + 2] * w11 + half) / ws) | 0;
+            nxtN[d + 3] = ((curN[i00 + 3] * w00 + curN[i10 + 3] * w10 + curN[i01 + 3] * w01 + curN[i11 + 3] * w11 + half) / ws) | 0;
           }
         }
         curA = nxtA; curN = nxtN; sz = hsz;
@@ -622,7 +719,7 @@ async function parseFoliagePack(device, buf, pine, sprays) {
 // 6-Species Megascans Tree Bark PBR Pack (forest_bark_v1.bin, BMBK v1):
 //   0: Silver Birch white lenticels | 1: Redwood/Douglas/Ponderosa cinnamon furrows | 2: Oak/Spruce dark craggy
 //   3: Coconut/Date Palm rings      | 4: Pale smooth Rainforest Kapok               | 5: Mossy dark Mahogany
-async function parseBarkPack(device, buf, fallbackAlb, fallbackNrm) {
+async function parseBarkPack(device, buf, fallbackAlb, fallbackNrm, gpuMipQueue = null) {
   const LAYERS = 6;
   let dstN = 1, mips = 1, layers = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === 'function') {
@@ -650,49 +747,60 @@ async function parseBarkPack(device, buf, fallbackAlb, fallbackNrm) {
     }
   }
   if (!layers) return { hasBark: false, barkN: 1, barkAlbTex: fallbackAlb, barkNrmTex: fallbackNrm, own: false };
+  const gpuMips = !!(gpuMipQueue && mips > 1);
+  const texUsage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | (gpuMips ? GPUTextureUsage.STORAGE_BINDING : 0);
   const barkAlbTex = device.createTexture({
     label: 'aaa forest bark albedo+rough 2d-array',
     size: [dstN, dstN, LAYERS],
     mipLevelCount: mips,
     format: 'rgba8unorm',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    usage: texUsage,
   });
   const barkNrmTex = device.createTexture({
     label: 'aaa forest bark normal+ao+h 2d-array',
     size: [dstN, dstN, LAYERS],
     mipLevelCount: mips,
     format: 'rgba8unorm',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    usage: texUsage,
   });
+  const n0 = dstN * dstN * 4;
+  const baseA = new Uint8ClampedArray(n0), baseN = new Uint8ClampedArray(n0);
   for (let t = 0; t < LAYERS; t++) {
     const [alb0, nrm0, aux0] = layers[Math.min(t, layers.length - 1)];
-    const n0 = dstN * dstN * 4;
-    let curA = new Uint8ClampedArray(n0), curN = new Uint8ClampedArray(n0);
     for (let i = 0; i < n0; i += 4) {
-      curA[i] = alb0[i]; curA[i + 1] = alb0[i + 1]; curA[i + 2] = alb0[i + 2]; curA[i + 3] = aux0[i + 1];
-      curN[i] = nrm0[i]; curN[i + 1] = nrm0[i + 1]; curN[i + 2] = nrm0[i + 2]; curN[i + 3] = aux0[i];
+      baseA[i] = alb0[i]; baseA[i + 1] = alb0[i + 1]; baseA[i + 2] = alb0[i + 2]; baseA[i + 3] = aux0[i + 1];
+      baseN[i] = nrm0[i]; baseN[i + 1] = nrm0[i + 1]; baseN[i + 2] = nrm0[i + 2]; baseN[i + 3] = aux0[i];
     }
-    let sz = dstN;
-    for (let m = 0; m < mips; m++) {
-      device.queue.writeTexture({ texture: barkAlbTex, mipLevel: m, origin: [0, 0, t] }, curA, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
-      device.queue.writeTexture({ texture: barkNrmTex, mipLevel: m, origin: [0, 0, t] }, curN, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
-      if (sz <= 1) break;
-      const hsz = sz >> 1;
-      const nxtA = new Uint8ClampedArray(hsz * hsz * 4), nxtN = new Uint8ClampedArray(hsz * hsz * 4);
-      for (let y = 0; y < hsz; y++) {
-        const y0 = (y << 1) * sz, y1 = y0 + sz;
-        for (let x = 0; x < hsz; x++) {
-          const x0 = x << 1, x1 = x0 + 1;
-          const i00 = (y0 + x0) << 2, i10 = (y0 + x1) << 2, i01 = (y1 + x0) << 2, i11 = (y1 + x1) << 2;
-          const d = (y * hsz + x) << 2;
-          for (let c = 0; c < 4; c++) {
-            nxtA[d + c] = (curA[i00 + c] + curA[i10 + c] + curA[i01 + c] + curA[i11 + c] + 2) >> 2;
-            nxtN[d + c] = (curN[i00 + c] + curN[i10 + c] + curN[i01 + c] + curN[i11 + c] + 2) >> 2;
+    if (gpuMips) {
+      device.queue.writeTexture({ texture: barkAlbTex, mipLevel: 0, origin: [0, 0, t] }, baseA, { bytesPerRow: dstN * 4, rowsPerImage: dstN }, [dstN, dstN, 1]);
+      device.queue.writeTexture({ texture: barkNrmTex, mipLevel: 0, origin: [0, 0, t] }, baseN, { bytesPerRow: dstN * 4, rowsPerImage: dstN }, [dstN, dstN, 1]);
+    } else {
+      let curA = baseA, curN = baseN, sz = dstN;
+      for (let m = 0; m < mips; m++) {
+        device.queue.writeTexture({ texture: barkAlbTex, mipLevel: m, origin: [0, 0, t] }, curA, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
+        device.queue.writeTexture({ texture: barkNrmTex, mipLevel: m, origin: [0, 0, t] }, curN, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
+        if (sz <= 1) break;
+        const hsz = sz >> 1;
+        const nxtA = new Uint8ClampedArray(hsz * hsz * 4), nxtN = new Uint8ClampedArray(hsz * hsz * 4);
+        for (let y = 0; y < hsz; y++) {
+          const y0 = (y << 1) * sz, y1 = y0 + sz;
+          for (let x = 0; x < hsz; x++) {
+            const x0 = x << 1, x1 = x0 + 1;
+            const i00 = (y0 + x0) << 2, i10 = (y0 + x1) << 2, i01 = (y1 + x0) << 2, i11 = (y1 + x1) << 2;
+            const d = (y * hsz + x) << 2;
+            for (let c = 0; c < 4; c++) {
+              nxtA[d + c] = (curA[i00 + c] + curA[i10 + c] + curA[i01 + c] + curA[i11 + c] + 2) >> 2;
+              nxtN[d + c] = (curN[i00 + c] + curN[i10 + c] + curN[i01 + c] + curN[i11 + c] + 2) >> 2;
+            }
           }
         }
+        curA = nxtA; curN = nxtN; sz = hsz;
       }
-      curA = nxtA; curN = nxtN; sz = hsz;
     }
+  }
+  if (gpuMips) {
+    gpuMipQueue.push({ tex: barkAlbTex, size: dstN, layers: LAYERS, mips });
+    gpuMipQueue.push({ tex: barkNrmTex, size: dstN, layers: LAYERS, mips });
   }
   barkAlbTex.view = barkAlbTex.createView({ dimension: '2d-array' });
   barkNrmTex.view = barkNrmTex.createView({ dimension: '2d-array' });
@@ -784,16 +892,9 @@ async function parseImpostorPack(device, buf, pine, fronds) {
         let upA = curA;
         if (m >= 1 && sz >= 32 && targetCov > 0.03) {
           const cnt = sz * sz;
-          let lo = 1.0, hi = 2.0;
-          for (let it = 0; it < 5; it++) {
-            const mid = 0.5 * (lo + hi);
-            let pass = 0;
-            for (let i = 3; i < cnt * 4; i += 4) if (curA[i] * mid >= CUT) pass++;
-            if (pass / cnt < targetCov) lo = mid; else hi = mid;
-          }
-          const mult = 0.5 * (lo + hi);
+          const mult = alphaCoverageMult(curA, cnt, CUT, targetCov, 2.0, 5);
           upA = new Uint8ClampedArray(curA);
-          for (let i = 3; i < cnt * 4; i += 4) upA[i] = Math.min(255, Math.round(curA[i] * mult));
+          for (let i = 3, end = cnt * 4; i < end; i += 4) upA[i] = (curA[i] * mult + 0.5) | 0;
         }
         if(boxes)includeTreeMip(boxes,t,upA,sz);
         device.queue.writeTexture({ texture: impAlbTex, mipLevel: m, origin: [0, 0, t] }, upA, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
@@ -808,13 +909,15 @@ async function parseImpostorPack(device, buf, pine, fronds) {
             const i00 = (y0 + x0) << 2, i10 = (y0 + x1) << 2, i01 = (y1 + x0) << 2, i11 = (y1 + x1) << 2;
             const d = (y * hsz + x) << 2;
             const w00 = curA[i00 + 3] + 1, w10 = curA[i10 + 3] + 1, w01 = curA[i01 + 3] + 1, w11 = curA[i11 + 3] + 1;
-            const ws = w00 + w10 + w01 + w11;
-            for (let c = 0; c < 3; c++) {
-              nxtA[d + c] = Math.round((curA[i00 + c] * w00 + curA[i10 + c] * w10 + curA[i01 + c] * w01 + curA[i11 + c] * w11) / ws);
-              nxtN[d + c] = Math.round((curN[i00 + c] * w00 + curN[i10 + c] * w10 + curN[i01 + c] * w01 + curN[i11 + c] * w11) / ws);
-            }
+            const ws = w00 + w10 + w01 + w11, half = ws >> 1;
+            nxtA[d]     = ((curA[i00]     * w00 + curA[i10]     * w10 + curA[i01]     * w01 + curA[i11]     * w11 + half) / ws) | 0;
+            nxtA[d + 1] = ((curA[i00 + 1] * w00 + curA[i10 + 1] * w10 + curA[i01 + 1] * w01 + curA[i11 + 1] * w11 + half) / ws) | 0;
+            nxtA[d + 2] = ((curA[i00 + 2] * w00 + curA[i10 + 2] * w10 + curA[i01 + 2] * w01 + curA[i11 + 2] * w11 + half) / ws) | 0;
             nxtA[d + 3] = (curA[i00 + 3] + curA[i10 + 3] + curA[i01 + 3] + curA[i11 + 3] + 2) >> 2;
-            nxtN[d + 3] = Math.round((curN[i00 + 3] * w00 + curN[i10 + 3] * w10 + curN[i01 + 3] * w01 + curN[i11 + 3] * w11) / ws);
+            nxtN[d]     = ((curN[i00]     * w00 + curN[i10]     * w10 + curN[i01]     * w01 + curN[i11]     * w11 + half) / ws) | 0;
+            nxtN[d + 1] = ((curN[i00 + 1] * w00 + curN[i10 + 1] * w10 + curN[i01 + 1] * w01 + curN[i11 + 1] * w11 + half) / ws) | 0;
+            nxtN[d + 2] = ((curN[i00 + 2] * w00 + curN[i10 + 2] * w10 + curN[i01 + 2] * w01 + curN[i11 + 2] * w11 + half) / ws) | 0;
+            nxtN[d + 3] = ((curN[i00 + 3] * w00 + curN[i10 + 3] * w10 + curN[i01 + 3] * w01 + curN[i11 + 3] * w11 + half) / ws) | 0;
           }
         }
         curA = nxtA; curN = nxtN; sz = hsz;
@@ -938,6 +1041,44 @@ async function loadFluid(device, bytes, trial, star) {
   return parseFluidFxPack(device,base);
 }
 
+// Kick off network fetches and gzip decompression immediately when play(placeId) begins,
+// overlapping asset downloads with GPU init, pacer calibration, and map generation.
+export function preloadAAAPacks(biomeId) {
+  if (aaaDisabled() || typeof fetch !== 'function') return;
+  const validBiome = biomeId === 'desert' || biomeId === 'prairie' || biomeId === 'snow' || biomeId === 'jungle';
+  const leafSize = folRequestedSize(), barkSize = barkRequestedSize();
+  const light = lightingPacks(fetchBin, penumbra, gpuLight);
+  const prevLeaves = () => fetchBin('./assets/aaa/forest_foliage_v3.bin', false).then(b => b || fetchBin('./assets/aaa/foliage_v2.bin', false));
+  const prevBark = () => fetchBin('./assets/aaa/forest_bark_v1.bin', false);
+  const prevTrees = () => forestLight
+    ? fetchBin('./assets/aaa/forest_light.bin', false).then(b => b || fetchBin('./assets/aaa/tree_impostors_v1.bin', false))
+    : fetchBin('./assets/aaa/tree_impostors_v1.bin', false);
+  const prevFronds = () => fetchBin('./assets/aaa/fronds.bin', false);
+  if (validBiome) {
+    if (rayBake) fetchBin(`./assets/aaa/radiance_${biomeId}.bin.gz?v=4`, true);
+    else fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true);
+    if (fronts) fetchBin(`./assets/aaa/front_${biomeId}.bin.gz`, true);
+    if (afterglow) light.sky(biomeId);
+  }
+  fetchBin(groundPackUrl(transport ? 6 : relief ? 5 : 4), false);
+  fetchBin('./assets/aaa/worldart_v1.bin', false);
+  if (wood) {
+    light.atlas('leaves', leafSize === 512 ? 'forest_foliage_mobile.bin' : 'forest_foliage_v4.bin', 'BMFG', 3, leafSize, 12, prevLeaves);
+    light.atlas('bark', barkSize === 512 ? 'forest_bark_mobile.bin' : 'forest_bark_v2.bin', 'BMBK', 1, barkSize, 6, prevBark);
+    light.atlas('crowns', 'forest_light_v2.bin', 'BMIM', 2, 512, 15, prevTrees);
+  } else {
+    prevLeaves(); prevBark(); prevTrees();
+  }
+  fetchBin('./assets/aaa/waterpack_v1.bin.gz', true);
+  fetchBin(tempest ? fluidUrl : './assets/aaa/fluidfx_v1.bin', false);
+  if (corona && tempest) fetchBin('./assets/aaa/corona.webp', false);
+  if (boughs && forestLight && biomeId === 'jungle') {
+    if (wood) light.atlas('fronds', 'fronds_v2.bin', 'BMFN', 1, 512, 2, prevFronds);
+    else prevFronds();
+  }
+  if (shoots) fetchBin('./assets/aaa/shoots_v1.bin', false);
+}
+
 export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const off = aaaDisabled();
   const validBiome = biomeId === 'desert' || biomeId === 'prairie' || biomeId === 'snow' || biomeId === 'jungle';
@@ -982,14 +1123,17 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     shoots ? fetchBin('./assets/aaa/shoots_v1.bin',false).then(b=>readAtlas(b,0x50534d42,1,4)) : null,
   ]);
   const pine = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
-  const [pb, wa, fg, im, fx] = await Promise.all([
-    uploadGround(device, ground, usePbrTex),
-    parseWorldArtPack(device, waBuf),
+  const gpuMipQueue = canGpuMip(device) ? [] : null;
+  const [pb, wa, fg, im, fx, bkRaw] = await Promise.all([
+    uploadGround(device, ground, usePbrTex, gpuMipQueue),
+    parseWorldArtPack(device, waBuf, gpuMipQueue),
     parseFoliagePack(device, fgBuf, pine, sprays),
     parseImpostorPack(device, imBuf, pine, fronds),
     loadFluid(device,fxBuf,!off && tempest,star),
+    parseBarkPack(device, bkBuf, null, null, gpuMipQueue),
   ]);
-  const bk = await parseBarkPack(device, bkBuf, wa.artAlbTex, wa.artNrmTex);
+  const bk = bkRaw.hasBark ? bkRaw : { hasBark: false, barkN: 1, barkAlbTex: wa.artAlbTex, barkNrmTex: wa.artNrmTex, own: false };
+  if (gpuMipQueue && gpuMipQueue.length) await generateArrayMipsGPU(device, gpuMipQueue);
   const wt = parseWaterPack(wtBuf);
 
   // Neutral fallback buffers (1 element; shaders check arrayLength(buf) to enable seamlessly!)

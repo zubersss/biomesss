@@ -160,6 +160,20 @@ const FAR_PASS = { label: 'far light' };
 export class FarLight {
   constructor(engine) { this.engine = engine; this.off = false; }
 
+  static prewarm(device) {
+    const uboE = { binding: 0, visibility: 4, buffer: { type: 'uniform' } };
+    const lStatic = layout(device, 'far light static', [uboE, L.tex(1, 'c', 'uint'), L.store(2, 'rgba8unorm')]);
+    const lSeed = layout(device, 'far light seed', [uboE, L.tex(1, 'c', 'uint'), L.store(2, 'rg32float')]);
+    const lMarch = layout(device, 'far light march', [uboE, L.tex(1, 'c', 'unfilterable-float'), L.store(2, 'rg32float')]);
+    const lPack = layout(device, 'far light pack', [uboE, L.tex(1, 'c', 'uint'), L.tex(2, 'c', 'unfilterable-float'), L.tex(3, 'c', 'unfilterable-float'), L.buf(4, 'c')]);
+    return Promise.all([
+      computePipeline(device, 'far light static', [lStatic], STATIC).catch(() => {}),
+      computePipeline(device, 'far light seed', [lSeed], SEED).catch(() => {}),
+      computePipeline(device, 'far light march', [lMarch], MARCH).catch(() => {}),
+      computePipeline(device, 'far light pack', [lPack], PACK).catch(() => {}),
+    ]);
+  }
+
   // world: map.world (or null); worldTex: the coarse world on the GPU
   async load(W, worldTex) {
     const device = this.device = this.engine.device;

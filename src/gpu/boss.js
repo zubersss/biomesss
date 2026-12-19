@@ -43,6 +43,7 @@ export class BossDraw {
   }
   prepare(encounters,cam,dt){
     this.visible=false;
+    if(!this.pipeline)return;
     const b=encounters?.boss;
     if(!b||!encounters.active)return;
     const h=b.height;
@@ -59,7 +60,7 @@ export class BossDraw {
     this.visible=true;
   }
   draw(pass,c){
-    if(!this.visible)return;
+    if(!this.visible||!this.pipeline)return;
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(1,this.group);
     pass.setVertexBuffer(0,this.mesh);

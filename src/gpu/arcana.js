@@ -176,6 +176,14 @@ export class ArcanaDraw {
     this.e=engine;this.chips=this.cells=this.stones=this.n=0;
     this.bodyOrder=new Uint16Array(MAX_STONES);
   }
+  static prewarm(device, lFrame, format, depth) {
+    const l = layout(device,'arcana',[L.ubo(0,'v'),L.tex(1,'f'),L.samp(2,'f')]);
+    const blend = {color:{srcFactor:'one',dstFactor:'one-minus-src-alpha'},alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha'}};
+    return Promise.all([
+      renderPipeline(device,'stone keep',[lFrame,l],BLOCK,{targets:[{format}],depth}).catch(() => {}),
+      renderPipeline(device,'spell seals',[lFrame,l],COMMON+seals(RUNS),{targets:[{format,blend}],depth:{...depth,depthWriteEnabled:false}}).catch(() => {}),
+    ]);
+  }
   async load(format,depth) {
     const d=this.e.device,l=layout(d,'arcana',[L.ubo(0,'v'),L.tex(1,'f'),L.samp(2,'f')]);
     this.currents=convection(d);
@@ -183,10 +191,12 @@ export class ArcanaDraw {
     this.ubo=uniformBuffer(d,'arcana',4*VECTORS);
     this.bg=bindGroup(d,'arcana',l,[this.ubo,this.currents.view,sampler]);
     const blend={color:{srcFactor:'one',dstFactor:'one-minus-src-alpha'},alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha'}};
-    this.block=await renderPipeline(d,'stone keep',[this.e.lFrame,l],BLOCK,{targets:[{format}],depth});
-    this.seal=await renderPipeline(d,'spell seals',[this.e.lFrame,l],COMMON+seals(RUNS),{targets:[{format,blend}],depth:{...depth,depthWriteEnabled:false}});
+    [this.block,this.seal]=await Promise.all([
+      renderPipeline(d,'stone keep',[this.e.lFrame,l],BLOCK,{targets:[{format}],depth}),
+      renderPipeline(d,'spell seals',[this.e.lFrame,l],COMMON+seals(RUNS),{targets:[{format,blend}],depth:{...depth,depthWriteEnabled:false}}),
+    ]);
   }
-  destroy(){this.ubo?.destroy();this.currents?.destroy();}
+  destroy(){this._destroyed=true;this.ubo?.destroy();this.currents?.destroy();}
   prepare(game,cam){
     this.chips=this.cells=this.stones=this.n=0;if(!game)return;
     const d=this.ubo.data;
@@ -267,6 +277,6 @@ export class ArcanaDraw {
     }
   }
   draw(pass,c){
-    if(this.n){pass.setPipeline(this.seal);pass.setBindGroup(1,this.bg);pass.draw(6,this.n);c.draws++;c.tris+=2*this.n;}
+    if(this.n&&this.seal){pass.setPipeline(this.seal);pass.setBindGroup(1,this.bg);pass.draw(6,this.n);c.draws++;c.tris+=2*this.n;}
   }
 }

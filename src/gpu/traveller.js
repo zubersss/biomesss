@@ -50,7 +50,22 @@ const vertexLayout = { arrayStride:32, attributes:[
 export class Traveller {
   constructor() { this.resources=[]; this.level=1; }
   own(resource) { this.resources.push(resource);return resource; }
-  async load(e, asset, depth) {
+  static prewarm(device, lFrame, hdrFormat, depth) {
+    if (!active) return Promise.resolve();
+    const group = layout(device,'traveller',[L.ubo(0,'vf'),L.tex(1,'f'),L.samp(2,'f'),L.tex(3,'f'),L.tex(4,'f'),L.samp(5,'f')]);
+    const additive = {srcFactor:'one',dstFactor:'one'};
+    return Promise.all([
+      renderPipeline(device,'traveller',[lFrame,group],TRAVELLER,{
+        buffers:[vertexLayout],targets:[{format:hdrFormat}],depth,cullMode:'none'
+      }).catch(() => {}),
+      renderPipeline(device,'traveller light',[lFrame,group],HAND_LIGHT,{
+        topology:'triangle-strip',targets:[{format:hdrFormat,blend:{color:additive,alpha:additive}}],
+        depth:{...depth,depthWriteEnabled:false}
+      }).catch(() => {}),
+    ]);
+  }
+  async load(e, asset, depth, opts = null) {
+    const deferWave2 = !!(opts && opts.deferWave2);
     const {device,sim}=e, {bytes,meta}=asset;
     this.motion=new TravellerMotion(meta,bytes,4096);
     this.clock=new Float32Array(1);
@@ -82,14 +97,27 @@ export class Traveller {
     for(let k=0;k<Sim.SCHEDULES;k++)for(let c=0;c<Sim.CYCLE;c++){
       this.groups.push(bindGroup(device,'traveller '+k+'.'+c,group,[this.ubo,sim.viewAt('Sh',c,k),e.sLin,maps[0],maps[1],e.sTri]));
     }
-    this.pipeline=await renderPipeline(device,'traveller',[e.lFrame,group],TRAVELLER,{
-      buffers:[vertexLayout],targets:[{format:e.hdrFormat}],depth,cullMode:'none'
-    });
     const additive={srcFactor:'one',dstFactor:'one'};
-    this.light=await renderPipeline(device,'traveller light',[e.lFrame,group],HAND_LIGHT,{
-      topology:'triangle-strip',targets:[{format:e.hdrFormat,blend:{color:additive,alpha:additive}}],
-      depth:{...depth,depthWriteEnabled:false}
+    this._lightArgs = deferWave2 ? { device, lFrame: e.lFrame, group, hdrFormat: e.hdrFormat, additive, depth } : null;
+    [this.pipeline,this.light]=await Promise.all([
+      renderPipeline(device,'traveller',[e.lFrame,group],TRAVELLER,{
+        buffers:[vertexLayout],targets:[{format:e.hdrFormat}],depth,cullMode:'none'
+      }),
+      deferWave2 ? Promise.resolve(null) : renderPipeline(device,'traveller light',[e.lFrame,group],HAND_LIGHT,{
+        topology:'triangle-strip',targets:[{format:e.hdrFormat,blend:{color:additive,alpha:additive}}],
+        depth:{...depth,depthWriteEnabled:false}
+      }),
+    ]);
+  }
+  async loadWave2() {
+    const a = this._lightArgs;
+    if (!a || this._destroyed) return;
+    this._lightArgs = null;
+    const p = await renderPipeline(a.device,'traveller light',[a.lFrame,a.group],HAND_LIGHT,{
+      topology:'triangle-strip',targets:[{format:a.hdrFormat,blend:{color:a.additive,alpha:a.additive}}],
+      depth:{...a.depth,depthWriteEnabled:false}
     });
+    if (!this._destroyed) this.light = p;
   }
   step(e,scene,fu) {
     const u=this.ubo.data, pl=scene.player, cam=scene.camera;
@@ -111,11 +139,12 @@ export class Traveller {
     pass.drawIndexed(m.count);c.draws++;c.tris+=m.count/3;
   }
   drawLight(pass,set,c) {
+    if (!this.light) return;
     const u=this.ubo.data;
     const n=u[23]>=.005?16:u[27]>.01?4:0;
     if(!n)return;
     pass.setPipeline(this.light);pass.setBindGroup(1,this.groups[set]);
     pass.draw(34,n);c.draws++;c.tris+=n*32;
   }
-  destroy() { for(const resource of this.resources)resource.destroy(); this.resources.length=0; }
+  destroy() { this._destroyed=true; this._lightArgs=null; for(const resource of this.resources)resource.destroy(); this.resources.length=0; }
 }

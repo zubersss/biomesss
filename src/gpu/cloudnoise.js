@@ -16,33 +16,44 @@ export const SHAPE_GRAD_GAIN = 16.0;
 export const LUT_U = 32, LUT_V = 64, LUT_W = 16, LUT_AMB_W = 8;
 export const LUT_ODS_MAX = 10.0, LUT_ODK_MAX = 14.0;
 
-function fromHalf(h) {
-  const s = (h & 0x8000) ? -1 : 1, e = (h >> 10) & 31, m = h & 1023;
-  if (e === 0) return s * Math.pow(2, -14) * (m / 1024);
-  if (e === 31) return m ? NaN : s * Infinity;
-  return s * Math.pow(2, e - 15) * (1 + m / 1024);
+let _halfTable = null;
+function halfTable() {
+  if (_halfTable) return _halfTable;
+  const t = new Float32Array(65536);
+  for (let i = 0; i < 65536; i++) {
+    const s = (i & 0x8000) ? -1 : 1, e = (i >> 10) & 31, m = i & 1023;
+    t[i] = e === 0 ? s * Math.pow(2, -14) * (m / 1024) : e === 31 ? (m ? NaN : s * Infinity) : s * Math.pow(2, e - 15) * (1 + m / 1024);
+  }
+  return (_halfTable = t);
 }
 // Trilinearly resamples a packed rgba16float 3D LUT (bytes: [W][V][U][4]) to a compact L1/L2 cache-friendly size
 // (e.g. 64x64x32 -> 32x64x16 = 256 KB; 64x64x16 -> 32x32x8 = 64 KB) with <0.2% error and full solar-peak sharpness.
 function resampleHalf3D(srcBytes, sU, sV, sW, dU, dV, dW) {
   if (sU === dU && sV === dV && sW === dW) return srcBytes;
+  const ht = halfTable();
   const src = new Uint16Array(srcBytes.buffer, srcBytes.byteOffset, srcBytes.byteLength >> 1);
   const dst = new Uint16Array(dU * dV * dW * 4);
   const clamp = (x, hi) => (x < 0 ? 0 : x > hi ? hi : x);
-  const at = (x, y, z, c) => fromHalf(src[((z * sV + y) * sU + x) * 4 + c]);
+  const sUV = sU * sV;
   for (let z = 0; z < dW; z++) {
-    const fz = ((z + 0.5) / dW) * sW - 0.5, z0 = clamp(Math.floor(fz), sW - 1), z1 = clamp(z0 + 1, sW - 1), tz = Math.max(0, Math.min(1, fz - z0));
+    const fz = ((z + 0.5) / dW) * sW - 0.5, z0 = clamp(Math.floor(fz), sW - 1), z1 = clamp(z0 + 1, sW - 1), tz = Math.max(0, Math.min(1, fz - z0)), itz = 1 - tz;
+    const oz0 = z0 * sUV, oz1 = z1 * sUV;
     for (let y = 0; y < dV; y++) {
-      const fy = ((y + 0.5) / dV) * sV - 0.5, y0 = clamp(Math.floor(fy), sV - 1), y1 = clamp(y0 + 1, sV - 1), ty = Math.max(0, Math.min(1, fy - y0));
+      const fy = ((y + 0.5) / dV) * sV - 0.5, y0 = clamp(Math.floor(fy), sV - 1), y1 = clamp(y0 + 1, sV - 1), ty = Math.max(0, Math.min(1, fy - y0)), ity = 1 - ty;
+      const oy0 = y0 * sU, oy1 = y1 * sU;
       for (let x = 0; x < dU; x++) {
-        const fx = ((x + 0.5) / dU) * sU - 0.5, x0 = clamp(Math.floor(fx), sU - 1), x1 = clamp(x0 + 1, sU - 1), tx = Math.max(0, Math.min(1, fx - x0));
-        const di = ((z * dV + y) * dU + x) * 4;
+        const fx = ((x + 0.5) / dU) * sU - 0.5, x0 = clamp(Math.floor(fx), sU - 1), x1 = clamp(x0 + 1, sU - 1), tx = Math.max(0, Math.min(1, fx - x0)), itx = 1 - tx;
+        const di = ((z * dV + y) * dU + x) << 2;
+        const p000 = (oz0 + oy0 + x0) << 2, p100 = (oz0 + oy0 + x1) << 2;
+        const p010 = (oz0 + oy1 + x0) << 2, p110 = (oz0 + oy1 + x1) << 2;
+        const p001 = (oz1 + oy0 + x0) << 2, p101 = (oz1 + oy0 + x1) << 2;
+        const p011 = (oz1 + oy1 + x0) << 2, p111 = (oz1 + oy1 + x1) << 2;
         for (let c = 0; c < 4; c++) {
-          const c00 = at(x0, y0, z0, c) * (1 - tx) + at(x1, y0, z0, c) * tx;
-          const c10 = at(x0, y1, z0, c) * (1 - tx) + at(x1, y1, z0, c) * tx;
-          const c01 = at(x0, y0, z1, c) * (1 - tx) + at(x1, y0, z1, c) * tx;
-          const c11 = at(x0, y1, z1, c) * (1 - tx) + at(x1, y1, z1, c) * tx;
-          const v = (c00 * (1 - ty) + c10 * ty) * (1 - tz) + (c01 * (1 - ty) + c11 * ty) * tz;
+          const c00 = ht[src[p000 + c]] * itx + ht[src[p100 + c]] * tx;
+          const c10 = ht[src[p010 + c]] * itx + ht[src[p110 + c]] * tx;
+          const c01 = ht[src[p001 + c]] * itx + ht[src[p101 + c]] * tx;
+          const c11 = ht[src[p011 + c]] * itx + ht[src[p111 + c]] * tx;
+          const v = (c00 * ity + c10 * ty) * itz + (c01 * ity + c11 * ty) * tz;
           dst[di + c] = toHalf(v);
         }
       }
@@ -232,6 +243,12 @@ const DOWN2 = /* wgsl */`
 
 const BLUE64 = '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';
 
+let _cloudPackPromise = null;
+export function preloadCloudPack() {
+  if (!_cloudPackPromise) _cloudPackPromise = loadCloudPack();
+  return _cloudPackPromise;
+}
+
 async function loadCloudPack() {
   if (typeof fetch !== 'function') return null;
   if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('cl_pack') === '0') return null;
@@ -279,7 +296,15 @@ async function loadCloudPack() {
         undelta(shapeData); undelta(detailData); undelta(weatherData);
         if (atlasData) undelta(atlasData);
       }
-      return { ver, flags, gradGain, hasV3, shapeN, detailN, weatherN, atlasX, atlasY, atlasZ, lutU, lutV, lutW, lutAmbW, shapeData, detailData, weatherData, atlasData, lutData, lutAmbData };
+      const lU = hasV3 ? Math.min(lutU, LUT_U) : lutU;
+      const lV = hasV3 ? Math.min(lutV, LUT_V) : lutV;
+      const lW = hasV3 ? Math.min(lutW, LUT_W) : lutW;
+      const lAU = hasV3 ? Math.min(lutU, 32) : lU;
+      const lAV = hasV3 ? Math.min(lutV, 32) : lV;
+      const lAW = hasV3 ? Math.min(lutAmbW, LUT_AMB_W) : lutAmbW;
+      const lutUpload = hasV3 ? resampleHalf3D(lutData, lutU, lutV, lutW, lU, lV, lW) : lutData;
+      const ambUpload = hasV3 ? resampleHalf3D(lutAmbData, lutU, lutV, lutAmbW, lAU, lAV, lAW) : null;
+      return { ver, flags, gradGain, hasV3, shapeN, detailN, weatherN, atlasX, atlasY, atlasZ, lutU, lutV, lutW, lutAmbW, shapeData, detailData, weatherData, atlasData, lutData, lutAmbData, lutUpload, ambUpload };
     } catch (e) {
       console.warn('cloud pack load skipped:', url, e?.message || e);
     }
@@ -290,7 +315,13 @@ async function loadCloudPack() {
 export async function makeCloudNoise(device) {
   const use = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST;
   const mips = n => Math.floor(Math.log2(n)) + 1;
-  const pack = await loadCloudPack();
+  const lDown = layout(device, 'cloud noise mips', [L.tex(0, 'c', 'float', '3d'), L.store(1, 'rgba8unorm', '3d')]);
+  const lDown2 = layout(device, 'cloud weather mips', [L.tex(0, 'c', 'float', '2d'), L.store(1, 'rgba8unorm', '2d')]);
+  const [pack, pDown, pDown2] = await Promise.all([
+    preloadCloudPack(),
+    computePipeline(device, 'cloud noise mips', [lDown], DOWN),
+    computePipeline(device, 'cloud weather mips', [lDown2], DOWN2),
+  ]);
   const sN = pack ? pack.shapeN : 64;
   const dN = pack ? pack.detailN : 32;
   const wN = pack ? pack.weatherN : 256;
@@ -316,11 +347,6 @@ export async function makeCloudNoise(device) {
   const scatterAmb = device.createTexture({ label: 'cloud scatter amb lut', size: [lAU, lAV, lAW], dimension: '3d', format: 'rgba16float',
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST });
 
-  const lDown = layout(device, 'cloud noise mips', [L.tex(0, 'c', 'float', '3d'), L.store(1, 'rgba8unorm', '3d')]);
-  const pDown = await computePipeline(device, 'cloud noise mips', [lDown], DOWN);
-  const lDown2 = layout(device, 'cloud weather mips', [L.tex(0, 'c', 'float', '2d'), L.store(1, 'rgba8unorm', '2d')]);
-  const pDown2 = await computePipeline(device, 'cloud weather mips', [lDown2], DOWN2);
-
   const enc = device.createCommandEncoder({ label: 'cloud noise' });
   const buildMips = (tex, n, is3) => {
     for (let m = 1; m < tex.mipLevelCount; m++) {
@@ -340,11 +366,9 @@ export async function makeCloudNoise(device) {
     device.queue.writeTexture({ texture: detail, mipLevel: 0 }, pack.detailData, { bytesPerRow: dN * 4, rowsPerImage: dN }, [dN, dN, dN]);
     device.queue.writeTexture({ texture: weather, mipLevel: 0 }, pack.weatherData, { bytesPerRow: wN * 4, rowsPerImage: wN }, [wN, wN]);
     if (pack.hasV3) {
-      const lutUpload = resampleHalf3D(pack.lutData, pack.lutU, pack.lutV, pack.lutW, lU, lV, lW);
-      const ambUpload = resampleHalf3D(pack.lutAmbData, pack.lutU, pack.lutV, pack.lutAmbW, lAU, lAV, lAW);
       device.queue.writeTexture({ texture: heroAtlas }, pack.atlasData, { bytesPerRow: aX * 4, rowsPerImage: aY }, [aX, aY, aZ]);
-      device.queue.writeTexture({ texture: scatterLut }, lutUpload, { bytesPerRow: lU * 8, rowsPerImage: lV }, [lU, lV, lW]);
-      device.queue.writeTexture({ texture: scatterAmb }, ambUpload, { bytesPerRow: lAU * 8, rowsPerImage: lAV }, [lAU, lAV, lAW]);
+      device.queue.writeTexture({ texture: scatterLut }, pack.lutUpload, { bytesPerRow: lU * 8, rowsPerImage: lV }, [lU, lV, lW]);
+      device.queue.writeTexture({ texture: scatterAmb }, pack.ambUpload, { bytesPerRow: lAU * 8, rowsPerImage: lAV }, [lAU, lAV, lAW]);
     } else {
       // Seamlessly split legacy v1/v2 single scatterLut into v3 chromatic (scatterLut, scatterAmb) at load time
       const legacy = device.createTexture({ label: 'cloud lut legacy', size: [lU, lV, lW], dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -396,8 +420,10 @@ export async function makeCloudNoise(device) {
   }
 
   device.queue.submit([enc.finish()]);
-  await device.queue.onSubmittedWorkDone();
-  for (const r of cleanup) r.destroy();
+  if (cleanup.length) {
+    await device.queue.onSubmittedWorkDone();
+    for (const r of cleanup) r.destroy();
+  }
 
   shape.view = shape.createView(); detail.view = detail.createView(); weather.view = weather.createView();
   heroAtlas.view = heroAtlas.createView(); scatterLut.view = scatterLut.createView(); scatterAmb.view = scatterAmb.createView();

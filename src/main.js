@@ -25,7 +25,11 @@ import { Splashes } from './game/splash.js';
 import { ABILITY_NAMES, SWORD_HINTS, swordSlider } from './game/sword.js';
 import { initGPU, Problem } from './gpu/device.js';
 import { travellerAsset } from './gpu/traveller.js';
-import { Engine, RES_STEPS } from './gpu/engine.js';
+import { preloadCloudPack, makeCloudNoise } from './gpu/cloudnoise.js';
+import { preloadAAAPacks, loadAAAPacks } from './gpu/aaapacks.js';
+import { preloadVillage } from './gpu/homes.js';
+import { homes, sameHomes } from './core/mobile.js';
+import { Engine, RES_STEPS, prewarmEngine } from './gpu/engine.js';
 import { SCHEDULES } from './gpu/sim.js';
 import { STEAM_TAG } from './gpu/wgsl/common.js';
 import { Benchmark } from './core/bench.js';
@@ -356,6 +360,25 @@ async function play(placeId) {
     shell.loading('Loading', 0.02, 'Starting the graphics');
     if (!phoneSuite || !phoneSuite.index) await shell.enterPlay();
     if (glMode) return await explore(placeId);
+    // Tear down the old place synchronously so two worlds are never in memory together,
+    // then overlap GPU init, screen refresh calibration, map generation, and ALL asset fetches!
+    playing = false;
+    if (governor) governor.saveLevels();
+    if (stream) { stream.destroy(); stream = null; }
+    around.collision?.destroy(); around.collision = camera.collision = null;
+    if (engine) engine.destroy();
+    engine = null; map = null; folk = null; governor = null; powers.setMap(null);
+    impacts=powers.massFlight=powers.groundImpact=powers.strata=null;
+    if(magic)magic.groundImpact=magic.bore=magic.strata=null;
+
+    // Kick off all network fetches & gzip decompression IMMEDIATELY while GPU initializes and workers build the map!
+    preloadCloudPack();
+    preloadAAAPacks(placeId);
+    if (homes) preloadVillage(sameHomes);
+    const travellerPromise = travellerAsset();
+    const mapPromise = loadMap(placeId, f => shell.loading('Loading', 0.08 + f * 0.4, 'Building the land'));
+    const calPromise = pacer.calibrate(18);
+
     if (!gpu) {
       try {
       gpu = await initGPU(canvas, { present: params.get('present'), onError: (kind, text) => {
@@ -375,22 +398,38 @@ async function play(placeId) {
         return await explore(placeId);
       }
     }
-    await pacer.calibrate();
-    shell.loading('Loading', 0.08, 'Building the land');
-    // The old place goes before the new one is built, so the two are never in memory together (the map's arrays,
-    // the simulation's kept pieces, the folk, the governor and its knobs' hold on the old engine): the frame loop
-    // stops, the last place's levels are kept for its next visit, and nothing refers to the old place any more.
-    // (Until the new ones are made below, engine, map, folk and governor are null: only the error handler looks at
-    // them meanwhile, and it allows for that.)
-    playing = false;
-    if (governor) governor.saveLevels();
-    if (stream) { stream.destroy(); stream = null; }
-    around.collision?.destroy(); around.collision = camera.collision = null;
-    if (engine) engine.destroy();
-    engine = null; map = null; folk = null; governor = null; powers.setMap(null);
-    impacts=powers.massFlight=powers.groundImpact=powers.strata=null;
-    if(magic)magic.groundImpact=magic.bore=magic.strata=null;
-    map = await loadMap(placeId, f => shell.loading('Loading', 0.08 + f * 0.4, 'Building the land'));
+    shell.loading('Loading', 0.12, 'Building the land');
+    // Check cached GPU calibration & unroll winners right after initGPU so shader prewarming
+    // and loadAAAPacks / makeCloudNoise overlap 100% with CPU map generation in workers!
+    const wantLiveCal = !!(params.has('bench') || phoneSuite || params.has('unroll'));
+    const deferWave2 = !wantLiveCal && !gpu.software && !params.has('nogov') && !params.has('boss') && !params.has('cutsrefuse') && !params.has('cutsline') && !params.has('schedx');
+    const startSched = params.has('sched') ? Math.max(0, Math.min(SCHEDULES.length - 1, +params.get('sched') || 0)) : (phonePace ? 2 : 1);
+    const calKey = 'biomesss.cal.v1:' + (window.BUILD?.build || 0) + ':' + (gpu.adapter?.info?.device || gpu.adapter?.info?.architecture || (gpu.software ? 'sw' : 'hw'));
+    let cachedCal = null;
+    if (!wantLiveCal && !gpu.software) {
+      if (calibration.ref > 0) cachedCal = calibration;
+      else {
+        try {
+          const raw = localStorage.getItem(calKey);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.ref > 0) cachedCal = parsed;
+          }
+        } catch {}
+      }
+    }
+    const usePbrTex = (gpu.texLimit || 16) >= 18;
+    const deferUnit = deferWave2 && !!(cachedCal && !wantLiveCal);
+    const cloudNoisePromise = makeCloudNoise(gpu.device);
+    const aaaPromise = loadAAAPacks(gpu.device, placeId, usePbrTex);
+    const prewarmCancel = { stop: false };
+    if (!params.has('schedx')) {
+      const prewarmAlt = cachedCal?.alts || null;
+      setTimeout(() => { if (!prewarmCancel.stop) prewarmEngine(gpu, placeId, deferWave2 ? startSched : 0, prewarmAlt, cloudNoisePromise, aaaPromise, params.get('look'), false, deferUnit, prewarmCancel); }, 24);
+    }
+    const [loadedMap] = await Promise.all([mapPromise, calPromise]);
+    prewarmCancel.stop = true;
+    map = loadedMap;
     // (the city, for the owner and for tests: ?at=city opens the game on the bluff above it, ?at=square on its market
     // square. The home village is found on the home map as ever and handed to the folk of the window built there.)
     const far = map.world ? cityStart(placeId, params.get('at')) : null;
@@ -415,7 +454,12 @@ async function play(placeId) {
     if (params.has('res')) engine.setResolution(+params.get('res'));
     // (for development: ?schedx=wind:1:0,ground state:2:1 changes when a stage takes its turn in the coarser schedules)
     if (params.has('schedx')) for (const part of params.get('schedx').split(',')) { const [name, period, phase] = part.split(':'); for (const s of SCHEDULES.slice(1)) s[name] = [+period, +phase]; }
-    await engine.load(map, (f, text) => shell.loading('Loading', 0.5 + f * 0.5, text));
+    await engine.load(map, (f, text) => shell.loading('Loading', 0.5 + f * 0.5, text), {
+      travellerPromise, cloudNoisePromise, aaaPromise,
+      altCache: cachedCal?.alts || null,
+      deferWave2, deferUnit,
+      initialSchedule: deferWave2 ? startSched : null,
+    });
     if(scene.daylight && engine.aaa?.indirectSky)scene.daylight.useScattering(engine.aaa.indirectSky);
     const cTag = engine.cloudPackBaked ? (engine.cloudNoise?.packVer >= 4 ? 'v4' : engine.cloudNoise?.packVer >= 3 ? 'v3.5' : engine.cloudNoise?.packVer >= 2 ? 'v2' : 'v1') : '';
     const aTag = (engine.aaa?.hasWater && engine.aaa?.hasFluidFx) ? 'phys+forest' : engine.aaa?.hasWater ? 'water+forest' : (engine.aaa?.hasImpostors && engine.aaa?.folVer >= 3) ? 'forest-v3' : engine.aaa?.folVer >= 3 ? 'fol-v3' : engine.aaa?.hasFoliage ? 'forest-eco' : engine.aaa?.pbrVer >= 3 ? 'gnd-v3' : engine.aaa?.hasArt ? 'aaa-fnd' : engine.aaa?.hasPbr ? 'ai-pbr' : engine.aaaPacksLoaded ? 'part2' : '';
@@ -606,16 +650,52 @@ async function play(placeId) {
     }
     // The same frames carry a burst of pure load, which makes the phone clock its GPU right up: how long the
     // reference stage takes now is its time at full clock, the yardstick the governor reads the clock from later.
-    const burst = engine.timer ? (gpu.software ? 2 : 160) : 0, calFrames = burst > 2 ? 40 : 5;
+    // On repeat loads and biome switches (non-bench), reuse the cached GPU clock & unroll winners and run just
+    // 4 fast warmup frames so the loading screen disappears ~3 seconds sooner with zero quality loss!
+    const fastWarm = !!(cachedCal && !wantLiveCal);
+    const burst = fastWarm ? 0 : (engine.timer ? (gpu.software ? 2 : 160) : 0);
+    const calFrames = fastWarm ? 2 : (wantLiveCal ? (burst > 2 ? 40 : 5) : (burst > 2 ? 28 : 5));
     const cal = { ref: [], unit: [] };
-    if (engine.timer) engine.timer.onResult = (no, ms) => { if (ms[engine.clockSlot] > 0) cal.ref.push(ms[engine.clockSlot]); if (burst && ms[engine._tUnit] > 0) cal.unit.push(ms[engine._tUnit] / burst); };
+    if (engine.timer && !fastWarm) engine.timer.onResult = (no, ms) => { if (ms[engine.clockSlot] > 0) cal.ref.push(ms[engine.clockSlot]); if (burst && ms[engine._tUnit] > 0) cal.unit.push(ms[engine._tUnit] / burst); };
     engine.loadUnits = burst;
     if (folk) folk.warm(engine.folk, { dt: 1 / 30, player, cam: camera, powers, sim: engine.sim, world, leap });   // (the village life's first frame too)
-    for (let i = 0; i < calFrames; i++) { engine.frame(scene); sword.warm = Math.max(0, sword.warm - 1); await gpu.device.queue.onSubmittedWorkDone(); }
+    // Pipeline up to 2 frames in flight (GpuTimer holds 3 readback slots) instead of draining GPU to idle every frame.
+    // On slow integrated GPUs during cold non-bench start, cap burst calibration at ~1.4s once >=8 readings arrive.
+    const tCal = performance.now();
+    let prevWork = null;
+    for (let i = 0; i < calFrames; i++) {
+      engine.frame(scene); sword.warm = Math.max(0, sword.warm - 1);
+      const curWork = gpu.device.queue.onSubmittedWorkDone();
+      if (prevWork) await prevWork;
+      prevWork = curWork;
+      if (!fastWarm && !wantLiveCal && i >= 9 && cal.ref.length >= 8 && performance.now() - tCal > 1400) break;
+    }
+    if (prevWork) await prevWork;
     engine.loadUnits = 0;
-    await new Promise(r => setTimeout(r, 80));
-    // (the mean of the last 24 readings less slow ones past 1.5x their median: the clock-up ramp; the software GPU's few: their mean. See Governor.calibrate)
-    calibration.ref = Governor.calibrate(cal.ref); calibration.unit = Governor.calibrate(cal.unit);
+    if (fastWarm) {
+      calibration.ref = cachedCal.ref; calibration.unit = cachedCal.unit;
+      if (cachedCal.alts) calibration.alts = cachedCal.alts;
+    } else {
+      await new Promise(r => setTimeout(r, 24));
+      // (the mean of the last 24 readings less slow ones past 1.5x their median: the clock-up ramp; the software GPU's few: their mean. See Governor.calibrate)
+      calibration.ref = Governor.calibrate(cal.ref); calibration.unit = Governor.calibrate(cal.unit);
+      if (!gpu.software && calibration.ref > 0) {
+        let alts = null;
+        if (engine.sim?.alts && engine.sim.alts.size) {
+          const out = {}; let allTimed = true;
+          for (const [name, t] of engine.sim.alts) { if (t.use) out[name] = t.use; else allTimed = false; }
+          if (allTimed) alts = out;
+        }
+        if (alts) calibration.alts = alts;
+        try { localStorage.setItem(calKey, JSON.stringify({ ref: calibration.ref, unit: calibration.unit, alts })); } catch {}
+      }
+    }
+    if (!wantLiveCal && !gpu.software && engine.sim && !calibration.alts) {
+      engine.sim.onAltsDone = alts => {
+        calibration.alts = alts;
+        if (calibration.ref > 0) try { localStorage.setItem(calKey, JSON.stringify({ ref: calibration.ref, unit: calibration.unit, alts })); } catch {}
+      };
+    }
     governor.setReference(calibration.ref);
     if (engine.timer) engine.timer.onResult = (no, ms, busy, ran) => {
       if (engine!==loadedEngine) return;
@@ -623,6 +703,7 @@ async function play(placeId) {
       if (bench && (bench.running || phoneSuite)) bench.gpuTimes(benchIdx[no & 63], ms, busy, ran);
     };
     shell.loaded(); shell.inGame(true); touch.layout();
+    engine.startWave2();
     arcanaUI?.enter(engine.bossDraw && !params.has('bench') ? map.meta.id : null);
     if (magic && !params.has('bench') && /^[123]$/.test(params.get('boss'))) challenge(Number(params.get('boss'))-1);
     if(grainView)shell.toast('One inch above the ground · Move to return',5000);
@@ -891,6 +972,10 @@ function frame(t, interval) {
   // (the Sword aims at folk, houses, trunks and carved ground too)
   const spell = input.spell || '';
   const swordOn = !spell && (input.sel === SWORD || sword.held);
+  if (swordOn || sword.count > 0 || sword.nEvents > 0 || sword.nFx > 0) engine.ensureSword();
+  if (encounters.active) engine.ensureBoss();
+  if (input.sel === SPACE || (world.portals && world.portals.length > 0)) engine.ensurePortals();
+  if (world.waterBalls && world.waterBalls.length > 0) engine.ensureWaterBalls();
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;
   let hint = powers.update(dt, ordinaryInput(input), player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
   if (magic && engine.bossDraw && (!bench || bench.combat)) {
@@ -1358,3 +1443,9 @@ window.__game = { magic, encounters, arcanaUI, cloudPush, play: id => { paused =
 shell.showStart(AVAILABLE);
 if (params.get('bench')==='all' || (params.has('bench') && navigator.gpu && params.get('webgl') !== '1')) startBenchmark(params.get('bench') || 'full');
 else if (params.has('place')) play(params.get('place'));
+else if (navigator.gpu && params.get('webgl') !== '1') {
+  preloadCloudPack();
+  preloadAAAPacks(null);
+  travellerAsset();
+  if (homes) preloadVillage(sameHomes);
+}

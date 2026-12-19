@@ -34,7 +34,7 @@ export class SwordFx {
   // Each frame before the main pass: what to draw, uploaded. sw: the Sword (or undefined), cam: the camera, player.
   prepare(sw, cam, player) {
     this.count = 0; this.bytes = 0; this.frameNo++;
-    if (!sw) { this.tipN = 0; return; }
+    if (!sw || !this.pipe || !this.buf) { this.tipN = 0; return; }
     const d = this.data, det = this.e.swordDetail | 0, src = sw.fx;
     let n = Math.min(sw.nFx | 0, MAX_FX), slots = 0;
     for (let i = 0; i < n * FX; i++) d[i] = src[i];
@@ -93,7 +93,7 @@ export class SwordFx {
 
   // In the main pass, after the streaks: one draw, only while there is something to draw.
   draw(pass, c) {
-    if (!this.count) return;
+    if (!this.count || !this.pipe) return;
     pass.setPipeline(this.pipe); pass.setBindGroup(1, this.bg); pass.draw(6 * SFX_SEG, this.count);
     if (c) { c.draws++; c.tris += this.count * SFX_SEG * 2; }
   }

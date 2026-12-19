@@ -63,7 +63,9 @@ export class Cuts {
     this.stats = { carveFrames: 0, rules: 0, tiles: 0, rects: 0, pieces: 0, rebuilt: 0 };
   }
 
-  async load(hdrFormat, depthState) {
+  async load(hdrFormat, depthState, opts = null) {
+    const gentle = !!(opts && opts.gentle);
+    const pause = (opts && opts.pause) || (ms => new Promise(r => setTimeout(r, ms)));
     const { device, sim } = this;
     // ---- the carve pass
     this.tilesBuf = device.createBuffer({ label: 'cut tiles', size: MAX_TILES * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -74,7 +76,7 @@ export class Cuts {
     const fmt = name => sim.fields[name].format;
     const lG = layout(device, 'cut ground', [...head, ...FIELDS_G.map((f, i) => L.store(12 + i, fmt(f)))]);
     const lS = layout(device, 'cut state', [...head, ...FIELDS_S.map((f, i) => L.store(12 + i, fmt(f)))]);
-    [this.pG, this.pS] = await Promise.all([computePipeline(device, 'cut ground', [lG], CUT_GROUND), computePipeline(device, 'cut state', [lS], CUT_STATE)]);
+    const pCarve = gentle ? null : Promise.all([computePipeline(device, 'cut ground', [lG], CUT_GROUND), computePipeline(device, 'cut state', [lS], CUT_STATE)]);
     // one bind group for each schedule and step of the cycle: the current copies read, the other copies written
     this.bgG = []; this.bgS = [];
     const other = (name, c, k) => { const f = sim.fields[name]; return f.tex[1 - f.curAt(c, k)].createView(); };
@@ -97,36 +99,24 @@ export class Cuts {
       [this.recBuf, this.pieceBuf, this.facesU, sim.viewAt('H', c, k), sim.viewAt('D', c, k), sim.viewAt('L', c, k), sim.viewAt('V', c, k),
         sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('E', c, k), sim.tGround.view]));
     const e = this.engine;
-    // (the loose layers, binding 5, are read by the vertex stage too: a narrow slot fills with the sand or snow on its
-    // lips. Until build 920 they were the fragment stage's only, and every lines' form was refused, on every GPU)
-    // (a phone's driver can refuse a pipeline every other GPU builds: build 763 on the owner's Adreno 740 failed on 'cut
-    // lids' with VK_ERROR_UNKNOWN. A refused face pipeline is left out, not fatal: the cuts still carve the ground. Which
-    // one, and whether its vertex or its fragment stage alone is refused, goes to engine.gpuNotes, shown to the player)
-    // (each group's shaders keep only their kinds' branch; struct Line's flags as u32 and the vertex stage's output a
-    // local: plainer for a phone's compiler, the same picture)
     const want = [];
     for (let g = 0; g < GROUPS.length; g++) for (const lid of [false, true]) {
       want.push({ g, lid, name: (lid ? 'cut lids ' : 'cut faces ') + GROUPS[g], targets: lid ? [{ format: hdrFormat, writeMask: 0 }] : [{ format: hdrFormat }] });
     }
-    // (?cutsrefuse=L, S or CA: that group's pipelines are made to fail; L0..L3: that one form of the lines'; to test the
-    // refusal paths and their notes. ?cutsline=N: the lines start from form N, for pictures of each form)
     const prm = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
     const refuse = prm.get('cutsrefuse'), line0 = Math.max(0, Math.min(3, +(prm.get('cutsline') || 0)));
-    // (a forced refusal rejects as a driver's does, after the shader is made: not a broken shader, which the device
-    // reports as an error of the game)
-    const build = (w, opts) => (refuse === GROUPS[w.g] || (opts.line !== undefined && refuse === 'L' + opts.line))
+    const build = (w, o) => (refuse === GROUPS[w.g] || (o.line !== undefined && refuse === 'L' + o.line))
       ? Promise.reject(new Error('refused for the test (?cutsrefuse)'))
-      : renderPipeline(device, w.name, [e.lFrame, lF], facesCode(w.lid, opts), { targets: w.targets, depth: depthState, cullMode: 'back' });
+      : renderPipeline(device, w.name, [e.lFrame, lF], facesCode(w.lid, o), { targets: w.targets, depth: depthState, cullMode: 'back' });
     this.pColor = GROUPS.map(() => null); this.pLid = GROUPS.map(() => null); this.lineForm = [-1, -1];
     const refused = [], lineNotes = [];
-    await Promise.all(want.map(async w => {
+    const buildOne = async w => {
       const put = p => { (w.lid ? this.pLid : this.pColor)[w.g] = p; };
       if (GROUPS[w.g] !== 'L') {
         try { put(await build(w, { kinds: GROUPS[w.g], u32: true, local: true })); }
         catch (err) { refused.push(w.name + ' (' + String(err && err.message || err).split('\n')[0].slice(0, 70) + ')'); }
         return;
       }
-      // the lines: a chain of plainer forms, the first that builds kept (a phone refused L0's vertex stage: build 808)
       let tried = '';
       for (let f = line0; f <= 3; f++) {
         try { put(await build(w, { kinds: 'L', u32: true, local: true, line: f })); tried += ` L${f}+`; this.lineForm[w.lid ? 1 : 0] = f; break; }
@@ -134,7 +124,22 @@ export class Cuts {
       }
       if (tried !== ' L0+') lineNotes[w.lid ? 1 : 0] = (w.lid ? 'lids:' : 'lines faces:') + tried;
       if (this.lineForm[w.lid ? 1 : 0] < 0) refused.push(w.name + ' (no form built)');
-    }));
+    };
+    let pG, pS;
+    if (gentle) {
+      [pG, pS] = await Promise.all([computePipeline(device, 'cut ground', [lG], CUT_GROUND), computePipeline(device, 'cut state', [lS], CUT_STATE)]);
+      if (this.engine._destroyed) return;
+      for (let i = 0; i < want.length; i += 2) {
+        await pause(50);
+        if (this.engine._destroyed) return;
+        await Promise.all(want.slice(i, i + 2).map(buildOne));
+        if (this.engine._destroyed) return;
+      }
+    } else {
+      const [[gPipe, sPipe]] = await Promise.all([pCarve, ...want.map(buildOne)]);
+      pG = gPipe; pS = sPipe;
+    }
+    this.pG = pG; this.pS = pS;
     // (a plainer form that built draws the same lines: the player is not told of it, only the console and the Costs
     // report are (engine.gpuQuiet); the owner's S23 builds L1 for both and saw a warning at every start, build 950)
     if (lineNotes.length && !(line0 > 0 && !refuse)) {
@@ -180,6 +185,7 @@ export class Cuts {
 
   // ---- the carve pass: right after sim.step, into the same encoder (engine.frame)
   encode(enc, sw) {
+    if (!this.pG || !this.pS || !this.tilesBuf) return false;
     const sim = this.sim;
     if (sw) {
       this.sim.keepClock = sw.clock;          // (kept pieces are stamped with it: see sim._save, _rebake)
@@ -509,7 +515,7 @@ export class Cuts {
   // the records changed. w, h: the picture's size.
   prepare(cam, sw, w, h) {
     this.count = 0;
-    if (this.engine.parts.sword === false || !sw) return;
+    if (!this.facesU || !this.pColor || this.engine.parts.sword === false || !sw) return;
     const fu = this.facesU.data, det = this.engine.swordDetail || 0;
     if (sw.warm > 0) {
       // one piece far away that discards every pixel (the faces' pipelines are used once while loading)
@@ -551,7 +557,7 @@ export class Cuts {
   }
 
   draw(mp, c) {
-    if (!this.count) return;
+    if (!this.count || !this.pColor) return;
     const sim = this.sim, bg = this.bgF[sim.schedule * Sim.CYCLE + sim.phase];
     for (let g = 0; g < GROUPS.length; g++) {
       const n = this.groupCount[g]; if (!n) continue;

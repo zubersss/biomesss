@@ -31,7 +31,8 @@ export class PortalView {
     this._eye = new Float32Array(3);
     this.noSlant = typeof location !== 'undefined' && new URLSearchParams(location.search).has('noslant');      // (tests)
   }
-  async load(map, W, heights) {
+  async load(map, W, heights, opts = null) {
+    const deferWave2 = !!(opts && opts.deferWave2);
     const e = this.e, device = e.device;
     this.texW = e.halfW; this.texH = e.halfH;
     this.color = texture2D(device, 'portal view', this.texW, this.texH, e.hdrFormat, USE.target);
@@ -42,19 +43,27 @@ export class PortalView {
     this.lod.yMin = e.lod.yMin; this.lod.yMax = e.lod.yMax; this.lod.use3d = e.lod.use3d;
     this.lod.setHeights(map, W, heights[0], heights[1]);
     this.instVB = device.createBuffer({ label: 'portal terrain instances', size: this.lod.inst.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
-    this.pSky = await renderPipeline(device, 'portal sky', [e.lFrame], PORTAL_SKY, {
-      targets: [{ format: e.hdrFormat }], depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' } });
     // the doorways in the main picture
     this.ovalUBO = uniformBuffer(device, 'portal oval', 8);
     this.lOval = layout(device, 'portal oval', [L.tex(0, 'f'), L.samp(1, 'f'), L.ubo(2, 'vf')]);
     this.bgOval = bindGroup(device, 'portal oval', this.lOval, [this.color.view, e.sLin, this.ovalUBO]);
-    this.pOval = await renderPipeline(device, 'portal oval', [e.lFrame, this.lOval], PORTAL_OVAL, {
-      targets: [{ format: e.hdrFormat }], depth: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' } });
     this._pass = { label: 'portal view', colorAttachments: [{ view: this.color.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
       depthStencilAttachment: { view: this.depth.view, depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 0 } };
+    if (!deferWave2) await this.loadWave2();
+  }
+  async loadWave2() {
+    if (this._destroyed || (this.pSky && this.pOval)) return;
+    const e = this.e, device = e.device;
+    const [pSky, pOval] = await Promise.all([
+      renderPipeline(device, 'portal sky', [e.lFrame], PORTAL_SKY, {
+        targets: [{ format: e.hdrFormat }], depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' } }),
+      renderPipeline(device, 'portal oval', [e.lFrame, this.lOval], PORTAL_OVAL, {
+        targets: [{ format: e.hdrFormat }], depth: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' } }),
+    ]);
+    if (!this._destroyed) { this.pSky = pSky; this.pOval = pOval; }
   }
   setWindow(size, x0, z0) { this.lod.setWindow(size, x0, z0); }
-  destroy() { for (const b of [this.color, this.depth, this.ubo, this.ovalUBO, this.instVB]) b?.destroy(); }
+  destroy() { this._destroyed = true; for (const b of [this.color, this.depth, this.ubo, this.ovalUBO, this.instVB]) b?.destroy(); }
 
   // Decides what this frame draws, and prepares it. pt: the powers' portals (12 floats; see game/powers.js), u: this
   // frame's uniforms (already written), cam: the main camera, w, h: the picture's size.
@@ -62,7 +71,7 @@ export class PortalView {
     const e = this.e, ov = this.ovalUBO.data;
     this.drawn = false; this.seen = false; this.which = -1;
     ov[6] = -1; ov[7] = 0;
-    if (!pt || pt[3] <= 0) { e.device.queue.writeBuffer(this.ovalUBO, 0, ov); return false; }
+    if (!pt || pt[3] <= 0 || !this.pSky || !this.pOval) { e.device.queue.writeBuffer(this.ovalUBO, 0, ov); return false; }
     if (pt[7] >= 1 && pt[3] > 0.5 && e.parts.terrain !== false) {
       // the doorway to look through: the one whose front faces the eye and fills more of the picture
       let best = -1, bestA = 0;
@@ -171,6 +180,7 @@ export class PortalView {
   }
   // The doorways in the main picture (first in it: see wgsl/portal.js).
   drawOvals(mp, c) {
+    if (!this.pOval) return;
     mp.setPipeline(this.pOval); mp.setBindGroup(1, this.bgOval); mp.draw(OVAL_SEG * 3, 2); c.draws++; c.tris += OVAL_SEG * 2;
   }
 }

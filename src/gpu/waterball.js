@@ -118,7 +118,7 @@ export class WaterBallView {
     this.count = n;
   }
   draw(pass, c) {
-    if (!this.count) return;
+    if (!this.count || !this.pipe) return;
     pass.setPipeline(this.pipe); pass.setBindGroup(1, this.bg); pass.draw(6 * LAT * LON, this.count);
     if (c) { c.draws++; c.tris += this.count * LAT * LON * 2; }
   }

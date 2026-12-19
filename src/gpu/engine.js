@@ -2,7 +2,7 @@
 // Resources are created during load. Only a surface resize replaces the picture targets.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
 import { powderDraw, POWDER_DRAW_BINDING } from './wgsl/powder.js';
-import { RESIDENT, drawPowder } from './powder-clock.js';
+import { RESIDENT, BANK_DRAW_CAP, drawPowder } from './powder-clock.js';
 import { PARTICLE_STRUCT as GRAIN_STRUCT } from './wgsl/sim.js';
 import { particleDriverError, grainPipeline } from './particle-pipeline.js';
 import { readbackPresent } from './device.js';
@@ -135,6 +135,104 @@ function seamUV(M, s, o) {
 const MARK = { k: 1.6, margin: 40, least: 70, most: 7500 };
 const markReach = r => Math.min(MARK.most, Math.max(MARK.least, MARK.k * r + MARK.margin));
 
+// Pre-compiles heavy map-independent Wave-1 shaders into util.js's per-device cache while map workers
+// are still building the terrain, paced across animation frames so the WebGPU wire buffer never blocks
+// main-thread UI painting, WebP decoding, or IndexedDB map reads.
+export async function prewarmEngine(gpu, placeId, initialSchedule = 2, altCache = null, cloudNoiseP = null, aaaP = null, look = null, deferAlt = false, deferUnit = false, cancel = null) {
+  const { device } = gpu;
+  const stopped = () => !!(cancel && cancel.stop) || gpu.lost;
+  const tick = () => new Promise(r => setTimeout(r, 12));
+  const hdrFormat = gpu.features.has('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float';
+  const usePbrTex = (gpu.texLimit || 16) >= 18;
+  const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
+  const lFrame = layout(device, 'frame', [L.ubo(0, 'vf'), L.tex(1, 'vf', 'float', '2d-array'), L.samp(2, 'vf')]);
+  const lEdit = layout(device, 'cloud marks', [L.tex(0, 'f', 'unfilterable-float'), L.ubo(1, 'f')]);
+  const lResolve = layout(device, 'cloud history', [L.tex(0, 'f', 'float', '2d-array'), L.ubo(1, 'f')]);
+  const lMarchSub = layout(device, 'cloud march sub', [L.ubo(0, 'vf')]);
+  const lVol = layout(device, 'cloud body march', [L.tex(0, 'vf', 'float', '3d'), L.tex(1, 'f'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'f', 'float', '3d'), L.tex(8, 'f', 'float', '3d'), L.tex(9, 'f', 'float', '3d'), L.tex(10, 'f'), L.tex(11, 'f')]);
+  const lShaft = layout(device, 'glow and sun beams', [L.ubo(0, 'c'), L.tex(1, 'c'), L.samp(2, 'c'), L.store(3, 'rgba16float')]);
+  const lPost = layout(device, 'post', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'f'), L.tex(3, 'f'), L.tex(4, 'f'), L.tex(5, 'f', 'float', '3d')]);
+  const f16 = { format: 'rgba16float' }, none = { format: 'rgba16float', writeMask: 0 };
+  const alphaBlend = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
+  const jobs = [];
+  const kick = p => { if (p) jobs.push(p); };
+  const stages = [
+    () => kick(Sim.prewarm(gpu, initialSchedule, altCache, deferAlt, cancel)),
+    () => {
+      kick(renderPipeline(device, 'cloud marks', [lEdit], CLOUD_EDIT, { targets: [{ format: 'rg16float' }] }).catch(() => {}));
+      kick(renderPipeline(device, 'cloud history', [lFrame, lResolve], CLOUD_RESOLVE, { targets: [f16, f16, none] }).catch(() => {}));
+      kick(renderPipeline(device, 'cloud body march', [lFrame, lVol, lMarchSub], VOL_MARCH, { targets: [f16, f16] }).catch(() => {}));
+      kick(renderPipeline(device, 'cloud body shadow', [lFrame, lVol, lResolve], VOL_SHADOW, { targets: [none, none, f16] }).catch(() => {}));
+    },
+    () => {
+      kick(renderPipeline(device, 'bolts and portals', [lFrame], STREAKS, { topology: 'triangle-strip', targets: [{ format: hdrFormat, blend: alphaBlend }], depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } }).catch(() => {}));
+      kick(computePipeline(device, 'glow and sun beams', [lShaft], GLOW).catch(() => {}));
+      kick(computePipeline(device, 'glow spread', [lShaft], BLUR).catch(() => {}));
+      kick(renderPipeline(device, 'post', [lPost], POST, { targets: [{ format: gpu.format }] }).catch(() => {}));
+    },
+    () => {
+      kick(FarLight.prewarm(device));
+      kick(Flowers.prewarm(device, lFrame, hdrFormat, depthState));
+      kick(Traveller.prewarm(device, lFrame, hdrFormat, depthState));
+      if (arcana) kick(ArcanaDraw.prewarm(device, lFrame, hdrFormat, depthState));
+      if (!deferUnit) kick(LoadUnit.prewarm(device));
+    },
+    () => kick(FolkDraw.prewarm(device, lFrame, hdrFormat, depthState)),
+  ];
+  for (const step of stages) {
+    if (stopped()) return;
+    step();
+    await tick();
+  }
+  if (!stopped() && aaaP && cloudNoiseP) {
+    kick(Promise.all([cloudNoiseP, aaaP]).then(async ([cloudNoise, aaa]) => {
+      if (stopped()) return;
+      const sub = [];
+      const paintedWorld = (look || 'painted') !== 'plain' && (placeId === 'prairie' || placeId === 'desert' || placeId === 'snow' || placeId === 'jungle');
+      if (paintedWorld) {
+        const lTerrain = layout(device, 'terrain fields', [
+          L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v', 'unfilterable-float'), L.tex(2, 'f'),
+          L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'vf'),
+          L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'vf'), L.samp(14, 'vf'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f'), L.tex(19, 'f'), L.tex(20, 'vf', 'uint'), L.buf(21, 'f', true), L.ubo(22, 'v'),
+          L.buf(23, 'v', true), L.buf(24, 'f', true), L.buf(25, 'f', true),
+          ...(usePbrTex ? [L.tex(26, 'f', 'float', '2d-array'), L.tex(27, 'f', 'float', '2d-array')] : [])]);
+        sub.push(renderPipeline(device, 'terrain', [lFrame, lTerrain], terrainPainted(usePbrTex, undefined, aaa.pine?.canopy, boughs && aaa.hasImpostors), {
+          buffers: [
+            { arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }] },
+            { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x4' }] }],
+          targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'back' }).catch(() => {}));
+      }
+      const profile = aaa.skyProfile;
+      const edgeLight = !!(skyfix && profile && cloudNoise.packVer >= 4);
+      const skyLayout = profile ? layout(device, 'atmosphere', [L.tex(0, 'f', 'float', '3d'), ...(edgeLight ? [L.tex(1, 'f', 'float', '3d'), L.samp(2, 'f')] : [])]) : null;
+      sub.push(renderPipeline(device, 'sky', profile ? [lFrame, skyLayout] : [lFrame], profile ? skyPass(true, edgeLight) : SKY_PASS, {
+        targets: [{ format: hdrFormat }], depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' } }).catch(() => {}));
+      await tick();
+      if (stopped()) return;
+      sub.push(Plants.prewarm(device, lFrame, hdrFormat, depthState, aaa));
+      const hasFluidFx = !!aaa.hasFluidFx;
+      const lParts = layout(device, 'particles draw', [L.buf(0, 'v', true), L.tex(1, 'f', 'float', '2d-array'), L.samp(2, 'f'), L.buf(3, 'v', true), ...(grains ? [L.buf(4, 'v', true)] : []), ...(swarm ? [L.tex(5, 'f', 'float', '2d-array')] : []), ...(BANK_DRAW_CAP ? [L.buf(POWDER_DRAW_BINDING, 'v', true)] : [])]);
+      const particleDraw = { targets: [{ format: hdrFormat, blend: alphaBlend }], depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } };
+      sub.push(renderPipeline(device, 'particles draw', [lFrame, lParts], particleDrawShader(hasFluidFx, aaa.fluidV2), { ...particleDraw, topology: 'triangle-strip' }).catch(() => {}));
+      const lPartAirFrame = layout(device, 'particles air frame', [L.ubo(0, 'c'), L.tex(1, 'c', 'float', '2d-array'), L.samp(2, 'c')]);
+      const lPartAir = layout(device, 'particles air', [L.buf(0, 'c', true), L.buf(1, 'c'), ...(grains ? [L.buf(2, 'c')] : []), ...(dense ? [L.buf(3, 'c', true)] : [])]);
+      sub.push(computePipeline(device, 'particles air', [lPartAirFrame, lPartAir], particleLookShader(hasFluidFx, aaa.fluidV2)).catch(() => {}));
+      if (weatherOn || lightPower) {
+        const groups = [lFrame];
+        if (aaa.fluidV2) groups.push(layout(device, 'fluid wake', [L.ubo(0, 'v'), L.tex(1, 'f', 'float', '2d-array'), L.samp(2, 'f'), L.tex(3, 'f'), L.samp(4, 'f')]));
+        sub.push(renderPipeline(device, 'wind and precipitation', groups, weatherShader(windProfile(placeId), aaa.fluidV2 ? aaa.fxN : 0, aaa.corona), {
+          topology: 'triangle-strip',
+          buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
+          targets: [{ format: hdrFormat, blend: alphaBlend }],
+          depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' },
+        }).catch(() => {}));
+      }
+      return Promise.all(sub);
+    }).catch(() => {}));
+  }
+  return Promise.all(jobs);
+}
+
 export class Engine {
   constructor(gpu) {
     this.gpu = gpu; this.device = gpu.device;
@@ -148,7 +246,7 @@ export class Engine {
     this._afterSubmit = null;
   }
 
-  async load(map, progress = () => {}) {
+  async load(map, progress = () => {}, opts = null) {
     const { device, gpu } = this;
     this.map = map;
     progress(0.05, 'Sending the land to the graphics chip');
@@ -190,7 +288,13 @@ export class Engine {
     const editTex = label => { const t = device.createTexture({ label, size: [EDIT_N, EDIT_N], format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST }); t.view = t.createView(); return t; };
     this.editTex = editTex('cloud marks'); this.editNew = editTex('cloud marks new');
     const usePbrTex = (gpu.texLimit || 16) >= 18;
-    const [cloudNoise, aaa, traveller] = await Promise.all([makeCloudNoise(device), loadAAAPacks(device, map.meta.id, usePbrTex), travellerAsset()]);
+    const deferWave2 = !!(opts && opts.deferWave2);
+    const initialSchedule = opts && opts.initialSchedule !== undefined ? opts.initialSchedule : null;
+    const [cloudNoise, aaa, traveller] = await Promise.all([
+      opts?.cloudNoisePromise || makeCloudNoise(device),
+      opts?.aaaPromise || loadAAAPacks(device, map.meta.id, usePbrTex),
+      opts?.travellerPromise || travellerAsset(),
+    ]);
     this.cloudNoise = cloudNoise;
     this.aaa = aaa;
     this.aaaPacksLoaded = aaa.activeCount > 0;
@@ -198,8 +302,25 @@ export class Engine {
     this.sim.cloudShapeTex = this.cloudNoise.shape;
     this.sim.cloudAtlasTex = this.cloudNoise.heroAtlas;
     this.sim.windCfdBuf = this.aaa.windBuf;
-    await this.sim.load(map, (f, text) => progress(0.05 + f * 0.5, text));
-    progress(0.6, 'Preparing the picture');
+    if (opts?.altCache) this.sim.altCache = opts.altCache;
+    this.sim.prepare(map);
+    const compileJobs = [];
+    this._lazy = {};
+    this._lazyPromises = {};
+    let jobsDone = 0;
+    const track = (label, p) => {
+      const wrapped = Promise.resolve(p).then(v => {
+        jobsDone++;
+        progress(0.15 + 0.8 * (jobsDone / Math.max(1, compileJobs.length)), label);
+        return v;
+      });
+      compileJobs.push(wrapped);
+      return wrapped;
+    };
+    // Compile the active schedule + its unrolled alt twin in Wave 1 (overlapped during loadMap via prewarmEngine)
+    // so S23 Ultra gets the 4.65 ms written-out `sand and snow` from Frame 1. Extra schedules compile on demand.
+    const simDone = track('Preparing the world', this.sim.finish((f, text) => progress(0.10 + f * 0.45, text), { initialSchedule, deferAlt: false }));
+    progress(0.2, 'Compiling shaders');
 
     // ---- shared uniforms and samplers
     this.frameUBO = uniformBuffer(device, 'frame', FRAME_FLOATS);
@@ -267,7 +388,8 @@ export class Engine {
     this.worldPos = new Float32Array([W ? W.x0 : 0, W ? W.z0 : 0, W ? W.size : 0, W ? 1 : 0]);
     this.sim.worldPos = this.worldPos;
     // light on the distant land: shadows cast by the whole world, the sky shut out of valleys (see farlight.js)
-    this.farLight = new FarLight(this); await this.farLight.load(W, this.worldTex);
+    this.farLight = new FarLight(this);
+    track('Preparing distant light', this.farLight.load(W, this.worldTex));
     this.texLimit = this.gpu.texLimit || 16;       // (sampled textures a shader may use on this device; see device.js)
     const verts = new Float32Array((GRID + 1) * (GRID + 1) * 2);
     for (let j = 0, k = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) { verts[k++] = i; verts[k++] = j; }
@@ -317,18 +439,17 @@ export class Engine {
         this.aaa.giBuf, this.aaa.pbrBuf, this.aaa.waterBuf,
         ...(usePbrTex ? [this.aaa.pbrAlbTex.view, this.aaa.pbrNrmTex.view] : [])]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
-    this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? terrainPainted(usePbrTex, undefined, aaa.pine?.canopy, boughs && aaa.hasImpostors) : TERRAIN, {
+    track('Preparing the land', renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? terrainPainted(usePbrTex, undefined, aaa.pine?.canopy, boughs && aaa.hasImpostors) : TERRAIN, {
       buffers: [
         { arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }] },
         { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x4' }] }],
-      targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'back' });
-    // ---- plants
+      targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'back' }).then(p => { this.pTerrain = p; }));
+    // ---- plants & flowers (compiled in parallel with terrain, sky & sim!)
     this.plants = new Plants(this);
-    await this.plants.load(map, this.hdrFormat, depthState);
+    track('Preparing trees', this.plants.load(map, this.hdrFormat, depthState, { deferWave2 }));
     this.flowers = new Flowers(this);
-    await this.flowers.load(map, this.hdrFormat, depthState);
+    track('Preparing flowers', this.flowers.load(map, this.hdrFormat, depthState));
     this._seen = (x, z, s) => this.lod._visibleNode(x, z, s);
-    progress(0.8, 'Preparing the sky');
     const profile=aaa.skyProfile;
     this.sRepTri = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
     const edgeLight=!!(skyfix && profile && cloudNoise.packVer>=4);
@@ -336,31 +457,21 @@ export class Engine {
       ...(edgeLight ? [L.tex(1,'f','float','3d'),L.samp(2,'f')] : [])]) : null;
     this.skyGroup=profile ? bindGroup(device,'atmosphere',skyLayout,[profile.createView(),
       ...(edgeLight ? [cloudNoise.shape.view,this.sRepTri] : [])]) : null;
-    this.pSky = await renderPipeline(device,'sky',profile?[this.lFrame,skyLayout]:[this.lFrame],profile?skyPass(true,edgeLight):SKY_PASS,{
-      targets: [{ format: this.hdrFormat }], depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' } });
+    track('Preparing the sky', renderPipeline(device,'sky',profile?[this.lFrame,skyLayout]:[this.lFrame],profile?skyPass(true,edgeLight):SKY_PASS,{
+      targets: [{ format: this.hdrFormat }], depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' } }).then(p => { this.pSky = p; }));
     // ---- clouds: the noise (loaded before sim), the march, the settling into the history, their shadow
-    // (the ground the clouds' base stands over: fixed in the world, or in a world of high ranges and low valleys a weak
-    // share of a very wide mean of the land, eased over 40 s: never the window's own mean, see cloudground.js)
     this.cloudGround = makeCloudGround(W, map.meta, this._windowGround());
     this.groundMean = this._cloudGroundAt(); this._groundAt = null;
-    // the powers' marks on the clouds (see CLOUD_EDIT): the map the clouds read, and the one each painting is made in
-    // (then copied over it)
     this.editUBO = uniformBuffer(device, 'cloud marks', EDIT_FLOATS);
     this.lEdit = layout(device, 'cloud marks', [L.tex(0, 'f', 'unfilterable-float'), L.ubo(1, 'f')]);
     this.bgEdit = bindGroup(device, 'cloud marks', this.lEdit, [this.editTex.view, this.editUBO]);
-    this.pEdit = await renderPipeline(device, 'cloud marks', [this.lEdit], CLOUD_EDIT, { targets: [{ format: 'rg16float' }] });
+    track('Preparing clouds', renderPipeline(device, 'cloud marks', [this.lEdit], CLOUD_EDIT, { targets: [{ format: 'rg16float' }] }).then(p => { this.pEdit = p; }));
     this._editPass = { label: 'cloud marks', colorAttachments: [{ view: this.editNew.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] };
     this._editClearPass = { label: 'cloud marks cleared', colorAttachments: [{ view: this.editTex.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] };
-    // (bx, by: bounds on the largest burn and gather anywhere in the map; acc: seconds since it was last painted)
     this.cloudEdit = { bx: 0, by: 0, acc: 0, fade: 0, n: 0, run: false, clear: true, live: false, sb: 0, sg: 0, sh: 0, ox: 0, oz: 0,
       has: false, box: new Float64Array(4), rx: new Int32Array(4), ry: new Int32Array(4), nx: 0, ny: 0 };
-    // (box: the part of the map anything has been painted in since it was last empty, map metres x0, z0, x1, z1,
-    // unwrapped about its middle; only that is painted and copied: rx, ry its texel spans, split where the map wraps,
-    // as start, length pairs, nx, ny how many)
     this._editStamp = this._editStampAt.bind(this);
-    // (the Gather's and the hole's places in the marks' own frame, and the places healing after them: x, z, radius, seconds left, seconds to wait)
     this._gath = { on: false, mx: 0, mz: 0, lx: 0, lz: 0, R: 0, hole: false, hx: 0, hz: 0, heal: [0, 1, 2, 3].map(() => ({ mx: 0, mz: 0, R: 0, left: 0, wait: 0 })), next: 0 };
-    // (one copy for each painted rectangle, at most four where the box straddles the map's wrap both ways)
     this._editCopy = [];
     for (let i = 0; i < 4; i++) this._editCopy.push([{ texture: this.editNew, origin: { x: 0, y: 0, z: 0 } }, { texture: this.editTex, origin: { x: 0, y: 0, z: 0 } }, [EDIT_N, EDIT_N, 1]]);
     const cn = this.cloudNoise;
@@ -368,42 +479,26 @@ export class Engine {
     this.cloudUBO = uniformBuffer(device, 'cloud history', CLOUD_RU_FLOATS);
     this.lResolve = layout(device, 'cloud history', [L.tex(0, 'f', 'float', '2d-array'), L.ubo(1, 'f')]);
     this.bgResolve = bindGroup(device, 'cloud history', this.lResolve, [this.cloudMarch.view, this.cloudUBO]);
-    // (the march reads the history's uniforms too: which of the four half-size pixels it takes this frame)
     this.lMarchSub = layout(device, 'cloud march sub', [L.ubo(0, 'vf')]);
     this.bgMarchSub = bindGroup(device, 'cloud march sub', this.lMarchSub, [this.cloudUBO]);
-    // the clouds (clouds-new, notes/clouds-new.md): the march through the cloud body (wgsl/cloudbody.js), the history
-    // it settles into, and the clouds' shadow on the land, drawn in the history's pass from the body's own light.
-    // (group 1, the march's and the shadow's own: 0 the body, 1 the seed map, 2 the fine noise, 3 the weather map,
-    // 7 the shape noise (billows + pre-baked 3D gradients) and 8 the Monte Carlo multi-scattering LUT, 4 clamping and
-    // 5 repeating samplers, 6 the march's blue noise, 10 the body's column map: where cloud can be, sim.js CK)
-    // (11 the far map: between which heights each block of the seed map holds cloud, sim.js CF; cloudfar.js)
-    // (the body and its sampler are read at the picture's corners too: how deep in cloud the eye is, see VOL_MARCH)
     this.cloudPackBaked = !!cn.baked;
     this.lVol = layout(device, 'cloud body march', [L.tex(0, 'vf', 'float', '3d'), L.tex(1, 'f'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'f', 'float', '3d'), L.tex(8, 'f', 'float', '3d'), L.tex(9, 'f', 'float', '3d'), L.tex(10, 'f'), L.tex(11, 'f')]);
     this.bgVol = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
       this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt('CV', c, k), this.sim.viewAt('CM', c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view, cn.scatterLut.view, cn.scatterAmb.view, this.sim.viewAt('CK', c, k), this.sim.viewAt('CF', c, k)]));
-    [this.pResolve, this.pVol, this.pVolShadow] = await Promise.all([
+    track('Preparing clouds', Promise.all([
       renderPipeline(device, 'cloud history', [this.lFrame, this.lResolve], CLOUD_RESOLVE, { targets: [f16, f16, none] }),
       renderPipeline(device, 'cloud body march', [this.lFrame, this.lVol, this.lMarchSub], VOL_MARCH, { targets: [f16, f16] }),
       renderPipeline(device, 'cloud body shadow', [this.lFrame, this.lVol, this.lResolve], VOL_SHADOW, { targets: [none, none, f16] }),
-    ]);
+    ]).then(([a, b, c]) => { this.pResolve = a; this.pVol = b; this.pVolShadow = c; }));
     this.cloudSeeds = null; this._cpData = new Float32Array(CP_FLOATS); this.cloudBand = [0, 0]; this.cloudBase = 0;
-    // (the layer's base over its ground and the clouds' extinction; ?cloudbase=m and ?cloudext=per-metre try others, read
-    // once here: the tests set these two fields live, then make the body afresh with _volFresh)
     { const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null, b = q && +q.get('cloudbase'), x = q && +q.get('cloudext'), n = q && q.get('cloudnear');
       this.cloudBaseM = b > 0 ? b : CLOUD_BASE; this.cloudExt = x > 0 ? x : CLOUD_EXT; this.cloudNear = n !== null && n !== '' && +n >= 0 ? +n : CLOUD_NEAR; }
-    // (the powers' forces on the clouds as bodies, world m: game/cloudpush.js writes them each frame; cloudbodies.js)
     this.cloudForces = new Float32Array(FORCE_MAX * FORCE_FLOATS); this.cloudForceN = 0; this._bodiesSent = 0;
-    this.cloudCuts = new Float32Array(2 * 8);     // (the Sword's cuts, see cloudCut: x0, z0, x1, z1 world m, half width, burn /s, life left s, life s)
-    // (frames left to set every cell afresh: the seeds are sent on the first drawn frame, the seed map takes 4 frames to
-    // paint and 4 more to become the copy the body reads, the body 4 to set every quarter; and the window's last
-    // moves, frames left)
+    this.cloudCuts = new Float32Array(2 * 8);
     this._volFresh = -1; this._volShift = [0, 0, 0];
-    // (layer 1 cleared to no share at all: its .w is the share its distances are multiplied by, see DFIX in wgsl/clouds.js)
     this._cloudPass = { label: 'clouds', colorAttachments: this.cloudMarch.layers.map((v, l) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: l === 0 ? [0, 0, 0, 1] : [0, 0, 0, 0] })) };
     this._resolvePass = this.cloudHist.map(t => ({ label: 'cloud history', colorAttachments: t.layers.map((v, l) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: l === 0 ? [0, 0, 0, 1] : l === 1 ? [0, 0, 0, 0] : [1, 1, 1, 1] })) }));
-    // (storms: every storm there is, see _skyPowers; storm: the one of them that counts most for the eye)
     this.skyFx = { storm: new Float32Array(4), storms: new Float32Array(STORMS * STORM_FLOATS), green: new Float32Array(4) };
     this._prevVP = new Float32Array(16); this._prevCU = new Float32Array(4); this._prevWorld = [0, 0]; this._prevCam = [0, 0, 0]; this._prevFwd = [0, 0, -1]; this._viewMove = 0;
     this.cloudDrift = [0, 0]; this._driftV = [0, 0]; this.gloom = 0; this._heavyT = -1e9;
@@ -416,45 +511,79 @@ export class Engine {
     device.queue.writeBuffer(this.figIB, 0, fig.indices);
     this.figCount = fig.indices.length;
     this.figAccessory = fig.accessoryFirst;
-    this.figUBO = uniformBuffer(device, 'figure', 24);         // (8..11: sword.pose, 12..19: Robe, 20..22: palm offset)
+    this.figUBO = uniformBuffer(device, 'figure', 24);
     this.robe = new Robe();
-    this.figKeys = uniformBuffer(device, 'figure swings', SWING_KEYS_VEC4 * 4); this.figKeys.data.set(SWING_KEYS); device.queue.writeBuffer(this.figKeys, 0, this.figKeys.data);   // (the Sword's swings, figure.js: written once)
+    this.figKeys = uniformBuffer(device, 'figure swings', SWING_KEYS_VEC4 * 4); this.figKeys.data.set(SWING_KEYS); device.queue.writeBuffer(this.figKeys, 0, this.figKeys.data);
     this.lFig = layout(device, 'figure', [L.ubo(0, 'vf'), L.tex(1, 'f'), L.samp(2, 'f'), L.ubo(3, 'v'), L.tex(4, 'f', 'float', '2d-array'), L.tex(5, 'f', 'float', '2d-array'), L.samp(6, 'f')]);
     this.bgFig = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgFig.push(bindGroup(device, `figure ${k}.${c}`, this.lFig, [this.figUBO, this.sim.viewAt('Sh', c, k), this.sLin, this.figKeys, this.aaa.artAlbTex.view, this.aaa.artNrmTex.view, this.sTri]));
-    this.pFig = await renderPipeline(device, 'figure', [this.lFrame, this.lFig], FIGURE, {
+    const buildFig = () => renderPipeline(device, 'figure', [this.lFrame, this.lFig], FIGURE, {
       buffers: [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32' }] }],
-      targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'none' });   // (the robe is a single sheet, seen from both sides)
+      targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'none' }).then(p => { if (!this._destroyed) this.pFig = p; });
     if (traveller) {
       this.traveller = new Traveller();
-      try { await this.traveller.load(this, traveller, depthState); }
-      catch (err) {
+      track('Preparing figure', this.traveller.load(this, traveller, depthState).catch(err => {
         this.traveller.destroy(); this.traveller = null;
         console.warn('Traveller unavailable, using the original robe', err.message);
-      }
+        return buildFig();
+      }));
+      if (deferWave2) this._lazy.fig = buildFig;
+      else track('Preparing figure', buildFig());
+    } else {
+      track('Preparing figure', buildFig());
     }
-    // ---- villagers, animals, houses and thrown weapons (the game fills engine.folk's rows each frame)
+    // ---- villagers, animals, houses and thrown weapons
     this.folk = new FolkDraw(this);
-    await this.folk.load(map, this.hdrFormat, depthState);
+    track('Preparing villages', this.folk.load(map, this.hdrFormat, depthState, { deferWave2 }));
     if (arcana) {
       this.bossDraw = new BossDraw(this);
       this.arcanaDraw = new ArcanaDraw(this);
-      try {
-        await this.bossDraw.load(this.hdrFormat, depthState);
-        await this.arcanaDraw.load(this.hdrFormat, depthState);
-      } catch (error) {
-        this.bossDraw.destroy(); this.arcanaDraw.destroy();
-        this.bossDraw = this.arcanaDraw = null;
-        (this.gpuNotes ||= []).push('Arcana disabled · ' + String(error).slice(0,160));
-        console.warn('Arcana disabled', error);
+      if (deferWave2) {
+        track('Preparing powers', this.arcanaDraw.load(this.hdrFormat, depthState).catch(error => {
+          this.arcanaDraw?.destroy(); this.arcanaDraw = null;
+          (this.gpuNotes ||= []).push('Arcana disabled · ' + String(error).slice(0,160));
+          console.warn('Arcana disabled', error);
+        }));
+        this._lazy.boss = () => this.bossDraw?.load(this.hdrFormat, depthState).catch(error => {
+          this.bossDraw?.destroy(); this.bossDraw = null;
+          console.warn('Bosses disabled', error);
+        });
+      } else {
+        track('Preparing powers', Promise.all([
+          this.bossDraw.load(this.hdrFormat, depthState),
+          this.arcanaDraw.load(this.hdrFormat, depthState),
+        ]).catch(error => {
+          this.bossDraw.destroy(); this.arcanaDraw.destroy();
+          this.bossDraw = this.arcanaDraw = null;
+          (this.gpuNotes ||= []).push('Arcana disabled · ' + String(error).slice(0,160));
+          console.warn('Arcana disabled', error);
+        }));
       }
     }
-    // ---- the Sword's cuts: the carve pass and the faces (see cuts.js)
+    // ---- the Sword's cuts (lazy-loaded on demand when the player equips the Sword)
     this.swordDetail = 0;
-    this.cuts = new Cuts(this); await this.cuts.load(this.hdrFormat, depthState);
+    this.cuts = new Cuts(this);
+    if (deferWave2) {
+      this._lazy.sword = async () => {
+        const pause = async ms => {
+          await new Promise(r => setTimeout(r, ms));
+          if (!this._destroyed && !this.gpu.lost) await this.device.queue.onSubmittedWorkDone().catch(() => {});
+        };
+        if (this._lazy.fig) { const f = this._lazy.fig; this._lazy.fig = null; await f(); }
+        if (this._destroyed) return;
+        await this.swordfx?.load(this.hdrFormat, depthState).catch(err => {
+          (this.gpuNotes ||= []).push('sword light left out (' + String(err && err.message || err).split('\n')[0].slice(0, 90) + ')'); this.swordfx = null;
+        });
+        if (this._destroyed) return;
+        await this.plants?.loadWave2();
+        if (this._destroyed) return;
+        await this.folk?.loadWave2(pause);
+        if (this._destroyed) return;
+        await this.cuts?.load(this.hdrFormat, depthState, { gentle: true, pause });
+      };
+    } else track('Preparing destruction', this.cuts.load(this.hdrFormat, depthState));
 
-    // ---- particles (with optional Colab 3D Navier-Stokes 6-Point Volumetric Fluid Flipbooks!)
-    // (each particle's card: its look worked out once per particle by PARTICLE_LOOK, read by the drawing's corners)
+    // ---- particles & 1M grains
     const hasFluidFx = !!this.aaa.hasFluidFx;
     this.scatter = scatter && cappedDisplay ? new ScatterBudget() : null;
     this.skyBudget = skyRelief ? new SkyBudget() : null;
@@ -468,49 +597,46 @@ export class Engine {
     const particleDraw = {
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } };
-    this.pParts = await renderPipeline(device, 'particles draw', [this.lFrame, this.lParts], particleDrawShader(hasFluidFx, aaa.fluidV2), {...particleDraw,topology:'triangle-strip'});
-    if(this.sim.powderPipeline){
+    track('Preparing particles', renderPipeline(device, 'particles draw', [this.lFrame, this.lParts], particleDrawShader(hasFluidFx, aaa.fluidV2), {...particleDraw,topology:'triangle-strip'}).then(p => { this.pParts = p; }));
+    track('Preparing particles', (async () => {
+      if (this.sim.powderReady) await this.sim.powderReady;
+      if (!this.sim.powderPipeline) return;
       try {
-        const points=await grainPipeline(grainWork || this.sim.grainFlow, active =>
+        const points = await grainPipeline(grainWork || this.sim.grainFlow, active =>
           renderPipeline(device,'individual grains',[this.lFrame,this.lParts],powderDraw(GRAIN_STRUCT,active && grainWork,active && this.sim.grainFlow),{...particleDraw,topology:'point-list'}));
         this.pPowder=points.pipeline;
         this.trimGrains=grainWork && points.optimized;
         this.grainFlow=this.sim.grainFlow && points.optimized;
-        // Keep compute and render shaders locked on grainFlow bit-packing.
         if(this.sim.grainFlow && !this.grainFlow){
           this.sim.grainFlow=false;
           if(this.sim.powderFallbackCompile){
             try{ this.sim.powderPipeline=await this.sim.powderFallbackCompile(); }catch(_){}
           }
         }
-      }
-      catch(error){
+      } catch(error){
         if(!particleDriverError(error))throw error;
         this.sim.powderPipeline=null;
         console.warn('Point rendering unavailable on this adapter',error);
       }
-    }
-    // the particles' look (PARTICLE_LOOK), run after the clouds' picture of the frame is made: its own layouts (seen by
-    // compute), a frame group per cloud history picture, and the particles read, the cards written
+    })());
     this.lPartAirFrame = layout(device, 'particles air frame', [L.ubo(0, 'c'), L.tex(1, 'c', 'float', '2d-array'), L.samp(2, 'c')]);
     this.lPartAir = layout(device, 'particles air', [L.buf(0, 'c', true), L.buf(1, 'c'), ...(grains ? [L.buf(2,'c')] : []), ...(dense ? [L.buf(3,'c',true)] : [])]);
-    this.pPartAir = await computePipeline(device, 'particles air', [this.lPartAirFrame, this.lPartAir], particleLookShader(hasFluidFx, aaa.fluidV2));
+    track('Preparing particles', computePipeline(device, 'particles air', [this.lPartAirFrame, this.lPartAir], particleLookShader(hasFluidFx, aaa.fluidV2)).then(p => { this.pPartAir = p; }));
     this.bgPartAirFrame = this.cloudHist.map((t, i) => bindGroup(device, 'particles air frame ' + i, this.lPartAirFrame, [this.frameUBO, t.view, this.sCloudPic]));
     this.bgPartAir = bindGroup(device, 'particles air', this.lPartAir, [this.sim.particleBuf, this.partCards,...grainBinding,...(dense?[this.sim.censusBuf]:[])]);
 
-    // ---- dust devils
+    // ---- dust devils, bolts/portals, weather, swordfx, waterballs, hole, portal
     this.lDevil = layout(device, 'devils', [L.tex(0, 'f'), L.samp(1, 'f')]);
     this.bgDevil = bindGroup(device, 'devils', this.lDevil, [this.noiseTex.view, this.sTri]);
-    this.pDevil = await renderPipeline(device, 'devils', [this.lFrame, this.lDevil], DEVILS, {
+    const buildDevil = () => renderPipeline(device, 'devils', [this.lFrame, this.lDevil], DEVILS, {
       topology: 'triangle-list',
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
-      depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
-
-    // ---- bolts of lightning and the rims of the holes of space: ribbons that face the eye, added to the picture
-    this.pStreaks = await renderPipeline(device, 'bolts and portals', [this.lFrame], STREAKS, {
+      depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } }).then(p => { if (!this._destroyed) this.pDevil = p; });
+    track('Preparing effects', buildDevil());
+    track('Preparing effects', renderPipeline(device, 'bolts and portals', [this.lFrame], STREAKS, {
       topology: 'triangle-strip',
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
-      depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
+      depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } }).then(p => { this.pStreaks = p; }));
     this._rings = new Float32Array(16); this._times = new Float32Array(16);
     this._spin=new Float64Array(4);
     if (weatherOn || lightPower) {
@@ -531,55 +657,60 @@ export class Engine {
         groups.push(lWake);
       }
       const airShader=weatherShader(windProfile(map.meta.id),aaa.fluidV2 ? aaa.fxN : 0,aaa.corona);
-      this.pWeather=await renderPipeline(device,'wind and precipitation',groups,airShader,{
+      track('Preparing weather', renderPipeline(device,'wind and precipitation',groups,airShader,{
         topology:'triangle-strip',
         buffers:[{arrayStride:16,stepMode:'instance',attributes:[{shaderLocation:0,offset:0,format:'float32x4'}]}],
         targets:[{format:this.hdrFormat,blend:{color:{srcFactor:'one',dstFactor:'one-minus-src-alpha'},alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha'}}}],
         depth:{format:'depth32float',depthWriteEnabled:false,depthCompare:'greater'}
-      });
+      }).then(p => { this.pWeather = p; }));
     }
-    // ---- the Sword's light (swordfx.js): one pipeline, drawn only while there is any
     this.swordfx = new SwordFx(this);
-    try { await this.swordfx.load(this.hdrFormat, depthState); }
-    catch (err) { (this.gpuNotes ||= []).push('sword light left out (' + String(err && err.message || err).split('\n')[0].slice(0, 90) + ')'); this.swordfx = null; }
-    // ---- the balls of water the Gather makes of the clouds (waterball.js): one pipeline, drawn only while one is out
+    const loadSwordFx = () => this.swordfx?.load(this.hdrFormat, depthState).catch(err => {
+      (this.gpuNotes ||= []).push('sword light left out (' + String(err && err.message || err).split('\n')[0].slice(0, 90) + ')'); this.swordfx = null;
+    });
     this.waterBalls = new WaterBallView(this);
-    try { await this.waterBalls.load(this.hdrFormat, depthState); }
-    catch (err) { (this.gpuNotes ||= []).push('water balls left out (' + String(err && err.message || err).split('\n')[0].slice(0, 90) + ')'); this.waterBalls = null; }
-
-    // ---- the black hole: one card that faces the eye
-    this.pHole = await renderPipeline(device, 'black hole', [this.lFrame, this.lDevil], HOLE, {
+    const loadWaterBalls = () => this.waterBalls?.load(this.hdrFormat, depthState).catch(err => {
+      (this.gpuNotes ||= []).push('water balls left out (' + String(err && err.message || err).split('\n')[0].slice(0, 90) + ')'); this.waterBalls = null;
+    });
+    const loadHole = () => renderPipeline(device, 'black hole', [this.lFrame, this.lDevil], HOLE, {
       topology: 'triangle-strip',
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
-      depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
-
-    // ---- the view through a doorway of space (see portal.js)
-    this.portal = new PortalView(this); await this.portal.load(map, W, this._lodHeights);
+      depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } }).then(p => { if (!this._destroyed) this.pHole = p; });
+    this.portal = new PortalView(this);
+    track('Preparing effects', loadHole());
+    if (deferWave2) {
+      track('Preparing portals', this.portal.load(map, W, this._lodHeights, { deferWave2: true }));
+      this._lazy.waterBalls = loadWaterBalls;
+      this._lazy.portals = () => this.portal?.loadWave2();
+    } else {
+      track('Preparing effects', loadSwordFx());
+      track('Preparing effects', loadWaterBalls());
+      track('Preparing portals', this.portal.load(map, W, this._lodHeights));
+    }
 
     // ---- final pass
-    this.postUBO = uniformBuffer(device, 'post', 32);           // (7: grey, 8..15: the Sword's seam, see _swordSeam; 16..24: the sun's glare, see _sunGlare; 25..31: the glow and the sun's beams, see _glowAndBeams)
-    // ---- the glow round bright light and the sun's beams through the air (GLOW and BLUR in wgsl/post.js): a picture
-    // a quarter of the main one's size each way (the bright light, and the beams on frames the sun is on the screen or
-    // near it) and one an eighth (the bright light spread wider), worked out after the main picture in one pass of two
-    // steps, and laid over it by the last pass (?glow=0, ?shafts=0 off; 2: twice as strong)
+    this.postUBO = uniformBuffer(device, 'post', 32);
     this.shaftUBO = uniformBuffer(device, 'glow and sun beams', 32);
     this.blurUBO = uniformBuffer(device, 'glow spread', 8);
     this.lShaft = layout(device, 'glow and sun beams', [L.ubo(0, 'c'), L.tex(1, 'c'), L.samp(2, 'c'), L.store(3, 'rgba16float')]);
-    this.pShaft = await computePipeline(device, 'glow and sun beams', [this.lShaft], GLOW);
-    this.pBlur = await computePipeline(device, 'glow spread', [this.lShaft], BLUR);
+    track('Preparing post', computePipeline(device, 'glow and sun beams', [this.lShaft], GLOW).then(p => { this.pShaft = p; }));
+    track('Preparing post', computePipeline(device, 'glow spread', [this.lShaft], BLUR).then(p => { this.pBlur = p; }));
     this.parts.shafts = SHAFTS_ON; this.parts.glow = GLOW_ON; this._shaftOn = false; this._glowOn = false;
-    // (the vertex stage reads the picture too: nine reads at the sun's disc, once a frame, for whether the sun shows)
     this.lPost = layout(device, 'post', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'f'), L.tex(3, 'f'), L.tex(4, 'f'), L.tex(5, 'f', 'float', '3d')]);
     this._pictureTargets();
-    this.pPost = await renderPipeline(device, 'post', [this.lPost], POST, { targets: [{ format: gpu.format }] });
+    track('Preparing post', renderPipeline(device, 'post', [this.lPost], POST, { targets: [{ format: gpu.format }] }).then(p => { this.pPost = p; }));
 
     // pass descriptors, reused every frame
     this._mainPass = { label: 'picture', colorAttachments: [{ view: this.color.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
       depthStencilAttachment: { view: this.depth.view, depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 0 } };
     this._finalPass = { label: 'to screen', colorAttachments: [{ view: null, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] };
     // ---- pure load, for learning the GPU's full clock while loading and for the benchmark's ladder
-    this.unit = new LoadUnit(device); await this.unit.load();
-    this.loadUnits = 0;               // units of pure load added to each frame (0 in play)
+    this.unit = new LoadUnit(device);
+    if (deferWave2 && opts?.deferUnit) this._lazy.unit = () => this.unit?.load();
+    else track('Finishing up', this.unit.load());
+    this.loadUnits = 0;
+    await Promise.all(compileJobs);
+    this.bgReady = Promise.resolve();
     // ---- the GPU's own stopwatch, one slot per simulation stage and per drawing pass
     this.timer = null;
     if (gpu.features.has('timestamp-query') && !this.noTimer) {
@@ -662,6 +793,7 @@ export class Engine {
     const pm = this.pageMarks || (this.pageMarks = new Float64Array(5)); pm[0] = performance.now();   // (page-work marks for the benchmark: start, prepared, encoded, before and after the submit)
     const { device, gpu } = this;
     if (gpu.lost) return;
+    if (this._wave2Active && (this._inFlight || 0) >= 1) return;
     if (this.resizeAfter && pm[0] >= this.resizeAfter) {
       this.resizeAfter = 0;
       if (this._pictureSize()) {
@@ -967,9 +1099,9 @@ export class Engine {
     if (this.swordfx && this.parts.sword !== false) this.swordfx.draw(mp, c);
     this.arcanaDraw?.draw(mp,c);
     if (this.parts.figure) this.traveller?.drawLight(mp, this.sim.schedule * Sim.CYCLE + this.sim.phase, c);
-    if (scene.hole && scene.hole[3] > 0) { mp.setPipeline(this.pHole); mp.setBindGroup(1, this.bgDevil); mp.draw(4); c.draws++; c.tris += 2; }
+    if (this.pHole && scene.hole && scene.hole[3] > 0) { mp.setPipeline(this.pHole); mp.setBindGroup(1, this.bgDevil); mp.draw(4); c.draws++; c.tris += 2; }
     const wl = scene.whirls;
-    if (wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0)) { mp.setPipeline(this.pDevil); mp.setBindGroup(1, this.bgDevil); mp.draw(DEVIL_VERTS, 4); c.draws++; c.tris += DEVIL_VERTS / 3 * 4; }
+    if (this.pDevil && wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0)) { mp.setPipeline(this.pDevil); mp.setBindGroup(1, this.bgDevil); mp.draw(DEVIL_VERTS, 4); c.draws++; c.tris += DEVIL_VERTS / 3 * 4; }
     if (this.parts.folk) this.folk.drawSmoke(mp, c);        // (chimney smoke)
     if (this.parts.folk) this.folk.drawMarks(mp, c);
     mp.end();
@@ -997,12 +1129,16 @@ export class Engine {
     pm[3] = performance.now();
     device.queue.submit([enc.finish()]);
     pm[4] = performance.now();
+    this._inFlight = (this._inFlight || 0) + 1;
     if (this.parts.sim) this.sim.afterSubmit();
     if (timer) timer.afterSubmit();
     if (after) after();
-    if (this.onGpuDone) {
+    {
       const t0 = performance.now(), no = this.frameNo;
-      device.queue.onSubmittedWorkDone().then(() => this.onGpuDone(no, performance.now() - t0), () => {});
+      device.queue.onSubmittedWorkDone().then(() => {
+        this._inFlight = Math.max(0, this._inFlight - 1);
+        if (this.onGpuDone) this.onGpuDone(no, performance.now() - t0);
+      }, () => { this._inFlight = Math.max(0, this._inFlight - 1); });
     }
   }
 
@@ -1814,6 +1950,41 @@ export class Engine {
     await this.device.queue.onSubmittedWorkDone();
   }
 
+  _ensureLazy(name) {
+    if (this._destroyed || this.gpu.lost) return Promise.resolve();
+    if (this._lazyPromises?.[name]) return this._lazyPromises[name];
+    const fn = this._lazy?.[name];
+    if (!fn) return Promise.resolve();
+    this._lazy[name] = null;
+    this._wave2Active = true;
+    const p = Promise.resolve().then(fn).catch(err => console.warn('lazy ' + name + ':', err?.message || err))
+      .finally(() => {
+        p._done = true;
+        if (this._lazyPromises && Object.values(this._lazyPromises).every(q => q._done)) this._wave2Active = false;
+      });
+    this._lazyPromises[name] = p;
+    return p;
+  }
+  ensureSword() { return this._ensureLazy('sword'); }
+  ensureBoss() { return this._ensureLazy('boss'); }
+  ensurePortals() { return this._ensureLazy('portals'); }
+  ensureWaterBalls() { return this._ensureLazy('waterBalls'); }
+  async loadAllLazy() {
+    for (const k of ['boss', 'portals', 'waterBalls', 'unit', 'sword']) {
+      if (this._destroyed || this.gpu.lost) return;
+      await this._ensureLazy(k);
+    }
+    if (!this._destroyed && !this.gpu.lost && this.sim) {
+      const pause = async ms => {
+        await new Promise(r => setTimeout(r, ms));
+        if (!this._destroyed && !this.gpu.lost) await this.device.queue.onSubmittedWorkDone().catch(() => {});
+      };
+      this._wave2Active = true;
+      try { await this.sim.buildExtraSchedules(pause); } finally { this._wave2Active = false; }
+    }
+  }
+  startWave2() { return this.bgReady; }
+
   drawFigure(pass, set, c) {
     let first = 0;
     if (this.traveller) {
@@ -1821,12 +1992,15 @@ export class Engine {
       if (this.figUBO.data[8] <= 0) return;
       first = this.figAccessory;
     }
+    if (!this.pFig) return;
     pass.setPipeline(this.pFig); pass.setBindGroup(1, this.bgFig[set]);
     pass.setVertexBuffer(0, this.figVB); pass.setIndexBuffer(this.figIB, 'uint16');
     pass.drawIndexed(this.figCount - first, 1, first); c.draws++; c.tris += (this.figCount - first) / 3;
   }
 
   destroy() {
+    this._destroyed = true;
+    this._wave2Steps = null;
     this.watchSize?.disconnect();
     this.onPictureResize = null;
     this.traveller?.destroy(); this.traveller = null;

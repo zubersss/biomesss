@@ -936,11 +936,64 @@ export class FolkDraw {
     this.reachHouses = e(this.reachHouses, HOUSES_FAR[l]); this.reachGround = e(this.reachGround, GROUND_FAR[l]); this.reachVillages = e(this.reachVillages, VILLAGES_FAR[l]);
   }
 
-  async load(map, hdrFormat, depthState) {
+  static prewarm(device, lFrame, hdrFormat, depthState) {
+    const layF = layout(device, 'folk', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'vf'), L.tex(3, 'v', 'unfilterable-float'),
+      L.tex(4, 'f', 'float', '2d-array'), L.tex(5, 'f', 'float', '2d-array'), L.samp(6, 'f'),
+      L.tex(7, 'f', 'float', '2d-array')]);
+    const lay = [lFrame, layF];
+    const meshBuf = { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x2' }] };
+    const inst = (first, n, stride) => ({ arrayStride: stride, stepMode: 'instance', attributes: Array.from({ length: n }, (_, i) => ({ shaderLocation: first + i, offset: i * 16, format: 'float32x4' })) });
+    const target = [{ format: hdrFormat }];
+    const blend = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
+    const over = { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' };
+    const vLayout = layout(device, 'villages', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'vf'), L.tex(3, 'v', 'unfilterable-float'), L.tex(4, 'v', 'uint'),
+      L.tex(5, 'f'), L.tex(6, 'f'), L.tex(7, 'f'), L.tex(8, 'f'), L.tex(9, fieldTexture?'vf':'v'), L.samp(10, fieldTexture?'vf':'v')]);
+    const vLay = [lFrame, vLayout];
+    return Promise.all([
+      renderPipeline(device, 'folk people', lay, PEOPLE, { buffers: [meshBuf, inst(3, 12, PERSON_FLOATS * 4)], targets: target, depth: depthState, cullMode: 'back' }).catch(() => {}),
+      renderPipeline(device, 'folk animals', lay, BEASTS, { buffers: [meshBuf, inst(3, 6, 96)], targets: target, depth: depthState, cullMode: 'back' }).catch(() => {}),
+      renderPipeline(device, 'folk birds and rabbits', lay, SMALL, { buffers: [meshBuf, inst(3, 6, 96)], targets: target, depth: depthState, cullMode: 'back' }).catch(() => {}),
+      renderPipeline(device, 'folk houses', lay, HOUSES, { buffers: [{ arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x4' }] }, inst(2, 4, 64)],
+        targets: target, depth: depthState, cullMode: 'none' }).catch(() => {}),
+      renderPipeline(device, 'folk thrown things', lay, SHOTS, { buffers: [meshBuf, inst(3, 2, 32)], targets: target, depth: depthState, cullMode: 'none' }).catch(() => {}),
+      renderPipeline(device, 'folk shadows', lay, SHADOWS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }).catch(() => {}),
+      renderPipeline(device, 'folk marks', lay, MARKS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }).catch(() => {}),
+      renderPipeline(device, 'far houses', vLay, FAR_HOUSES, { buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }, inst(1, 4, 64)], targets: target, depth: depthState, cullMode: 'none' }).catch(() => {}),
+      renderPipeline(device, 'village ground', vLay, FIELDS, { buffers: [inst(0, 3, DRAW_FLOATS * 4)], targets: [{ format: hdrFormat, blend }], depth: over }).catch(() => {}),
+      renderPipeline(device, 'village ground near', vLay, FIELDS_NEAR, { buffers: [inst(0, 3, DRAW_FLOATS * 4)], targets: [{ format: hdrFormat, blend }], depth: over }).catch(() => {}),
+      renderPipeline(device, 'fences', vLay, FENCES, { buffers: [inst(0, 2, 32)], targets: target, depth: depthState, cullMode: 'none' }).catch(() => {}),
+      renderPipeline(device, 'chimney smoke', vLay, SMOKE, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }).catch(() => {}),
+    ]);
+  }
+
+  async load(map, hdrFormat, depthState, opts = null) {
+    const deferWave2 = !!(opts && opts.deferWave2);
     const { device, engine } = this, sim = engine.sim;
     const loading = homes ? loadVillage(device,sameHomes) : null;
     const id = map.meta && map.meta.id;
     const placeIx = id === 'desert' ? 1 : id === 'snow' ? 2 : id === 'jungle' ? 3 : 0, place = PLACES[placeIx];
+    // Start compiling all Wave-1 folk & village shaders IMMEDIATELY in parallel with loadVillage() and CPU mesh building!
+    this.layout = layout(device, 'folk', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'vf'), L.tex(3, 'v', 'unfilterable-float'),
+      L.tex(4, 'f', 'float', '2d-array'), L.tex(5, 'f', 'float', '2d-array'), L.samp(6, 'f'),
+      L.tex(7, 'f', 'float', '2d-array')]);
+    const lay = [engine.lFrame, this.layout];
+    const meshBuf = { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x2' }] };
+    const inst = (first, n, stride) => ({ arrayStride: stride, stepMode: 'instance', attributes: Array.from({ length: n }, (_, i) => ({ shaderLocation: first + i, offset: i * 16, format: 'float32x4' })) });
+    const target = [{ format: hdrFormat }];
+    const blend = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
+    const over = { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' };
+    this._wave2Args = deferWave2 ? { device, lay, meshBuf, inst, target, depthState, hdrFormat, blend, over } : null;
+    const basePipeP = Promise.all([
+      renderPipeline(device, 'folk people', lay, PEOPLE, { buffers: [meshBuf, inst(3, 12, PERSON_FLOATS * 4)], targets: target, depth: depthState, cullMode: 'back' }),
+      renderPipeline(device, 'folk animals', lay, BEASTS, { buffers: [meshBuf, inst(3, 6, 96)], targets: target, depth: depthState, cullMode: 'back' }),
+      renderPipeline(device, 'folk birds and rabbits', lay, SMALL, { buffers: [meshBuf, inst(3, 6, 96)], targets: target, depth: depthState, cullMode: 'back' }),
+      renderPipeline(device, 'folk houses', lay, HOUSES, { buffers: [{ arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x4' }] }, inst(2, 4, 64)],
+        targets: target, depth: depthState, cullMode: 'none' }),
+      renderPipeline(device, 'folk thrown things', lay, SHOTS, { buffers: [meshBuf, inst(3, 2, 32)], targets: target, depth: depthState, cullMode: 'none' }),
+      renderPipeline(device, 'folk shadows', lay, SHADOWS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }),
+      renderPipeline(device, 'folk marks', lay, MARKS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }),
+    ]);
+    const cutPipeP = deferWave2 ? Promise.resolve() : this._loadCut(device, lay, meshBuf, inst, target, depthState);
     // the place, its clothes and its animals
     this.ubo = uniformBuffer(device, 'folk', 4 + 160 + 704);
     this.poser.biome = placeIx;
@@ -949,6 +1002,7 @@ export class FolkDraw {
     PEOPLE_PALETTE[place].forEach((c, i) => u.set(c, 4 + i * 4));
     u.set(animalTable(place), 4 + 160);
     device.queue.writeBuffer(this.ubo, 0, u);
+    const villagePipeP = this._loadVillages(device, engine, hdrFormat, depthState, blend, over, target);
     this._head = {};
     for (const k in ANIMALS) this._head[k] = animalHead(+k);
     // meshes
@@ -963,6 +1017,12 @@ export class FolkDraw {
     };
     const original = buildPeople();
     this.mPeople = upload('folk people', original);
+    this.mPeopleFar = upload('folk people far off', buildPeople(false));
+    this.mBeasts = upload('folk animals', buildBeasts(true));
+    this.mBeastsFar = upload('folk animals far off', buildBeasts(false));
+    this.mSmall = upload('folk birds and rabbits', buildSmall());
+    this.mShots = upload('folk thrown things', buildShots());
+    this.mHouses = upload('folk houses', buildHouses());
     const art = await loading;
     this.homeTexture = art?.texture;
     this.pickOutfit = art ? localOutfit : outfitIndex;
@@ -980,12 +1040,6 @@ export class FolkDraw {
       this.byOutfit = new Float32Array(MAX_CREATURES * PERSON_FLOATS);
       this.outfitEnds = new Uint32Array(outfits.length);
     }
-    this.mPeopleFar = upload('folk people far off', buildPeople(false));
-    this.mBeasts = upload('folk animals', buildBeasts(true));
-    this.mBeastsFar = upload('folk animals far off', buildBeasts(false));
-    this.mSmall = upload('folk birds and rabbits', buildSmall());
-    this.mShots = upload('folk thrown things', buildShots());
-    this.mHouses = upload('folk houses', buildHouses());
     // (triangles a member shows, at most, for the counts: the rest of its mesh is other kinds' parts, folded away)
     // (the last: a person drawn coarse)
     this.shown = [720, 760, 80, 130, 32, 240, 200];
@@ -997,45 +1051,49 @@ export class FolkDraw {
     this.bShadows = device.createBuffer({ label: 'folk shadows', size: SHADOW_MAX * 32, usage: VB });
     this.bMarks = device.createBuffer({ label: 'folk marks', size: MAX_CREATURES * 32, usage: VB });
     this.bPeople = device.createBuffer({ label: 'folk people poses', size: MAX_CREATURES * PERSON_FLOATS * 4, usage: VB });
-    // what the shaders read: uniforms, land shadow, height, plus Round 2 WorldArt 2D-array PBR textures!
-    this.layout = layout(device, 'folk', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'vf'), L.tex(3, 'v', 'unfilterable-float'),
-      L.tex(4, 'f', 'float', '2d-array'), L.tex(5, 'f', 'float', '2d-array'), L.samp(6, 'f'),
-      L.tex(7, 'f', 'float', '2d-array')]);
     const homeView = this.homeTexture?.createView({dimension:'2d-array'}) ?? engine.aaa.artAlbTex.view;
     this.groups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
       this.groups.push(bindGroup(device, `folk ${k}.${c}`, this.layout, [this.ubo, sim.viewAt('Sh', c, k), engine.sLin, sim.viewAt('H', c, k),
         engine.aaa.artAlbTex.view, engine.aaa.artNrmTex.view, engine.sTri, homeView]));
-    // pipelines
-    const lay = [engine.lFrame, this.layout];
-    const meshBuf = { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x2' }] };
-    const inst = (first, n, stride) => ({ arrayStride: stride, stepMode: 'instance', attributes: Array.from({ length: n }, (_, i) => ({ shaderLocation: first + i, offset: i * 16, format: 'float32x4' })) });
-    const target = [{ format: hdrFormat }];
-    const blend = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
-    const over = { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' };
-    [this.pPeople, this.pBeasts, this.pSmall, this.pHouses, this.pShots, this.pShadows, this.pMarks] = await Promise.all([
-      renderPipeline(device, 'folk people', lay, PEOPLE, { buffers: [meshBuf, inst(3, 12, PERSON_FLOATS * 4)], targets: target, depth: depthState, cullMode: 'back' }),
-      renderPipeline(device, 'folk animals', lay, BEASTS, { buffers: [meshBuf, inst(3, 6, 96)], targets: target, depth: depthState, cullMode: 'back' }),
-      renderPipeline(device, 'folk birds and rabbits', lay, SMALL, { buffers: [meshBuf, inst(3, 6, 96)], targets: target, depth: depthState, cullMode: 'back' }),
-      renderPipeline(device, 'folk houses', lay, HOUSES, { buffers: [{ arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x4' }] }, inst(2, 4, 64)],
-        targets: target, depth: depthState, cullMode: 'none' }),
-      renderPipeline(device, 'folk thrown things', lay, SHOTS, { buffers: [meshBuf, inst(3, 2, 32)], targets: target, depth: depthState, cullMode: 'none' }),
-      renderPipeline(device, 'folk shadows', lay, SHADOWS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }),
-      renderPipeline(device, 'folk marks', lay, MARKS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }),
-    ]);
+    const [[pPeople, pBeasts, pSmall, pHouses, pShots, pShadows, pMarks]] = await Promise.all([basePipeP, cutPipeP, villagePipeP]);
+    this.pPeople = pPeople; this.pBeasts = pBeasts; this.pSmall = pSmall;
+    this.pHouses = pHouses; this.pShots = pShots; this.pShadows = pShadows; this.pMarks = pMarks;
     this._pipes = [this.pPeople, this.pBeasts, this.pSmall, this.pBeasts];
-    await this._loadCut(device, lay, meshBuf, inst, target, depthState);
-    await this._loadVillages(device, engine, hdrFormat, depthState, blend, over, target);
+  }
+  async loadWave2(pause = null) {
+    const a = this._wave2Args;
+    if (!a || this._destroyed) return;
+    this._wave2Args = null;
+    const { device, lay, meshBuf, inst, target, depthState } = a;
+    await this._loadCut(device, lay, meshBuf, inst, target, depthState, pause);
   }
   // The cut twins (the Sword: see CUT in wgsl/folk.js) and their rows, made here once: people with one plane, the
   // rest with two, nothing culled
-  async _loadCut(device, lay, meshBuf, inst, target, depthState) {
+  async _loadCut(device, lay, meshBuf, inst, target, depthState, pause = null) {
     const VB = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST;
     this.bCutPeople = device.createBuffer({ label: 'folk people cut', size: MAX_HALVES * (PERSON_FLOATS + 4) * 4, usage: VB });
     this.bCutBeasts = device.createBuffer({ label: 'folk animals cut', size: MAX_HALVES * 128, usage: VB });
     this.bCutHouses = device.createBuffer({ label: 'folk houses cut', size: MAX_HOUSE_HALVES * HOUSE_CUT_FLOATS * 4, usage: VB });
     this.bCutShots = device.createBuffer({ label: 'folk thrown things cut', size: MAX_SHOT_HALVES * SHOT_CUT_FLOATS * 4, usage: VB });
     const houseMesh = { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x4' }] };
+    if (pause) {
+      const [pPeople, pBeasts] = await Promise.all([
+        renderPipeline(device, 'folk people cut', lay, PEOPLE_CUT, { buffers: [meshBuf, inst(3, 13, PERSON_FLOATS * 4 + 16)], targets: target, depth: depthState, cullMode: 'none' }),
+        renderPipeline(device, 'folk animals cut', lay, BEASTS_CUT, { buffers: [meshBuf, inst(3, 8, 128)], targets: target, depth: depthState, cullMode: 'none' }),
+      ]);
+      if (this._destroyed) return;
+      await pause(50);
+      if (this._destroyed) return;
+      const [pSmall, pHouses, pShots] = await Promise.all([
+        renderPipeline(device, 'folk birds and rabbits cut', lay, SMALL_CUT, { buffers: [meshBuf, inst(3, 8, 128)], targets: target, depth: depthState, cullMode: 'none' }),
+        renderPipeline(device, 'folk houses cut', lay, HOUSES_CUT, { buffers: [houseMesh, inst(2, 6, HOUSE_CUT_FLOATS * 4)], targets: target, depth: depthState, cullMode: 'none' }),
+        renderPipeline(device, 'folk thrown things cut', lay, SHOTS_CUT, { buffers: [meshBuf, inst(3, 4, SHOT_CUT_FLOATS * 4)], targets: target, depth: depthState, cullMode: 'none' }),
+      ]);
+      if (this._destroyed) return;
+      this.pPeopleCut = pPeople; this.pBeastsCut = pBeasts; this.pSmallCut = pSmall; this.pHousesCut = pHouses; this.pShotsCut = pShots;
+      return;
+    }
     [this.pPeopleCut, this.pBeastsCut, this.pSmallCut, this.pHousesCut, this.pShotsCut] = await Promise.all([
       renderPipeline(device, 'folk people cut', lay, PEOPLE_CUT, { buffers: [meshBuf, inst(3, 13, PERSON_FLOATS * 4 + 16)], targets: target, depth: depthState, cullMode: 'none' }),
       renderPipeline(device, 'folk animals cut', lay, BEASTS_CUT, { buffers: [meshBuf, inst(3, 8, 128)], targets: target, depth: depthState, cullMode: 'none' }),
@@ -1440,7 +1498,7 @@ export class FolkDraw {
       pass.drawIndexed(m.count, fam[f], 0, 0, first[f]); c.draws++; c.tris += this.shown[f === 3 ? 5 : f] * fam[f]; this.stats.idxVerts += m.count * fam[f];
     }
     if (this._nHouses) this._drawHomes(pass,c,this.pHouses,this.bHouses,this.homeRows,this._nHouses);
-    if (this._nShots) {
+    if (this._nShots && this.pShots) {
       const m = this.mShots;
       pass.setPipeline(this.pShots); pass.setVertexBuffer(0, m.vb); pass.setVertexBuffer(1, this.bShots); pass.setIndexBuffer(m.ib, m.format);
       pass.drawIndexed(m.count, this._nShots); c.draws++; c.tris += this.shown[4] * this._nShots; this.stats.idxVerts += m.count * this._nShots;
@@ -1488,7 +1546,7 @@ export class FolkDraw {
   }
   // The marks over heads (last: they write no depth, so the sky must already be drawn).
   drawMarks(pass, c) {
-    if (!this._nMarks || !this._on('folkNear')) return;
+    if (!this._nMarks || !this.pMarks || !this._on('folkNear')) return;
     pass.setBindGroup(1, this._group());
     pass.setPipeline(this.pMarks); pass.setVertexBuffer(0, this.bMarks);
     pass.draw(18, this._nMarks); c.draws++; c.tris += 6 * this._nMarks;
@@ -1523,6 +1581,8 @@ export class FolkDraw {
   }
 
   destroy() {
+    this._destroyed = true;
+    this._wave2Args = null;
     for (const b of [this.mFar, this.bFar, this.bGround, this.bGroundNear, this.bFences, this.bSmoke]) b?.destroy();
     this.homeTexture?.destroy();
     for (const m of [this.dressed, this.mPeople, this.mPeopleFar, this.mBeasts, this.mBeastsFar, this.mSmall, this.mShots, this.mHouses, this.mHomes]) if (m) { m.vb.destroy(); m.ib.destroy(); }

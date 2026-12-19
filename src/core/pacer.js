@@ -9,14 +9,17 @@ export class Pacer {
     this.onFrame = null;           // (t, interval) => void
     this.lastFrame = 0;
     this.frames = 0;
+    this.calibrated = false;
     this._tick = this._tick.bind(this);
   }
   // Measures the refresh period from a short run of animation frames.
-  async calibrate(samples = 40) {
+  async calibrate(samples = 40, force = false) {
+    if (this.calibrated && !force) return this.refresh;
     const ts = [];
     for (let i = 0; i < samples; i++) ts.push(await new Promise(r => requestAnimationFrame(r)));
     const d = [];
-    for (let i = 5; i < ts.length; i++) d.push(ts[i] - ts[i - 1]);
+    const skip = samples > 12 ? 5 : 2;
+    for (let i = skip; i < ts.length; i++) d.push(ts[i] - ts[i - 1]);
     d.sort((a, b) => a - b);
     let m = d[d.length >> 1];
     // Safari's clock ticks in whole milliseconds, so every interval there reads 16 or 17 (8 or 9 on a fast screen) and
@@ -31,6 +34,7 @@ export class Pacer {
     if (m > 3 && m < 40) this.refresh = m;
     // Draw on a whole number of refreshes, as close to 30 a second as the screen allows.
     this.target = Math.max(1, Math.round((1000 / 30) / this.refresh)) * this.refresh;
+    this.calibrated = true;
     return this.refresh;
   }
   start(onFrame) {

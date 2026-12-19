@@ -127,15 +127,24 @@ export function fitEaves(houses) {
   extendCourtyard(houses,close,middle);
 }
 
+let _villageFetch = null;
+export function preloadVillage(extended = false) {
+  if (typeof fetch !== 'function') return null;
+  if (!_villageFetch || (extended && !_villageFetch.extended)) {
+    const base = _villageFetch?.base || fetch('./assets/village-v1.bin').then(r => (r.ok ? r.arrayBuffer() : Promise.reject(Error('Village HTTP ' + r.status))));
+    const lod = extended ? fetch('./assets/village-lods.bin').then(r => (r.ok ? r.arrayBuffer() : null)).catch(() => null) : Promise.resolve(null);
+    _villageFetch = { extended, base, lod };
+  }
+  return _villageFetch;
+}
 export async function loadVillage(device,extended=false) {
   let bitmap,texture;
   try{
-    const [r,detail]=await Promise.all([fetch('./assets/village-v1.bin'),
-      extended ? fetch('./assets/village-lods.bin').catch(()=>null) : null]);
-    if(!r.ok)throw Error('Village HTTP '+r.status);
-    const {people,houses,strip}=unpackVillage(await r.arrayBuffer());
-    if(detail?.ok){
-      try{addHomeLods(houses,await detail.arrayBuffer());}
+    const f = preloadVillage(extended);
+    const [buf,detailBuf]=await Promise.all([f.base, extended ? f.lod : null]);
+    const {people,houses,strip}=unpackVillage(buf);
+    if(detailBuf){
+      try{addHomeLods(houses,detailBuf);}
       catch(e){console.warn('Using full village models',e);}
     }
     if(joinery)fitCasements(houses);

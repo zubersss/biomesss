@@ -722,6 +722,21 @@ export class Flowers {
     this.countF = [0, 0]; this.midF = [[0, 0], [0, 0]]; this.fadeF = [0, 0]; this.farOff = false; this._hole = [0, 0, 0, 0];
   }
 
+  static prewarm(device, lFrame, hdrFormat, depthState) {
+    const lAirFrame = layout(device, 'flowers air frame', [L.ubo(0, 'c'), L.tex(1, 'c', 'float', '2d-array'), L.samp(2, 'c')]);
+    const lAir = layout(device, 'flowers air', [L.buf(0, 'c', true), L.buf(1, 'c'), L.buf(2, 'c', true)]);
+    return Promise.all([
+      renderPipeline(device, 'flowers', [lFrame], FLOWER_DRAW, {
+        buffers: [
+          { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
+          { arrayStride: 64, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }, { shaderLocation: 4, offset: 16, format: 'float32x4' },
+            { shaderLocation: 5, offset: 32, format: 'float32x4' }, { shaderLocation: 6, offset: 48, format: 'float32x4' }] },
+          { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 7, offset: 0, format: 'float16x4' }, { shaderLocation: 8, offset: 8, format: 'float16x4' }] }],
+        targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' }).catch(() => {}),
+      computePipeline(device, 'flowers air', [lAirFrame, lAir], FLOWER_AIR).catch(() => {}),
+    ]);
+  }
+
   async load(map, hdrFormat, depthState) {
     const { device, lFrame } = this.engine;
     this.map = map;
@@ -738,20 +753,19 @@ export class Flowers {
     const vb = new Float32Array(verts), ib = new Uint16Array(all.length + (all.length & 1)); ib.set(all);
     this.vb = device.createBuffer({ label: 'flowers', size: vb.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.vb, 0, vb);
     this.ib = device.createBuffer({ label: 'flowers index', size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.ib, 0, ib);
-    this.pipeline = await renderPipeline(device, 'flowers', [lFrame], FLOWER_DRAW, {
-      buffers: [
-        { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
-        { arrayStride: 64, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }, { shaderLocation: 4, offset: 16, format: 'float32x4' },
-          { shaderLocation: 5, offset: 32, format: 'float32x4' }, { shaderLocation: 6, offset: 48, format: 'float32x4' }] },
-        { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 7, offset: 0, format: 'float16x4' }, { shaderLocation: 8, offset: 8, format: 'float16x4' }] }],
-      targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' });
-    // ---- the air in front of each flower, worked out once per instance (FLOWER_AIR) after the clouds' picture of the
-    // frame is made: its own layouts (seen by compute), a frame group per cloud history picture, and per set (small
-    // flowers, giants, grass) the instances read, the air written (16 B each, indexed like them) and the tiles to do
     const { sim, frameUBO, cloudHist, sCloudPic } = this.engine;
     this.lAirFrame = layout(device, 'flowers air frame', [L.ubo(0, 'c'), L.tex(1, 'c', 'float', '2d-array'), L.samp(2, 'c')]);
     this.lAir = layout(device, 'flowers air', [L.buf(0, 'c', true), L.buf(1, 'c'), L.buf(2, 'c', true)]);
-    this.pAir = await computePipeline(device, 'flowers air', [this.lAirFrame, this.lAir], FLOWER_AIR);
+    [this.pipeline, this.pAir] = await Promise.all([
+      renderPipeline(device, 'flowers', [lFrame], FLOWER_DRAW, {
+        buffers: [
+          { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
+          { arrayStride: 64, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }, { shaderLocation: 4, offset: 16, format: 'float32x4' },
+            { shaderLocation: 5, offset: 32, format: 'float32x4' }, { shaderLocation: 6, offset: 48, format: 'float32x4' }] },
+          { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 7, offset: 0, format: 'float16x4' }, { shaderLocation: 8, offset: 8, format: 'float16x4' }] }],
+        targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' }),
+      computePipeline(device, 'flowers air', [this.lAirFrame, this.lAir], FLOWER_AIR),
+    ]);
     this.bgAirFrame = cloudHist.map((t, i) => bindGroup(device, 'flowers air frame ' + i, this.lAirFrame, [frameUBO, t.view, sCloudPic]));
     // (the tiles of each set at its own 256-byte-aligned part of one small buffer, uploaded once a frame)
     const qs = AIR_SETS;

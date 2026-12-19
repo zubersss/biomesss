@@ -136,6 +136,7 @@ export class Sim {
     // ?unroll=0 keeps the loops, ?unroll=1 the written-out forms, without a trial.
     const um = typeof location !== 'undefined' ? /[?&]unroll=([01])(&|$)/.exec(location.search || '') : null;
     this.altForce = um ? (um[1] === '1' ? 'b' : 'a') : null;
+    this.altCache = null;          // optional cached { stageName: 'a'|'b' } from prior load on this GPU
     this.alts = new Map();         // stage name -> { slot, bit, a: [ms], b: [ms], next, use, why }
     this._altFrame = -1;
   }
@@ -154,71 +155,124 @@ export class Sim {
     this.specs.push({ name, code, inputs, outputs, samplers, reps, buffers, words, alt });
   }
 
-  // Compiles the stages and makes the bind groups for every schedule and every step of the cycle.
-  async build(progress) {
-    for (let k = 0; k < SCHEDULES.length; k++) for (const sp of this.specs) for (const o of sp.outputs) o.sched[k] = SCHEDULES[k][sp.name] || [1, 0];
-    for (let k = 0; k < SCHEDULES.length; k++) for (const w of Object.values(this.words)) w.sched[k] = SCHEDULES[k][w.owner] || [1, 0];
-    const pipes = new Map();
-    let done = 0;
+  // Compiles the stages and makes the bind groups for the requested schedules (or all schedules).
+  // When initialSchedule is provided, Wave 1 compiles only that active schedule (saving 10-12 heavy
+  // compute shader compiles during loading), and buildExtraSchedules() compiles the rest in Wave 2.
+  async _compileSchedules(schedIndices, progress, includeAlt = true, pause = null) {
+    const pipes = this._pipes || (this._pipes = new Map());
+    const seenKeys = this._seenKeys || (this._seenKeys = new Set());
+    const jobs = [];
+    let powderJob = this.powderReady || Promise.resolve();
+    const run = fn => (pause ? fn : fn());
     for (const sp of this.specs) {
-      const entries = []; let b = 0;
-      for (const i of sp.inputs) entries.push(L.tex(b++, 'c', i.type || (i.f.format === F16 ? 'float' : UNF), i.dim || (i.f.depth > 1 ? '3d' : '2d')));
-      for (let k = 0; k < sp.samplers + sp.reps; k++) entries.push(L.samp(b++, 'c'));
-      for (const o of sp.outputs) entries.push(L.store(b++, o.format, o.depth > 1 ? '3d' : '2d'));
-      for (const bf of sp.buffers) entries.push(L.buf(b++, 'c', !!(bf && bf.ro)));
-      for (const w of sp.words) entries.push(L.buf(b++, 'c', !w.out));
-      sp.layout = layout(this.device, sp.name, entries);
-      for (let k = 0; k < SCHEDULES.length; k++) {
+      if (!sp.layout) {
+        const entries = []; let b = 0;
+        for (const i of sp.inputs) entries.push(L.tex(b++, 'c', i.type || (i.f.format === F16 ? 'float' : UNF), i.dim || (i.f.depth > 1 ? '3d' : '2d')));
+        for (let k = 0; k < sp.samplers + sp.reps; k++) entries.push(L.samp(b++, 'c'));
+        for (const o of sp.outputs) entries.push(L.store(b++, o.format, o.depth > 1 ? '3d' : '2d'));
+        for (const bf of sp.buffers) entries.push(L.buf(b++, 'c', !!(bf && bf.ro)));
+        for (const w of sp.words) entries.push(L.buf(b++, 'c', !w.out));
+        sp.layout = layout(this.device, sp.name, entries);
+      }
+      const cachedForm = !this.altForce && this.altCache ? this.altCache[sp.name] : null;
+      for (const k of schedIndices) {
         const [period, phase] = SCHEDULES[k][sp.name] || [1, 0], key = sp.name + '|' + period + '|' + phase;
-        if (!pipes.has(key)) {
-          const compile = (suffix, code) => computePipeline(this.device, sp.name + ' x' + period + suffix, [this.lU, sp.layout],
-            code.replaceAll('STAGE_PERIOD', period.toFixed(1)).replaceAll('STAGE_PHASE', String(phase)));
+        const compile = (suffix, code) => computePipeline(this.device, sp.name + ' x' + period + suffix, [this.lU, sp.layout],
+          code.replaceAll('STAGE_PERIOD', period.toFixed(1)).replaceAll('STAGE_PHASE', String(phase)));
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
           if (sp.name === 'particles') {
-            const result = await particlePipelines(particlePath, sp.code, compile);
-            pipes.set(key, result.pipeline);
-            if (result.spawn) pipes.set(key + '|spawn', result.spawn);
-            this.particleRoute = result.route;
-            if (result.pipeline && PARTICLE_CARRY) {
-              // A small independent shader keeps the existing Vulkan fallback
-              // viable. Validation failures must still fail the build.
-              try {
-                const carry=await grainPipeline(carryFusion,active=>
-                  compile(' carry',active || !carryFusion ? PARTICLE_CARRY : legacyCarry(PARTICLE_CARRY)));
-                pipes.set(key + '|carry',carry.pipeline);
-                this.carryReady=true;
-                if(POWDER){
-                  try {
-                    const trial=grainWork || grainFlow;
-                    const grains=await grainPipeline(trial, active =>
-                      compile(' independent grains',trial && !active ? directBankShader(false) : POWDER));
-                    this.powderPipeline=grains.pipeline;
-                    this.sharedWhirl=grainWork && grains.optimized;
-                    this.grainFlow=grainFlow && grains.optimized;
-                    this.powderFallbackCompile=trial && grains.optimized ? ()=>compile(' independent grains fallback',directBankShader(false)) : null;
-                  }
-                  catch(error){
-                    if(!particleDriverError(error))throw error;
-                    console.warn('Fine grains unavailable on this adapter',error);
-                  }
+            const pJob = (async () => {
+              const carryPromise = PARTICLE_CARRY
+                ? grainPipeline(carryFusion, active =>
+                    compile(' carry', active || !carryFusion ? PARTICLE_CARRY : legacyCarry(PARTICLE_CARRY)))
+                    .catch(error => { if (!particleDriverError(error)) throw error; console.warn('Carry unavailable on this adapter', error); return null; })
+                : Promise.resolve(null);
+              const trial = grainWork || grainFlow;
+              const powderPromise = (PARTICLE_CARRY && POWDER)
+                ? grainPipeline(trial, active =>
+                    compile(' independent grains', trial && !active ? directBankShader(false) : POWDER))
+                    .catch(error => { if (!particleDriverError(error)) throw error; console.warn('Fine grains unavailable on this adapter', error); return null; })
+                : Promise.resolve(null);
+              const [result, carry, grains] = await Promise.all([
+                particlePipelines(particlePath, sp.code, compile),
+                carryPromise,
+                powderPromise,
+              ]);
+              pipes.set(key, result.pipeline);
+              if (result.spawn) pipes.set(key + '|spawn', result.spawn);
+              this.particleRoute = result.route;
+              if (result.pipeline && carry) {
+                pipes.set(key + '|carry', carry.pipeline);
+                this.carryReady = true;
+                if (grains) {
+                  this.powderPipeline = grains.pipeline;
+                  this.sharedWhirl = grainWork && grains.optimized;
+                  this.grainFlow = grainFlow && grains.optimized;
+                  this.powderFallbackCompile = trial && grains.optimized ? () => compile(' independent grains fallback', directBankShader(false)) : null;
                 }
-              } catch (error) {
-                if(!particleDriverError(error))throw error;
-                console.warn('Carry unavailable on this adapter',error);
               }
-            }
-          } else pipes.set(key, await compile('', sp.code));
+            })();
+            powderJob = pJob;
+            jobs.push({ name: sp.name, promise: pause ? () => pJob : pJob });
+          } else if (sp.alt && cachedForm === 'b') {
+            jobs.push({
+              name: sp.name,
+              promise: run(() => computePipeline(this.device, sp.name + ' x' + period + ' written out', [this.lU, sp.layout],
+                sp.alt.replaceAll('STAGE_PERIOD', period.toFixed(1)).replaceAll('STAGE_PHASE', String(phase)))
+                .then(p => { pipes.set(key, p); pipes.set(key + '|b', p); })
+                .catch(async e => {
+                  console.warn('sim: the written-out form of ' + sp.name + ' was refused; the loop is kept', e);
+                  sp.alt = null;
+                  pipes.set(key, await compile('', sp.code));
+                })),
+            });
+          } else {
+            jobs.push({ name: sp.name, promise: run(() => compile('', sp.code).then(p => { pipes.set(key, p); })) });
+          }
         }
-        // (the second form: if this GPU refuses it, the stage keeps its one form)
-        if (sp.alt && !pipes.has(key + '|b')) {
-          try {
-            pipes.set(key + '|b', await computePipeline(this.device, sp.name + ' x' + period + ' written out', [this.lU, sp.layout],
-              sp.alt.replaceAll('STAGE_PERIOD', period.toFixed(1)).replaceAll('STAGE_PHASE', String(phase))));
-          } catch (e) { console.warn('sim: the written-out form of ' + sp.name + ' was refused; the loop is kept', e); sp.alt = null; }
+        // (the second form: if this GPU refuses it, the stage keeps its one form; skipped when cached winner is known or deferred to Wave 2)
+        if (includeAlt && sp.alt && cachedForm !== 'a' && cachedForm !== 'b' && !seenKeys.has(key + '|b')) {
+          seenKeys.add(key + '|b');
+          jobs.push({
+            name: sp.name,
+            promise: run(() => computePipeline(this.device, sp.name + ' x' + period + ' written out', [this.lU, sp.layout],
+              sp.alt.replaceAll('STAGE_PERIOD', period.toFixed(1)).replaceAll('STAGE_PHASE', String(phase)))
+              .then(p => { pipes.set(key + '|b', p); })
+              .catch(e => { console.warn('sim: the written-out form of ' + sp.name + ' was refused; the loop is kept', e); sp.alt = null; })),
+          });
+        } else if (sp.alt && cachedForm === 'a') {
+          sp.alt = null;
         }
       }
-      progress(++done / this.specs.length, 'Preparing the world: ' + sp.name);
     }
-    for (let k = 0; k < SCHEDULES.length; k++) {
+    this.powderReady = powderJob;
+    let done = 0;
+    const total = Math.max(1, jobs.length);
+    if (pause) {
+      for (const j of jobs) {
+        if (this._destroyed) return;
+        await j.promise();
+        if (progress) progress(++done / total, 'Preparing the world: ' + j.name);
+        if (this._destroyed) return;
+        await pause(45);
+      }
+    } else {
+      await Promise.all(jobs.map(j => j.promise.then(() => { if (progress) progress(++done / total, 'Preparing the world: ' + j.name); })));
+    }
+    if (this._destroyed) return;
+    for (const k of schedIndices) {
+      const existing = this.sets[k];
+      if (existing) {
+        // Patch pipelineB onto already-built schedule once Wave-2 alt forms finish!
+        for (let si = 0; si < this.specs.length; si++) {
+          const sp = this.specs[si];
+          const [period, phase] = SCHEDULES[k][sp.name] || [1, 0];
+          const pkey = sp.name + '|' + period + '|' + phase;
+          if (sp.alt && !existing[si].pipelineB) existing[si].pipelineB = pipes.get(pkey + '|b') || null;
+        }
+        continue;
+      }
       const set = [];
       for (const sp of this.specs) {
         const [period, phase] = SCHEDULES[k][sp.name] || [1, 0];
@@ -240,25 +294,90 @@ export class Sim {
           carry: pipes.get(pkey + '|carry'),
           dispatch: !o0 ? [1, 1, 1] : o0.depth > 1 ? [Math.ceil(o0.n / 4), Math.ceil(o0.n / 4 / (slabs || 1)), Math.ceil(o0.depth / 4)] : [Math.ceil(o0.n / 8), Math.ceil(o0.n / 8 / (slabs || 1)), 1] });
       }
-      this.sets.push(set);
+      this.sets[k] = set;
+      this.stageOf[k] = Object.fromEntries(set.map(st => [st.name, st]));
     }
-    this.stages = this.sets[0];
-    // (a stage's second form is used only where every schedule has it)
+  }
+
+  _initAlts(builtSets) {
     let bit = 0;
     for (const sp of this.specs) {
-      if (!sp.alt || !this.sets.every(set => set.find(st => st.name === sp.name).pipelineB)) continue;
-      this.alts.set(sp.name, { slot: this.sets[0].findIndex(st => st.name === sp.name), bit: 1 << bit++, a: [], b: [], next: 'a', use: this.altForce, why: this.altForce ? 'asked for' : '' });
+      if (!sp.alt || !builtSets.every(set => set && set.find(st => st.name === sp.name).pipelineB)) continue;
+      if (this.alts.has(sp.name)) { bit++; continue; }
+      const cached = !this.altForce && this.altCache ? this.altCache[sp.name] : null;
+      const use = this.altForce || cached || null;
+      const why = this.altForce ? 'asked for' : cached ? 'cached' : '';
+      this.alts.set(sp.name, { slot: this.stages.findIndex(st => st.name === sp.name), bit: 1 << bit++, a: [], b: [], next: 'a', use, why });
     }
+  }
+
+  async build(progress, opts = null) {
+    for (let k = 0; k < SCHEDULES.length; k++) for (const sp of this.specs) for (const o of sp.outputs) o.sched[k] = SCHEDULES[k][sp.name] || [1, 0];
+    for (let k = 0; k < SCHEDULES.length; k++) for (const w of Object.values(this.words)) w.sched[k] = SCHEDULES[k][w.owner] || [1, 0];
+    this.sets = new Array(SCHEDULES.length).fill(null);
+    this.stageOf = new Array(SCHEDULES.length).fill(null);
+    const k0 = opts && Number.isInteger(opts.initialSchedule) && opts.initialSchedule >= 0 && opts.initialSchedule < SCHEDULES.length ? opts.initialSchedule : null;
+    const deferAlt = !!(opts && opts.deferAlt && !this.altForce && !this.altCache);
+    this._deferAlt = deferAlt;
+    const initialList = k0 !== null ? [k0] : Array.from({ length: SCHEDULES.length }, (_, i) => i);
+    this._pendingSchedules = k0 !== null ? Array.from({ length: SCHEDULES.length }, (_, i) => i).filter(i => i !== k0) : [];
+    await this._compileSchedules(initialList, progress, !deferAlt);
+    if (this._destroyed) return;
+    const baseK = k0 !== null ? k0 : 0;
+    this.schedule = this.wantSchedule = baseK;
+    this.stages = this.sets[baseK];
+    if (!deferAlt) this._initAlts(initialList.map(i => this.sets[i]));
     this.particleStageName = 'particles';
-    // per schedule: the stage of each name (for writeUniforms: which of the stages that rest run this step)
-    this.stageOf = this.sets.map(set => Object.fromEntries(set.map(st => [st.name, st])));
+  }
+
+  ensureSchedule(k) {
+    if (this._destroyed || k < 0 || k >= SCHEDULES.length || this.sets[k]) return Promise.resolve();
+    this._schedJobs = this._schedJobs || new Map();
+    let p = this._schedJobs.get(k);
+    if (p) return p;
+    p = this._compileSchedules([k], null, !this._deferAlt).then(() => {
+      if (!this._destroyed) this._initAlts(this.sets.filter(Boolean));
+    }).catch(err => {
+      this._schedJobs.delete(k);
+      console.warn('schedule ' + k + ':', err?.message || err);
+    });
+    this._schedJobs.set(k, p);
+    return p;
+  }
+
+  async buildExtraSchedules(pause = null) {
+    if (this._destroyed) return;
+    const deferAlt = this._deferAlt;
+    const pending = this._pendingSchedules || [];
+    this._pendingSchedules = [];
+    this._deferAlt = false;
+    if (!deferAlt && !pending.length) return;
+    for (const k of pending) {
+      if (this._destroyed) return;
+      await this._compileSchedules([k], null, !deferAlt, pause);
+      if (pause && !this._destroyed) await pause(60);
+    }
+    if (deferAlt && !this._destroyed) {
+      const all = Array.from({ length: SCHEDULES.length }, (_, i) => i);
+      for (const k of all) {
+        if (this._destroyed) return;
+        await this._compileSchedules([k], null, true, pause);
+        if (pause && !this._destroyed) await pause(60);
+      }
+    }
+    if (this._destroyed) return;
+    this._initAlts(this.sets.filter(Boolean));
   }
 
   // Asks for a coarser or finer schedule; it takes over at the next step where all schedules agree on the copies.
   // (the stages that rest work every tile in full for two runs once it has: see step)
-  setSchedule(k) { this.wantSchedule = Math.max(0, Math.min(SCHEDULES.length - 1, k)); }
+  setSchedule(k) {
+    k = Math.max(0, Math.min(SCHEDULES.length - 1, k));
+    this.wantSchedule = k;
+    if (!this.sets[k]) this.ensureSchedule(k);
+  }
 
-  async load(map, progress = () => {}) {
+  prepare(map) {
     const { device } = this; const n = map.n; this.n = n; this.map = map;
     this.sLin = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
     this.sRepLin = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
@@ -375,35 +494,115 @@ export class Sim {
     this.declare('wind', WIND, [{ f: Wind }, { f: H }, { f: S }, { f: X }], [Wind], { samplers: 1, buffers: [{ buf: this.windCfdBuf, ro: true }] });
     this._declareWater();
     const wS = this.words.ground;
-    const alt = (code, loops) => this.altForce === 'a' ? null : unrollAll(code, loops);
-    this.declare('sand and snow', GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1,
-      alt: alt(GRANULAR, [['for (var j = 0; j < 5; j++) {', 'fn main('], ['for (var i = 1; i < 5; i++) {', 'fn main(']]) });
-    this.declare('ground state', GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1, words: [{ w: wS, out: true }],
-      alt: alt(GROUND, [['for (var i = 0; i < 4; i++) {', 'var heatIn = 0.0; var lap = 0.0;']]) });
-    this.declare('clouds', CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
-    this.declare('rain and shadow', SKY2D, [{ f: C }], [K], { samplers: 1 });
-    this.declare('cloud seeds', CLOUD_SEEDS, [], [CM], { buffers: [this.cloudSeedBuf, this.cloudParamBuf] });
-    this.declare('cloud body', CLOUD_BODY, [{ f: CV, type: 'float' }, { f: CM }, { f: C }, { f: H }, { f: Wind }, { f: Grav }, { f: this.cloudEditTex, type: 'float' }, { f: this.cloudShapeTex, type: 'float', dim: '3d' }, { f: this.cloudAtlasTex, type: 'float', dim: '3d' }], [CV], { samplers: 1, reps: 1, buffers: [this.cloudParamBuf, this.cloudSeedBuf, { buf: this.windCfdBuf, ro: true }] });
-    this.declare('cloud columns', CLOUD_COLS, [fresh(CV)], [CC]);
-    this.declare('cloud blocks', CLOUD_BLOCKS, [fresh(CC)], [CK]);
-    this.declare('fine detail', FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
-    this.declare('cover', COVER, [fresh(Lf), fresh(V), fresh(E), fresh(Wind)], [Cover]);
-    this.declare('light', LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
-    this.declare('flowers', FLOWERS, [{ f: B }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H }, Kind, Orig, { f: Gr }], [B, Gr], { samplers: 1 });
-    this.declare('flowers near', FLOWERS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.flowerBuf, this.villageRows] });
-    this.declare('giants near', GIANTS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.giantBuf] });
-    this.declare('grass near', GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr), fresh(Fi)], [], { samplers: 1, buffers: [this.grassBuf, this.villageRows] });
-    for (let k = 0; k < GRASS_FAR.length; k++) this.declare('grass ring ' + k, GRASS_RING[k], [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.farBuf[k], this.villageRows] });
-    this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind, fresh(Gr), ...(dense?[fresh(Lf)]:[])], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf, ...(this.powderDrawBuf ? [this.powderDrawBuf] : [])] });
-    this.declare('probe', PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
-    this.declare('folk probe', FOLK_PROBE, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(Lf)], [], { samplers: 1, buffers: [this.folkIn, this.folkOut] });
-    // (the far map, made from the seed map as it is finished, so the two are current together; it wraps as the seed map)
-    const CF = this.field('CF', FAR_MAP_N, F16);
-    CF.wraps = true;
-    this.declare('cloud far map', CLOUD_FAR_MAP, [fresh(CM)], [CF]);
-    await this.build(progress);
+    this._declareCommon({
+      G, L0, Orig, Kind, Grav, Wind, H, D, V, Lf, S, X, A, M, C, K, CV, CM, CC, CK, Fi, Cover, Sh, Gd, E, B, Gr,
+      wS,
+      windCfdBuf: this.windCfdBuf, cloudSeedBuf: this.cloudSeedBuf, cloudParamBuf: this.cloudParamBuf,
+      cloudEditTex: this.cloudEditTex, cloudShapeTex: this.cloudShapeTex, cloudAtlasTex: this.cloudAtlasTex,
+      flowerBuf: this.flowerBuf, villageRows: this.villageRows, giantBuf: this.giantBuf, grassBuf: this.grassBuf,
+      farBuf: this.farBuf, particleBuf: this.particleBuf, censusBuf: this.censusBuf, powderDrawBuf: this.powderDrawBuf,
+      probeBuf: this.probeBuf, folkIn: this.folkIn, folkOut: this.folkOut,
+      CF: (() => { const cf = this.field('CF', FAR_MAP_N, F16); cf.wraps = true; return cf; })(),
+    });
+    for (let k = 0; k < SCHEDULES.length; k++) for (const sp of this.specs) for (const o of sp.outputs) o.sched[k] = SCHEDULES[k][sp.name] || [1, 0];
+    for (let k = 0; k < SCHEDULES.length; k++) for (const w of Object.values(this.words)) w.sched[k] = SCHEDULES[k][w.owner] || [1, 0];
     this.reset();
-    await Promise.all([this._loadMove(), wildPhysics && this._loadBed()]);
+  }
+
+  _declareCommon(r) {
+    const fresh = f => ({ f, fresh: true });
+    const alt = (code, loops) => this.altForce === 'a' ? null : unrollAll(code, loops);
+    this.declare('sand and snow', GRANULAR, [{ f: r.Gd }, { f: r.Lf }, { f: r.V }, { f: r.S }, { f: r.X }, { f: r.A }, { f: r.M }, { f: r.Wind }, { f: r.Grav }, { f: r.K }, r.L0, { f: r.H }], [r.Lf, r.A, r.M, r.H], { samplers: 1,
+      alt: alt(GRANULAR, [['for (var j = 0; j < 5; j++) {', 'fn main('], ['for (var i = 1; i < 5; i++) {', 'fn main(']]) });
+    this.declare('ground state', GROUND, [{ f: r.H }, { f: r.Lf }, { f: r.V }, { f: r.S }, { f: r.X }, { f: r.A }, { f: r.Wind }, { f: r.K }, r.G, { f: r.E }, r.Orig, { f: r.M }, r.Kind, { f: r.Sh }], [r.S, r.X, r.Gd, r.E], { samplers: 1, words: [{ w: r.wS, out: true }],
+      alt: alt(GROUND, [['for (var i = 0; i < 4; i++) {', 'var heatIn = 0.0; var lap = 0.0;']]) });
+    this.declare('clouds', CLOUDS, [{ f: r.C }, { f: r.H }, { f: r.V }, { f: r.S }, { f: r.Wind }, { f: r.Grav }], [r.C], { samplers: 1 });
+    this.declare('rain and shadow', SKY2D, [{ f: r.C }], [r.K], { samplers: 1 });
+    this.declare('cloud seeds', CLOUD_SEEDS, [], [r.CM], { buffers: [r.cloudSeedBuf, r.cloudParamBuf] });
+    this.declare('cloud body', CLOUD_BODY, [{ f: r.CV, type: 'float' }, { f: r.CM }, { f: r.C }, { f: r.H }, { f: r.Wind }, { f: r.Grav }, { f: r.cloudEditTex, type: 'float' }, { f: r.cloudShapeTex, type: 'float', dim: '3d' }, { f: r.cloudAtlasTex, type: 'float', dim: '3d' }], [r.CV], { samplers: 1, reps: 1, buffers: [r.cloudParamBuf, r.cloudSeedBuf, { buf: r.windCfdBuf, ro: true }] });
+    this.declare('cloud columns', CLOUD_COLS, [fresh(r.CV)], [r.CC]);
+    this.declare('cloud blocks', CLOUD_BLOCKS, [fresh(r.CC)], [r.CK]);
+    this.declare('fine detail', FINE, [{ f: r.Fi }, { f: r.V }, { f: r.K }, { f: r.Wind }], [r.Fi], { samplers: 1 });
+    this.declare('cover', COVER, [fresh(r.Lf), fresh(r.V), fresh(r.E), fresh(r.Wind)], [r.Cover]);
+    this.declare('light', LIGHT, [fresh(r.H), { f: r.Sh }, { f: r.X }], [r.Sh], { samplers: 1 });
+    this.declare('flowers', FLOWERS, [{ f: r.B }, { f: r.S }, { f: r.Wind }, { f: r.Grav }, { f: r.V }, { f: r.H }, r.Kind, r.Orig, { f: r.Gr }], [r.B, r.Gr], { samplers: 1 });
+    this.declare('flowers near', FLOWERS_NEAR, [fresh(r.H), fresh(r.B), fresh(r.S), fresh(r.Wind), fresh(r.Grav), fresh(r.E), fresh(r.M), { f: r.Sh }, fresh(r.V), r.Kind, fresh(r.Gr)], [], { samplers: 1, buffers: [r.flowerBuf, r.villageRows] });
+    this.declare('giants near', GIANTS_NEAR, [fresh(r.H), fresh(r.B), fresh(r.S), fresh(r.Wind), fresh(r.Grav), fresh(r.E), fresh(r.M), { f: r.Sh }, fresh(r.V), r.Kind, fresh(r.Gr)], [], { samplers: 1, buffers: [r.giantBuf] });
+    this.declare('grass near', GRASS_NEAR, [fresh(r.H), fresh(r.S), fresh(r.X), fresh(r.Wind), fresh(r.Grav), fresh(r.E), fresh(r.M), { f: r.Sh }, fresh(r.V), r.Kind, fresh(r.Gr), fresh(r.Fi)], [], { samplers: 1, buffers: [r.grassBuf, r.villageRows] });
+    for (let k = 0; k < GRASS_FAR.length; k++) this.declare('grass ring ' + k, GRASS_RING[k], [fresh(r.H), fresh(r.S), fresh(r.X), fresh(r.Wind), fresh(r.Grav), fresh(r.E), fresh(r.M), { f: r.Sh }, fresh(r.V), r.Kind, fresh(r.Gr)], [], { samplers: 1, buffers: [r.farBuf[k], r.villageRows] });
+    this.declare('particles', PARTICLES, [fresh(r.H), fresh(r.D), fresh(r.V), fresh(r.S), fresh(r.A), fresh(r.M), fresh(r.Wind), fresh(r.Grav), { f: r.K }, fresh(r.X), fresh(r.B), r.Kind, fresh(r.Gr), ...(dense?[fresh(r.Lf)]:[])], [], { samplers: 1, buffers: [r.particleBuf, r.censusBuf, ...(r.powderDrawBuf ? [r.powderDrawBuf] : [])] });
+    this.declare('probe', PROBE, [fresh(r.H), fresh(r.D), fresh(r.V), fresh(r.Lf), fresh(r.S), fresh(r.M), fresh(r.Wind), fresh(r.Grav), fresh(r.A), { f: r.K }], [], { samplers: 1, buffers: [r.probeBuf] });
+    this.declare('folk probe', FOLK_PROBE, [fresh(r.H), fresh(r.D), fresh(r.V), fresh(r.S), fresh(r.X), fresh(r.Wind), fresh(r.Grav), fresh(r.E), fresh(r.Lf)], [], { samplers: 1, buffers: [r.folkIn, r.folkOut] });
+    this.declare('cloud far map', CLOUD_FAR_MAP, [fresh(r.CM)], [r.CF]);
+  }
+
+  // Zero-VRAM pre-compilation of active-schedule Sim compute pipelines into util.js's device cache
+  // while map workers are still generating the terrain (100% cache hits when Sim.build() runs!).
+  static async prewarm(gpu, initialSchedule = 2, altCache = null, deferAlt = false, cancel = null) {
+    const tmp = new Sim(gpu);
+    tmp.altCache = altCache;
+    tmp.lU = layout(gpu.device, 'sim uniforms', [L.ubo(0, 'c')]);
+    const f2 = fmt => ({ format: fmt, depth: 1 });
+    const f3 = (fmt, d) => ({ format: fmt, depth: d });
+    const ro = { buf: true, ro: true }, rw = {};
+    const Grav = f2(F16), Wind = f2(F16), H = f2(R32), D = f2(R32), V = f2(F16), F = f2(F16);
+    const Lf = f2(F16), S = f2(F16), X = f2(F16), A = f2(F16), M = f2(F16), C = f3(F16, 24), K = f2(F16);
+    const CV = f3('rgba8unorm', VOL_L), CM = f2(F16), CC = f2('rgba8unorm'), CK = f2('rgba8unorm');
+    const Fi = f2(F16), Cover = f2(F16), Sh = f2(F16), Gd = f2(R32), E = f2(F16), B = f2(F16), Gr = f2(F16), CF = f2(F16);
+    const G = { f: f2(R32), type: UNF }, L0 = { f: f2(F16), type: 'float' }, Orig = { f: f2('rgba8unorm'), type: 'float' }, Kind = { f: f2('rgba8unorm'), type: 'float' };
+    const wW = {}, wF = {}, wS = {};
+    tmp.declare('gravity', GRAVITY, [{ f: Grav, type: UNF }], [Grav]);
+    tmp.declare('wind', WIND, [{ f: Wind }, { f: H }, { f: S }, { f: X }], [Wind], { samplers: 1, buffers: [ro] });
+    tmp.declare('water flux', WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1, words: [{ w: wW }, { w: wF }, { w: wF, out: true }] });
+    tmp.declare('water depth', WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, { f: F, fresh: true }, { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wS }] });
+    tmp._declareCommon({
+      G, L0, Orig, Kind, Grav, Wind, H, D, V, Lf, S, X, A, M, C, K, CV, CM, CC, CK, Fi, Cover, Sh, Gd, E, B, Gr, CF,
+      wS, windCfdBuf: ro, cloudSeedBuf: rw, cloudParamBuf: rw,
+      cloudEditTex: f2('rg16float'), cloudShapeTex: f3('rgba8unorm', 128), cloudAtlasTex: f3('rgba8unorm', 256),
+      flowerBuf: rw, villageRows: rw, giantBuf: rw, grassBuf: rw, farBuf: GRASS_FAR.map(() => rw),
+      particleBuf: rw, censusBuf: rw, powderDrawBuf: BANK_DRAW_CAP ? rw : null, probeBuf: rw, folkIn: rw, folkOut: rw,
+    });
+    const sched = SCHEDULES[initialSchedule] || SCHEDULES[0];
+    const jobs = [];
+    let count = 0;
+    for (const sp of tmp.specs) {
+      if ((cancel && cancel.stop) || gpu.lost) return;
+      const entries = []; let b = 0;
+      for (const i of sp.inputs) entries.push(L.tex(b++, 'c', i.type || (i.f.format === F16 ? 'float' : UNF), i.dim || (i.f.depth > 1 ? '3d' : '2d')));
+      for (let k = 0; k < sp.samplers + sp.reps; k++) entries.push(L.samp(b++, 'c'));
+      for (const o of sp.outputs) entries.push(L.store(b++, o.format, o.depth > 1 ? '3d' : '2d'));
+      for (const bf of sp.buffers) entries.push(L.buf(b++, 'c', !!(bf && bf.ro)));
+      for (const w of sp.words) entries.push(L.buf(b++, 'c', !w.out));
+      const spLay = layout(gpu.device, sp.name, entries);
+      const [period, phase] = sched[sp.name] || [1, 0];
+      const compile = (suffix, code) => computePipeline(gpu.device, sp.name + ' x' + period + suffix, [tmp.lU, spLay],
+        code.replaceAll('STAGE_PERIOD', period.toFixed(1)).replaceAll('STAGE_PHASE', String(phase))).catch(() => {});
+      const cachedForm = !tmp.altForce && altCache ? altCache[sp.name] : null;
+      if (sp.name === 'particles') {
+        if (PARTICLE_CARRY) jobs.push(grainPipeline(carryFusion, active => compile(' carry', active || !carryFusion ? PARTICLE_CARRY : legacyCarry(PARTICLE_CARRY))).catch(() => {}));
+        if (PARTICLE_CARRY && POWDER) { const tr = grainWork || grainFlow; jobs.push(grainPipeline(tr, active => compile(' independent grains', tr && !active ? directBankShader(false) : POWDER)).catch(() => {})); }
+        jobs.push(particlePipelines(particlePath, sp.code, compile).catch(() => {}));
+      } else if (sp.alt && cachedForm === 'b') {
+        jobs.push(compile(' written out', sp.alt));
+      } else {
+        jobs.push(compile('', sp.code));
+        if (!deferAlt && sp.alt && cachedForm !== 'a') jobs.push(compile(' written out', sp.alt));
+      }
+      if (++count % 4 === 0) await new Promise(r => setTimeout(r, 8));
+    }
+    if ((cancel && cancel.stop) || gpu.lost) return;
+    const fuelLay = layout(gpu.device, 'house fuel', [L.tex(0, 'c'), L.store(1, 'rgba16float'), L.buf(2, 'c', true)]);
+    jobs.push(computePipeline(gpu.device, 'house fuel', [fuelLay], FOLK_FUEL).catch(() => {}));
+    return Promise.all(jobs);
+  }
+
+  async finish(progress = () => {}, opts = null) {
+    await Promise.all([this.build(progress, opts), this._loadMove(false), wildPhysics && this._loadBed(false)]);
+  }
+
+  async load(map, progress = () => {}) {
+    this.prepare(map);
+    await this.finish(progress);
   }
 
   _declareWater() {
@@ -419,7 +618,7 @@ export class Sim {
 
   // Refresh both copies. G can rest for many turns, and at the mobile
   // schedule water can run twice before a new G reaches the H stage.
-  async _loadBed() {
+  async _loadBed(defer = false) {
     const {device, fields: {G,H,E,L:loose,V}} = this;
     const name = 'edited stream bed';
     const inputs = layout(device, name, [L.ubo(0,'c'), L.tex(1,'c',UNF),
@@ -429,7 +628,13 @@ export class Sim {
     this.bedGroups = Array.from({length:8}, (_,i) => bindGroup(device, name, inputs,
       [this.bedBox, this.tGround.view, E.tex[i>>2].view, loose.tex[i>>1&1].view, V.tex[i&1].view,
        G.tex[0].view, G.tex[1].view, H.tex[0].view, H.tex[1].view]));
-    this.bedPipe = await computePipeline(device, name, [inputs], EDIT_BED);
+    this._bedLay = inputs;
+    if (!defer) this.bedPipe = await computePipeline(device, name, [inputs], EDIT_BED);
+  }
+  async loadBedPipe() {
+    if (this.bedPipe || !this._bedLay || this._destroyed) return;
+    const p = await computePipeline(this.device, 'edited stream bed', [this._bedLay], EDIT_BED);
+    if (!this._destroyed) this.bedPipe = p;
   }
 
   // ImpactTerrain has just uploaded these base heights. Batch adjacent
@@ -445,6 +650,7 @@ export class Sim {
   }
 
   _applyBed(pass) {
+    if (!this.bedPipe) return;
     const {steps:s, schedule:k, fields:{E, L, V}, bedBox} = this;
     const bits = E.curAt(s,k)*4 + L.curAt(s,k)*2 + V.curAt(s,k);
     const b = bedBox.u32;
@@ -632,20 +838,20 @@ export class Sim {
   // nothing is compiled or allocated during play): the three pipelines (with the async call, in parallel), the
   // scratch pictures a move goes through (in this.scratch, one per format of the pictures that never change), and
   // the buffers and textures (in this._moveRes; the same objects are kept under their old names on the Sim).
-  async _loadMove() {
+  async _loadMove(defer = false) {
     const { device } = this, n = this.n, T = n / TILE_CELLS, bytes = Math.max(16, T * T * 4);
     this.scratch = this.scratch || {};
     // (only where the window can move: a world; shift() makes any missing one itself)
     if (this.map.world) for (const st of this.stills) { const fmt = st.tex.format; if (!this.scratch[fmt]) this.scratch[fmt] = device.createTexture({ label: 'scratch ' + fmt, size: [n, n], format: fmt, usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST }); }
     // the particles moved with the window
     this.shiftUBO = uniformBuffer(device, 'particles move', 4);
-    const lay = layout(device, 'particles move', [L.ubo(0, 'c'), L.buf(1, 'c')]);
+    const lay = this._shiftLay = layout(device, 'particles move', [L.ubo(0, 'c'), L.buf(1, 'c')]);
     this.bgShift = bindGroup(device, 'particles move', lay, [this.shiftUBO, this.particleBuf]);
     // the count of changed cells per piece (see _census1)
     const ents = [];
-    for (let i = 0; i < 12; i++) ents.push({ binding: i, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float' } });
-    ents.push({ binding: 12, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }, { binding: 13, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } });
-    this.cLay = device.createBindGroupLayout({ label: 'changes', entries: ents });
+    for (let i = 0; i < 12; i++) ents.push(L.tex(i, 'c', UNF));
+    ents.push(L.buf(12, 'c'), L.ubo(13, 'c'));
+    this.cLay = layout(device, 'changes', ents);
     this.cBuf = device.createBuffer({ label: 'changes', size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     this.cRead = device.createBuffer({ label: 'changes read', size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     this.cUBO = device.createBuffer({ label: 'changes', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -655,6 +861,7 @@ export class Sim {
     const buf = label => device.createBuffer({ label, size: 64 * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.fuelTex = atlas('fuel atlas'); this.fuelTexL = atlas('fuel atlas (snow)');
     this.fuelBuf = buf('fuel rects'); this.fuelBufL = buf('fuel rects (snow)');
+    this.fuelLay = layout(device, 'house fuel', [L.tex(0, 'c'), L.store(1, 'rgba16float'), L.buf(2, 'c', true)]);
     this._moveRes = { shiftUBO: this.shiftUBO, cBuf: this.cBuf, cRead: this.cRead, cUBO: this.cUBO, fuelTex: this.fuelTex, fuelTexL: this.fuelTexL, fuelBuf: this.fuelBuf, fuelBufL: this.fuelBufL };
     // how long the GPU takes over a move's copies (where the device can time it): four time stamps (before and after
     // the shifted copies, before and after the copies back), read back a few frames later into moveCopyMs
@@ -665,11 +872,20 @@ export class Sim {
       this.moveQBuf = device.createBuffer({ label: 'window move copies', size: 32, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
       this.moveQRead = device.createBuffer({ label: 'window move copies read', size: 32, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     }
-    [this.pShift, this.cPipe, this.fuelPipe] = await Promise.all([
-      device.createComputePipelineAsync({ label: 'particles move', layout: device.createPipelineLayout({ bindGroupLayouts: [lay] }), compute: { module: device.createShaderModule({ label: 'particles move', code: SHIFT_PARTICLES }), entryPoint: 'main' } }),
-      device.createComputePipelineAsync({ label: 'changes', layout: device.createPipelineLayout({ bindGroupLayouts: [this.cLay] }), compute: { module: device.createShaderModule({ label: 'changes', code: CHANGES }), entryPoint: 'main' } }),
-      device.createComputePipelineAsync({ label: 'house fuel', layout: 'auto', compute: { module: device.createShaderModule({ label: 'house fuel', code: FOLK_FUEL }), entryPoint: 'main' } }),
-    ]);
+    if (defer) {
+      this.fuelPipe = await computePipeline(device, 'house fuel', [this.fuelLay], FOLK_FUEL);
+    } else {
+      [this.pShift, this.cPipe, this.fuelPipe] = await Promise.all([
+        computePipeline(device, 'particles move', [lay], SHIFT_PARTICLES),
+        computePipeline(device, 'changes', [this.cLay], CHANGES),
+        computePipeline(device, 'house fuel', [this.fuelLay], FOLK_FUEL),
+      ]);
+    }
+  }
+  async loadMovePipes() {
+    if (this._destroyed) return;
+    if (!this.pShift && this._shiftLay) this.pShift = await computePipeline(this.device, 'particles move', [this._shiftLay], SHIFT_PARTICLES);
+    if (!this._destroyed && !this.cPipe && this.cLay) this.cPipe = await computePipeline(this.device, 'changes', [this.cLay], CHANGES);
   }
   // A warm-up (move-harness.mjs runs it; the game does not, see notes/lifecycle.md): one strip piece of each field and still worked out as a move along x and one as a move
   // along z would (from the map as it is; read only), and thrown away, never written to the GPU. The first use of
@@ -812,6 +1028,7 @@ export class Sim {
     return job.i >= job.list.length;
   }
   _shiftParticles(dx, dz) {
+    if (!this.pShift) return;
     const { device } = this;
     const u = this.shiftUBO.data; u[0] = dx; u[1] = dz; u[2] = this.map.size; device.queue.writeBuffer(this.shiftUBO, 0, u);
     const enc = device.createCommandEncoder({ label: 'particles move' }), pass = enc.beginComputePass();
@@ -853,6 +1070,8 @@ export class Sim {
   }
   async _census1() {
     const { device } = this, n = this.n, T = n / TILE_CELLS, bytes = Math.max(16, T * T * 4);
+    if (!this.cPipe) await this.loadMovePipes();
+    if (!this.cPipe || this._destroyed) return new Uint32Array(T * T);
     const views = ['H', 'D', 'V', 'L', 'S', 'X', 'E', 'B', 'Gr'].map(k => this.view(k)).concat([this.tGround.view, this.tL0.view, this.tOrig.view]);
     const bg = device.createBindGroup({ label: 'changes', layout: this.cLay, entries: views.map((v, i) => ({ binding: i, resource: v })).concat([{ binding: 12, resource: { buffer: this.cBuf } }, { binding: 13, resource: { buffer: this.cUBO } }]) });
     const enc = device.createCommandEncoder({ label: 'changes' });
@@ -927,6 +1146,7 @@ export class Sim {
   // tile words' copies, the read-back buffers, and what this.scratch and this._moveRes hold (the window's move
   // fills those). Each is destroyed once.
   destroy() {
+    this._destroyed = true;
     const gone = new Set();
     const kill = o => {
       if (!o || typeof o !== 'object' || gone.has(o)) return;
@@ -1133,13 +1353,21 @@ export class Sim {
   // written-out one only if it saves at least a tenth. They take turns run by run, so a GPU clocking up or down
   // weighs on both alike. (While the game loads the clock is held at full by the calibration's burst of load.)
   _altRead(timer) {
+    let decided = false;
     for (const [name, t] of this.alts) {
       if (t.use || !timer.ranDone[t.slot] || !(timer.ms[t.slot] > 0)) continue;
       (timer.noteDone & t.bit ? t.b : t.a).push(timer.ms[t.slot]);
       if (t.a.length >= ALT_RUNS && t.b.length >= ALT_RUNS) {
         t.ma = median(t.a); t.mb = median(t.b); t.use = t.mb < t.ma * 0.9 ? 'b' : 'a'; t.why = 'timed';
+        decided = true;
         console.info(`sim: ${name}: a run with the loop ${t.ma.toFixed(2)} ms, written out ${t.mb.toFixed(2)} ms; kept: ${t.use === 'b' ? 'written out' : 'the loop'}`);
       }
+    }
+    if (decided && this.onAltsDone) {
+      const out = {};
+      for (const [name, t] of this.alts) { if (!t.use) return; out[name] = t.use; }
+      const cb = this.onAltsDone; this.onAltsDone = null;
+      cb(out);
     }
   }
   // For the benchmark's report: which form of each such stage runs, and why.
@@ -1154,7 +1382,7 @@ export class Sim {
   step(enc, world, timer = null) {
     const s = this.steps, c = s % CYCLE;
     // a change of schedule takes over where every schedule agrees which copy of each field is current
-    if (this.wantSchedule !== this.schedule && c === 0) { this.schedule = this.wantSchedule; this.stages = this.sets[this.schedule]; this.wake(); }
+    if (this.wantSchedule !== this.schedule && c === 0 && this.sets[this.wantSchedule]) { this.schedule = this.wantSchedule; this.stages = this.sets[this.schedule]; this.wake(); }
     // the stages that rest must work in full after the fields were changed from outside them (see wake): when a
     // stage of theirs was switched on or off, the window moved, or a piece of the world was restored
     const off = this.off;
@@ -1389,8 +1617,7 @@ export class Sim {
         enc.copyTextureToTexture({ texture: cur, origin: [i0, j0, 0] }, { texture: atlas, origin: [(k % 8) * 8, (k >> 3) * 8, 0] }, [w, h, 1]);
       });
       device.queue.writeBuffer(buffer, 0, data);
-      const bg = device.createBindGroup({ layout: this.fuelPipe.getBindGroupLayout(0), entries: [
-        { binding: 0, resource: atlas.createView() }, { binding: 1, resource: cur.createView() }, { binding: 2, resource: { buffer } }] });
+      const bg = bindGroup(device, 'house fuel', this.fuelLay, [atlas.createView(), cur.createView(), buffer]);
       const pass = enc.beginComputePass(); pass.setPipeline(this.fuelPipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(list.length); pass.end();
     }
     device.queue.submit([enc.finish()]);
