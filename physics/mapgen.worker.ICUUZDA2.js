@@ -3411,11 +3411,14 @@ __export(prairie_exports, {
 
 // src/core/mobile.js
 var q = new URLSearchParams(typeof location === "undefined" ? "" : location.search);
-var arcana = (q.get("arcana") ?? (!q.has("v") || Number(q.get("v")) >= 1223 ? "1" : "0")) !== "0";
+var inBrowser = typeof document !== "undefined";
+var vNum = q.has("v") ? Number(q.get("v")) : Infinity;
+var arcana = (q.get("arcana") ?? (!q.has("v") || vNum >= 1223 ? "1" : "0")) !== "0";
 var through = Number(q.get("phase")) || Infinity;
-var dawn = q.get("dawn") === "1" || q.get("bench") === "all" && !q.has("dawn");
-var wildPhysics = dawn && (q.get("fusion") ?? (!q.has("v") || Number(q.get("v")) >= 1232 ? "1" : "0")) !== "0";
-var million = wildPhysics && q.get("million") === "1";
+var dawn = q.get("dawn") === "1" || q.get("bench") === "all" && !q.has("dawn") || inBrowser && !q.has("dawn") && vNum >= 1233;
+var wildPhysics = dawn && (q.get("fusion") ?? (!q.has("v") || vNum >= 1232 ? "1" : "0")) !== "0";
+var sandboxV2 = wildPhysics && (q.get("sandbox") ?? ((inBrowser || q.has("v")) && vNum >= 1233 ? "1" : "0")) !== "0";
+var million = wildPhysics && (q.get("million") ?? ((inBrowser || q.has("v")) && vNum >= 1233 ? "1" : "0")) !== "0";
 var rayBake = dawn && q.get("rt") !== "0";
 var lightPower = dawn && q.get("light") !== "0";
 var castShadow = lightPower && q.get("castshadow") !== "0";

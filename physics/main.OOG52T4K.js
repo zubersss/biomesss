@@ -203,6 +203,7 @@ import {
   riftSegments,
   rooted,
   sameHomes,
+  sandboxV2,
   saturate,
   scatter,
   shadowRadius,
@@ -247,7 +248,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.OYLF7M5I.js";
+} from "./chunk.ZTE7KPOL.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -6247,7 +6248,7 @@ var Governor = class {
     if (this._dirty && !this.trial && this.frame - this._savedAt > 300) this.saveLevels();
     if (!this.enabled || this.frame < 45) return;
     const rp = this.phonePixels;
-    if (rp && rp.level < rp.levels - 1 && !this.trial && this.frame - this.phoneLastDrop >= 45 && late && this.interval.count >= 30 && this.js.mean(30) < this.target * 0.5 && (!byWork || this.utilLong > 0.68)) {
+    if (rp && rp.level < rp.levels - 1 && !this.trial && this.frame - this.phoneLastDrop >= 45 && late && this.interval.count >= 30 && this.js.mean(30) < this.target * 0.5 && (!byWork || this.utilLong > 0.68 && (rp !== this.compactPixels || this.work > this.cap * 0.9))) {
       let misses = 0;
       for (let i = 0; i < 30; i++) if (this.interval.last(i) > this.target + refresh * 0.5) misses++;
       if (misses >= 6) {
@@ -6255,6 +6256,7 @@ var Governor = class {
         rp.level++;
         rp.apply(rp.level);
         this.phoneLastDrop = this.frame;
+        if (rp.jumpedFrom < 0) rp.jumpedFrom = from;
         this.lastTrouble = this.frame;
         rp.blockedUntil = Math.max(rp.blockedUntil, this.frame + 180);
         this._changed("down");
@@ -6402,7 +6404,7 @@ var Governor = class {
       if (!saturated) return;
     }
     const pool = this.phoneParticles;
-    if (pool && pool.level > 0 && this.frame >= pool.blockedUntil && this.lateRecent < 0.5 && this.util < 0.86 && this.utilLong < 0.86) {
+    if (pool && pool.level > 0 && this.frame >= pool.blockedUntil && this.frame - this.lastTrouble > 90 && this.work < this.cap * 0.88 && this.lateRecent < 0.5 && this.util < 0.86 && this.utilLong < 0.86) {
       this._begin(pool, pool.level - 1, 1, "recover phone particles", this.work);
       return;
     }
@@ -6460,7 +6462,7 @@ var Governor = class {
     if (age <= t.settle) return;
     if (late) t.lateDuring++;
     if (this.heldAt >= t.start) t.held = true;
-    let full = t.dir > 0 && k === this.phoneParticles ? this.util > 0.96 && this.utilLong > 0.94 : saturated || t.dir > 0 && age >= t.settle + t.measure + t.ext && this.util > 0.78;
+    let full = t.dir > 0 && k === this.phoneParticles ? this.util > 0.9 && this.utilLong > 0.88 : saturated || t.dir > 0 && age >= t.settle + t.measure + t.ext && this.util > 0.78;
     const lateFail = t.lateDuring >= 2 + t.lateBefore * (age - t.settle) / 90 * 1.5;
     if (t.dir > 0 && full && !lateFail && this._lagging() && t.ext < 60) {
       if (age >= t.settle + t.measure + t.ext) t.ext += 30;
@@ -6819,9 +6821,10 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
     gain: 0.3,
     apply: (l) => {
       engine2.sim.particleCount = engine2.sim.maxParticles >> l;
+      engine2.sim.powderDrawScale = [1, 0.65, 0.38][l] ?? 1;
     },
     context: responsive ? (ctx, k) => {
-      const comfortable = poolFit ? governor2.utilLong < 1 && governor2.lateRecent < 3 : governor2.utilLong < 0.94 && governor2.lateRecent < 0.03;
+      const comfortable = poolFit ? governor2.utilLong < 1 && governor2.lateRecent < 3 : governor2.utilLong < 0.94 && governor2.lateRecent < 3;
       if (engine2.sim.seeThrough < 0.025 || comfortable)
         k.uselessUntil = Math.max(k.uselessUntil, governor2.frame + 2);
     } : null
@@ -6963,7 +6966,9 @@ function tuftView(device) {
       }
     }
   }
-  return texture.createView({ dimension: "2d-array" });
+  const view2 = texture.createView({ dimension: "2d-array" });
+  if (view2) view2.texture = texture;
+  return view2;
 }
 
 // src/game/daylight.js
@@ -6972,15 +6977,29 @@ var low = 0.075;
 var tint = [[1, 1, 1, 0.78], [0.21, 0.33, 0.54], [0.45, 0.44, 0.56], [0.92, 0.59, 0.48], [0.45, 0.44, 0.56]];
 var evening = [[0.94, 0.71, 0.51, 1], [0.062, 0.12, 0.265], [0.18, 0.22, 0.335], [0.6, 0.36, 0.26], [0.2, 0.23, 0.31]];
 var moon = [[0.54, 0.69, 1, 0.74], [0.042, 0.079, 0.18], [0.075, 0.123, 0.212], [0.22, 0.207, 0.298], [0.095, 0.134, 0.22]];
+var BIOME_DUSK = {
+  desert: [[1.06, 0.94, 0.82, 1], [1.1, 0.96, 0.88], [1.15, 0.95, 0.84], [1.18, 0.94, 0.78], [1.14, 0.96, 0.82]],
+  snow: [[0.96, 0.95, 1.08, 1], [0.92, 1.02, 1.18], [1.06, 0.96, 1.12], [1.12, 0.92, 1.08], [0.96, 1.02, 1.14]],
+  jungle: [[1.02, 0.96, 0.86, 1], [0.86, 1.08, 1.04], [0.92, 1.06, 1], [1.06, 0.98, 0.86], [0.88, 1.08, 0.98]],
+  prairie: [[1.04, 0.99, 0.9, 1], [0.98, 1, 1.04], [1.04, 0.98, 0.94], [1.08, 0.98, 0.88], [1.02, 0.99, 0.94]]
+};
+var BIOME_MOON = {
+  desert: [[1.04, 0.98, 0.92, 1], [1.02, 0.98, 0.94], [1.04, 0.98, 0.92], [1.08, 0.98, 0.9], [1.04, 0.98, 0.92]],
+  snow: [[0.96, 1.04, 1.12, 1], [0.95, 1.06, 1.15], [0.98, 1.06, 1.14], [1, 1.08, 1.16], [0.98, 1.06, 1.14]],
+  jungle: [[0.92, 1.04, 1, 1], [0.88, 1.08, 1.02], [0.9, 1.08, 1], [0.92, 1.06, 0.96], [0.9, 1.08, 0.98]],
+  prairie: [[1, 1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1]]
+};
 var Daylight = class {
-  constructor(sky, setSun2, dusk = false, blue = false, night = false) {
+  constructor(sky, setSun2, dusk = false, blue = false, night = false, biome = "") {
     this.sky = sky;
     this.high = Math.asin(Math.min(1, sky.sunDir[1]));
     this.azimuth = Math.atan2(sky.sunDir[0], -sky.sunDir[2]);
     this.original = keys.map((key2) => sky[key2].slice());
     sky.skyMid = sky.skyMid.slice();
     setSun2(low);
-    this.dusk = keys.map((key2, i) => sky[key2].map((v, j) => v * (tint[i][j] ?? 1)));
+    const bd = BIOME_DUSK[biome], bm = BIOME_MOON[biome];
+    this.dusk = keys.map((key2, i) => sky[key2].map((v, j) => v * (tint[i][j] ?? 1) * (bd ? bd[i][j] ?? 1 : 1)));
+    this.moon = moon.map((row, i) => row.map((v, j) => v * (bm ? bm[i][j] ?? 1 : 1)));
     this.blue = blue;
     if (blue) for (let i = 0; i < keys.length; i++) {
       const b = this.dusk[i], end = evening[i];
@@ -7011,7 +7030,7 @@ var Daylight = class {
     s.sunDir[1] = Math.sin(el);
     s.sunDir[2] = -Math.cos(this.azimuth) * Math.cos(el);
     for (let i = 0; i < keys.length; i++) {
-      const dst = s[keys[i]], a = dark ? this.dusk[i] : this.original[i], b = dark ? moon[i] : this.dusk[i];
+      const dst = s[keys[i]], a = dark ? this.dusk[i] : this.original[i], b = dark ? this.moon[i] : this.dusk[i];
       for (let j = 0; j < a.length; j++) dst[j] = a[j] + k * ((b[j] ?? a[j]) - a[j]);
     }
     const light = this.indirect;
@@ -10500,7 +10519,7 @@ function carrySource(fused) {
   let capture=hasBall && distance2<hold.x*hold.x && (hold.z!=2. || bound);
   if(!vortex && !capture){return;}
   let tp=timeAt(q);
-  if(tp.y>.3 || tp.x<=0. || (U.extra[0].w>0. && distance(q,U.extra[0].xy)<U.extra[0].z)){return;}
+  if(tp.y>.3 || tp.x<=0. || (U.extra[0].w>0. && length(vec3f(U.extra[0].x,U.extra[1].y,U.extra[0].y)-pt.pos)<U.extra[1].x*1.3+.4)){return;}
   let tick=min(.1,dt*tp.x);
   let kind=i32(pt.kind);let own=fract(pt.kind);
   ${surge ? "let dune=kind==1 && own>=.85 && own<.9;" : ""}
@@ -10679,9 +10698,12 @@ fn lampFalloff(d2:f32,r:f32)->f32{
   return radiance/(1.+${firefly ? ".32" : ".137"}*radiance);
 }
 fn lampFill(world:vec3f)->vec3f{
-  if(F.lamp.w<=0.){return vec3f(0.);}
-  let d=world-F.lamp.xyz;
-  return lampTint()*lampFalloff(dot(d,d),F.lampInfo.x)*.53;
+  var acc=dynLightsFill(world);
+  if(F.lamp.w>0.){
+    let d=world-F.lamp.xyz;
+    acc+=lampTint()*lampFalloff(dot(d,d),F.lampInfo.x)*.53;
+  }
+  return acc;
 }
 // Ground and blades use the same world-space footprint and softness.
 // Fade back to unoccluded bounce beyond the small local visibility grid.
@@ -10717,11 +10739,12 @@ fn lampGrass(world:vec3f)->f32{
   return lampFalloff(d2,r)*(.43+.25*max(0.,dir.y))*vis;
 }
 fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
-  if(F.lamp.w<=0.){return vec3f(0.);}
+  var acc=dynLightsAt(world,normal,base);
+  if(F.lamp.w<=0.){return acc;}
   let d=F.lamp.xyz-world;
   let d2=dot(d,d);
   let r=F.lampInfo.x;
-  if(d2>=r*r){return vec3f(0.);}
+  if(d2>=r*r){return acc;}
   let dir=d*inverseSqrt(max(.001,d2));
   var vis=1.;
   if(surface && d2<lampGrid*lampGrid){
@@ -10737,7 +10760,7 @@ fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
   // Keep glitter off dry soil. Wet surfaces get their own reflection.
   let spec=select(.033,.003,surface)*nh4*nh4*nh4;
   let glow=(base*diffuse+spec)*lampTint()*lampFalloff(d2,r)*vis;
-  return glow/(1.+.20*max(glow.r,glow.g));
+  return acc+glow/(1.+.20*max(glow.r,glow.g));
 }
 // Project the finite orb onto the existing reflected view ray. Broaden
 // with distance, pixel footprint and roughness rather than tracing a
@@ -10822,7 +10845,8 @@ fn travellerShade(ray:vec3f,len:f32)->f32{
 
 // src/gpu/wgsl/common.js
 var GRAIN_FRAME = lantern ? 868 : lightPower ? 864 : 608;
-var FRAME_FLOATS = GRAIN_FRAME + (grainFlow ? 16 : 0) + (castShadow ? SHADOW_FLOATS : 0);
+var DYN_FRAME = GRAIN_FRAME + (grainFlow ? 16 : 0);
+var FRAME_FLOATS = DYN_FRAME + (sandboxV2 ? 64 : 0) + (castShadow ? SHADOW_FLOATS : 0);
 var QS = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
 var CRISP = (() => {
   const v = QS && QS.get("cl_crisp");
@@ -10937,9 +10961,75 @@ struct Frame {
   ${lightPower ? "lampMask : array<vec4u,64>," : ""}
   ${lantern ? "zone : vec4f," : ""}
   ${grainFlow ? "grainStep : array<vec4f,4>," : ""}
+  ${sandboxV2 ? "dynPos : array<vec4f,8>, dynCol : array<vec4f,8>," : ""}
   ${castShadow ? "caster : array<vec4f,9>," : ""}
 }
 @group(0) @binding(0) var<uniform> F : Frame;
+${sandboxV2 ? `// Unified 8-slot colored dynamic world lights (fireballs, firenados, arcana, lightning, rifts, molten craters).
+// Zero extra texture slots; fast early-out when slot 0 is inactive.
+fn dynLightsAt(world:vec3f, normal:vec3f, base:vec3f)->vec3f{
+  if(F.dynPos[0].w<=0.){return vec3f(0.);}
+  var acc=vec3f(0.);
+  let vdir=normalize(F.cam.xyz-world+vec3f(0.,1e-4,0.));
+  for(var i=0;i<8;i++){
+    let lp=F.dynPos[i];
+    if(lp.w<=0.){break;}
+    let d=lp.xyz-world;
+    let d2=dot(d,d);
+    let u=d2*lp.w*lp.w;
+    if(u>=1.){continue;}
+    let edge=1.-u;
+    let lc=F.dynCol[i];
+    let att=lc.w*edge*edge/(1.+d2*lp.w*lp.w*5.5+d2*0.035);
+    let dir=d*inverseSqrt(max(d2,.04));
+    let ndl=clamp(dot(dir,normal)*.78+.22,0.,1.);
+    let hv=normalize(dir+vdir);
+    let nh=max(0.,dot(normal,hv));
+    let nh4=nh*nh*nh*nh;
+    acc+=(base*(.28+.72*ndl)+vec3f(.045*nh4*nh4))*lc.rgb*att;
+  }
+  return acc/(1.+.22*max(acc.r,max(acc.g,acc.b)));
+}
+fn dynLightsFill(world:vec3f)->vec3f{
+  if(F.dynPos[0].w<=0.){return vec3f(0.);}
+  var acc=vec3f(0.);
+  for(var i=0;i<8;i++){
+    let lp=F.dynPos[i];
+    if(lp.w<=0.){break;}
+    let d=lp.xyz-world;
+    let d2=dot(d,d);
+    let u=d2*lp.w*lp.w;
+    if(u>=1.){continue;}
+    let edge=1.-u;
+    let lc=F.dynCol[i];
+    acc+=lc.rgb*(lc.w*edge*edge/(1.+d2*lp.w*lp.w*4.5+d2*0.03));
+  }
+  return acc/(1.+.28*max(acc.r,max(acc.g,acc.b)));
+}
+fn dynLightsMirror(world:vec3f, ray:vec3f, fres:f32)->vec3f{
+  if(F.dynPos[0].w<=0.){return vec3f(0.);}
+  var acc=vec3f(0.);
+  for(var i=0;i<8;i++){
+    let lp=F.dynPos[i];
+    if(lp.w<=0.){break;}
+    let d=lp.xyz-world;
+    let d2=dot(d,d);
+    let u=d2*lp.w*lp.w;
+    if(u>=1.||d.y<=0.){continue;}
+    let t=max(0.,dot(d,ray));
+    let miss=d-ray*t;
+    let w=0.8+0.12*t;
+    let sp=1./(1.+dot(miss,miss)/(w*w));
+    let edge=1.-u;
+    let lc=F.dynCol[i];
+    acc+=lc.rgb*(lc.w*edge*edge*sp*sp*(.18+.82*fres)*1.4);
+  }
+  return acc/(1.+.25*max(acc.r,max(acc.g,acc.b)));
+}` : `
+fn dynLightsAt(world:vec3f, normal:vec3f, base:vec3f)->vec3f{return vec3f(0.);}
+fn dynLightsFill(world:vec3f)->vec3f{return vec3f(0.);}
+fn dynLightsMirror(world:vec3f, ray:vec3f, fres:f32)->vec3f{return vec3f(0.);}
+`}
 ${castShadow ? CASTER : ""}
 ${lantern ? LANTERN : `
 // The size control sets the lit radius. Widen the soft centre as the
@@ -10950,20 +11040,22 @@ fn lampFalloff(d2:f32,r:f32)->f32{
   return 5.6*F.lamp.w*edge*edge/(1.+d2/(core*core));
 }
 fn lampFill(world:vec3f)->vec3f{
+  var acc = dynLightsFill(world);
   ${wideLight ? `if(F.lamp.w>0.){
     let d=world-F.lamp.xyz;
-    return vec3f(1.,.57,.225)*lampFalloff(dot(d,d),F.lampInfo.x)*.61;
+    acc += vec3f(1.,.57,.225)*lampFalloff(dot(d,d),F.lampInfo.x)*.61;
   }` : ""}
-  return vec3f(0.);
+  return acc;
 }
 // Keep shadow lookup off pixels outside the local light. A finite area
 // source avoids an infinite hot spot at contact. The last metre fades out.
 fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
+  var out = dynLightsAt(world, normal, base);
   ${lightPower ? `
   let d=F.lamp.xyz-world;
   let d2=dot(d,d);
   let r=F.lampInfo.x;
-  if(F.lamp.w<=0. || d2>=r*r){return vec3f(0.);}
+  if(F.lamp.w>0. && d2<r*r){
   let dir=d*inverseSqrt(max(d2,.001));
   var vis=1.;
   if(surface){
@@ -10985,8 +11077,9 @@ fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
   let tint=mix(vec3f(1.,.39,.09),vec3f(1.,.63,.245),F.lampInfo.y);
   let glow=(base*diffuse+spec)*tint*${wideLight ? "lampFalloff(d2,r)" : "(F.lamp.w*edge*edge*(23.+r*.76)/(d2+3.))"};
   // Keep shape on white fabric and ice under a fully charged lamp.
-  return glow${wideLight ? "/(1.+.28*max(glow.r,glow.g))" : ""};
-  ` : "return vec3f(0.);"}
+  out += glow${wideLight ? "/(1.+.28*max(glow.r,glow.g))" : ""};
+  }` : ""}
+  return out;
 }
 `}
 // The Space power's bend (game/bendwarp.js, where the shape is told; this is the same sum): how far a point of the
@@ -11178,7 +11271,19 @@ fn hazeThrough(t : vec3f) -> vec3f { return exp(-(vec3f(t.x + t.z) + t.y * vec3f
 fn hazeOver(col : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   let t = airTau(world.y, dist);
   let T = hazeThrough(t);
-  return col * T + airTint(view, 1.0 - exp(-(t.x + t.y + t.z))) * (1.0 - T);
+  var out = col * T + airTint(view, 1.0 - exp(-(t.x + t.y + t.z))) * (1.0 - T);
+  ${sandboxV2 ? `// World-space cloud-shadow aerial shafts along mid-range sunlit views (0 extra texture slots).
+  if (dist > 55.0 && F.sunDir.w < 0.85) {
+    let fwd = pow(max(dot(-view, F.sunDir.xyz), 0.0), 4.0);
+    let sunAmt = (1.0 - smoothstep(0.55, 0.85, F.sunDir.w)) * smoothstep(0.02, 0.25, F.sunDir.y);
+    if (fwd * sunAmt > 0.015) {
+      let s1 = cloudShadowQuick(mix(F.cam.xyz, world, 0.36));
+      let s2 = cloudShadowQuick(mix(F.cam.xyz, world, 0.72));
+      let shaft = (0.5 * (s1 + s2)) * smoothstep(55.0, 260.0, dist) * (1.0 - smoothstep(1400.0, 4200.0, dist));
+      out += F.sunColor.rgb * (F.sunColor.a * shaft * fwd * sunAmt * 0.11 * (1.0 - 0.6 * F.skyTop.w));
+    }
+  }` : ""}
+  return out;
 }
 fn airAmt(y : f32, dist : f32) -> f32 {
   let t = airTau(y, dist);
@@ -11486,10 +11591,11 @@ fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
     }
     tau += max(wide, 0.0);
   }
-  let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15;
+  let dynFog = dynLightsFill(ro + rd * min(dist * 0.5, 45.0)) * 0.65;
+  let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15 + dynFog;
   // (steam is white as a cloud is, a touch cool, as bright as the mist would be: in the mist's colour, which takes the
   // horizon's, it stood tan over a desert pond (round 2, team B's notes))
-  let steamC = vec3f(dot(fogC, vec3f(0.30, 0.59, 0.11))) * vec3f(1.04, 1.06, 1.10);
+  let steamC = vec3f(dot(fogC, vec3f(0.30, 0.59, 0.11))) * vec3f(1.04, 1.06, 1.10) + dynFog * 0.5;
   return mix(mix(fogC, steamC, tauS / max(tau, 1e-5)), col, exp(-tau));
 }
 `
@@ -11501,10 +11607,28 @@ var BANKS = longDrift ? 4 : 1;
 var BANK_SIZE = longDrift ? million ? 25e4 : 125e3 : fineDust ? 102400 : 0;
 var POWDER_COUNT = BANK_SIZE * BANKS;
 var MOTION_BANKS = wildPhysics && grainFlow ? BANKS : 0;
-var RESIDENT = longDrift ? 128 : 0;
+var RESIDENT = longDrift ? sandboxV2 ? 0 : 128 : 0;
 var DRAW_BANK = longDrift ? 25600 : BANK_SIZE;
+var BANK_DRAW_CAP = sandboxV2 && longDrift ? cappedDisplay ? 28672 : 40960 : 0;
+var BANK_DRAW_STRIDE = BANK_DRAW_CAP ? 4 + BANK_DRAW_CAP : 0;
 var SAMPLE_ADVANCE = longDrift && million ? 1042 : 521;
 var DRIFT_TIME = longDrift ? 30 : 3.2;
+function powderIndirectBuffer(device) {
+  if (!BANK_DRAW_CAP) return null;
+  const buf = device.createBuffer({
+    label: "powder indirect draw",
+    size: 4 * BANKS * BANK_DRAW_STRIDE,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC
+  });
+  resetPowderIndirect(device, buf);
+  return buf;
+}
+function resetPowderIndirect(device, buf) {
+  if (!buf || !BANK_DRAW_CAP) return;
+  for (let b = 0; b < BANKS; b++) {
+    device.queue.writeBuffer(buf, 4 * b * BANK_DRAW_STRIDE, new Uint32Array([0, 1, 0, b]));
+  }
+}
 var PowderClock = class {
   constructor() {
     this.sums = new Float32Array(BANKS * 8);
@@ -11574,7 +11698,11 @@ function clearCounts(enc, buf, step2) {
     if (MOTION_BANKS) enc.clearBuffer(buf, 128 + 8 * BANKS + 4 * (step2 % BANKS), 4);
   }
 }
-function drawPowder(pass, sim) {
+function drawPowder(pass, sim, powderIds = null) {
+  if (BANK_DRAW_CAP && powderIds) {
+    for (let b = 0; b < BANKS; b++) pass.drawIndirect(powderIds, 4 * b * BANK_DRAW_STRIDE);
+    return;
+  }
   if (!longDrift) {
     pass.draw(POWDER_COUNT, 1, BASE_POOL);
     return;
@@ -11590,7 +11718,61 @@ function drawPowder(pass, sim) {
 
 // src/gpu/wgsl/drift.js
 var ringImpacts = typeof location === "undefined" || new URLSearchParams(location.search).get("impact") !== "0";
-var grainResponse = (
+var ENV_SLOTS = sandboxV2 ? Math.floor(BANK_SIZE * 0.42) : 0;
+var grainResponse = sandboxV2 ? (
+  /* wgsl */
+  `
+// All active elemental brushes (8-bit mask in probes[1].z), fog damping,
+// gravity fields and both circular shockwaves & directed tap fans act on 1M grains.
+let elemMask=u32(round(U.probes[1].z));
+if(elemMask!=0u){
+  for(var bi=0u; bi<8u; bi++){
+    if((elemMask&(1u<<bi))==0u){continue;}
+    let brush=U.brushes[bi];
+    let k=brush.p.w;
+    let dist=strokeDist(brush,q);
+    let height=abs(p.pos.y-brush.e.z);
+    let near=areaOf(height,max(8.,1.2*brush.p.z));
+    let fraction=areaOf(dist,brush.p.z)*select(near,1.,k==7.);
+    if(fraction<=0.){continue;}
+    let step=dt*fraction;
+    let power=brush.d.z;
+    if(k==2. && brush.d.w<2.5){
+      let draft=step*min(1.5,power*.0022)*select(18.+10.*b,4.5,heavy);
+      p.vel.y+=draft;
+    }else if(k==3. || k==7.){
+      let water=step*min(1.,power*3.5);
+      let jet=brush.d.xy*select(14.,7.5,heavy);
+      p.vel=mix(p.vel,vec3f(jet.x,-3.8,jet.y),min(.8,water*3.));
+    }else if(k==4. && (brush.d.w<1.5 || brush.d.w>2.5)){
+      let dirG=select(select(-power,power,brush.d.w>.5),power*brush.e.w,brush.d.w>2.5);
+      p.vel.y-=dirG*step*select(9.5,6.2,heavy);
+      if(brush.d.w>2.5){p.vel.x+=brush.d.x*step*1.2;p.vel.z+=brush.d.y*step*1.2;}
+    }else if(k==5.){
+      let frost=step*clamp(.35+.65*brush.d.w,0.,1.);
+      p.vel*=1.-min(.84,frost*select(3.,6.,material==2. || material==6.));
+    }else if(k==6.){
+      let away=q-brush.p.xy;
+      let side=away/max(.35,length(away));
+      p.vel+=vec3f(side.x,.52+.48*j,side.y)*(step*min(1.4,power)*select(42.,24.,heavy));
+    }else if(k==9. && (material==5. || material==8. || material==9. || material==11. || material==4.)){
+      p.vel.y+=step*min(1.,power)*(8.+6.*c);
+    }
+  }
+}
+if(U.probes[1].w>0. && !heavy){
+  let mist=U.fogs[u32(U.probes[1].w)-1u];
+  let damp=areaOf(distance(q,mist.xy),mist.z)*clamp(mist.w,0.,1.)*dt;
+  p.vel*=1.-.93*damp;
+  p.vel.y-=1.15*damp;
+}
+${ringImpacts ? `if(U.world.w>0.){
+  let pulse=U.brushes[u32(U.world.w)-1u];
+  let shock=ringForce(pulse,q);
+  p.vel+=vec3f(shock.x,.58*shock.z,shock.y)*(dt*select(30.,17.,heavy));
+}` : ""}
+`
+) : (
   /* wgsl */
   `
 // The CPU has already selected a brush, a fog patch and a running front.
@@ -11649,6 +11831,7 @@ var driftStep = (shared, flow = grainFlow, contact = flow && grainContact, fused
   /* wgsl */
   `
 var<workgroup> living:atomic<u32>;
+${BANK_DRAW_CAP ? "var<workgroup> emitMask:array<atomic<u32>,2>; var<workgroup> emitBase:u32;" : ""}
 ${grainMotion ? "" : "var<workgroup> boundGrains:atomic<u32>;"}
 ${shared ? "var<workgroup> heightA:f32; var<workgroup> heightB:f32;" : ""}
 const VORTEX=36.;
@@ -11656,21 +11839,34 @@ const PACKED=40.;
 const MOTE=32.;
 ${contact ? `// L4 release fit in tools/colab/biomesss-release.ipynb. The three
 // values are launch retention, air response and effective fall.
-// Only free grains use them. Flower types 5, 8 and 9 share a profile.
+// Only free grains use them. Flower types 5, 8, 9 and pollen 11 share airy drift.
 fn flightProfile(id:u32)->vec3f{
   switch id {
     case 1u:{ return vec3f(.7102,1.520,7.5912); } // sand
     case 2u:{ return vec3f(.7099,2.245,3.2360); } // snow
-    case 3u:{ return vec3f(.6791,1.810,3.2608); } // litter
+    case 3u:{ return vec3f(.6791,1.810,3.2608); } // litter / leaves
     case 4u:{ return vec3f(.6456,2.100,3.3269); } // grass
-    case 6u:{ return vec3f(.7319,1.665,7.3898); } // water
-    case 7u:{ return vec3f(.8040,1.085,7.7789); } // earth
+    case 6u:{ return vec3f(.7319,1.665,7.3898); } // water spray
+    case 7u:{ return vec3f(.8040,1.085,7.7789); } // earth / crater dirt
+    case 10u:{ return vec3f(.68,2.65,-.85); }     // rising fire embers
+    case 11u:{ return vec3f(.62,3.10,.55); }      // light flower pollen
+    case 12u:{ return vec3f(.76,1.35,8.20); }     // shattered glass grit
     default:{ return vec3f(.6417,2.390,2.3490); } // petals
   }
 }` : ""}
 ${flow ? `fn grainStamp(kind:f32,dt:f32,hit:bool)->f32{
-  let ticks=u32(round(dt*${CLOCK_HZ}.));
+  let ticks=min(1023u,u32(round(max(0.,dt)*${CLOCK_HZ}.)));
   return bitcast<f32>((bitcast<u32>(kind)&0xfffff800u) | ticks | select(0u,1024u,hit));
+}` : ""}
+${BANK_DRAW_CAP ? `fn shouldEmit(p:Particle,id:u32,material:f32)->bool{
+  if(p.life<=0.){return false;}
+  let clip=U.viewProj*vec4f(p.pos,1.);
+  if(clip.w<=-4. || clip.w>225. || abs(clip.x)>max(clip.w,1.)*1.48 || abs(clip.y)>max(clip.w,1.)*1.48){return false;}
+  let capRatio=clamp(U.probes[2].z/f32(${BANK_SIZE}u),.02,1.);
+  let closeBoost=mix(1.,3.6,1.-smoothstep(16.,130.,max(0.,clip.w)));
+  let prio=select(capRatio*closeBoost,min(1.,capRatio*4.2),p.life>=VORTEX || material==10.);
+  let rank=fract(f32(id)*.41421356);
+  return rank<prio;
 }` : ""}
 // Each workgroup owns at most 64 grains. A byte each for live, moving
 // and constrained avoids another contended atomic on every lane.
@@ -11678,27 +11874,34 @@ fn countLive(locked:bool${fused ? ",moving:bool" : ""}){
   ${fused ? "atomicAdd(&living,select(1u,65537u,locked)+select(0u,256u,moving));" : grainMotion ? "atomicAdd(&living,select(1u,65537u,locked));" : `atomicAdd(&living,1u);
   if(locked){atomicAdd(&boundGrains,1u);}`}
 }
-fn driftGrain(local:u32, bank:u32){
+fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP ? "->bool" : ""}{
   let id=bank*${BANK_SIZE}u+local;
   let i=${BASE_POOL}u+id;
   let resident=local<${RESIDENT}u;
+  ${sandboxV2 ? `let envSlot=local<${ENV_SLOTS}u;` : ""}
   let ball=U.ball;
   let mode=U.hold.z;
   let gather=ball.w>0. && mode==1.;
   let first=U.whirls[0];
   let second=U.whirls[3];
+  ${sandboxV2 ? `let anyDevil=max(U.whirls[1].w,U.whirls[2].w)>1.;
+  let anyForce=U.probes[0].w>.5 || anyDevil;` : ""}
   let sourceOn=gather || max(first.w,second.w)>1.;
   var p=parts[i];
   var fresh=p.life<=0. || (p.life==MOTE && sourceOn);
   let tick=u32(U.b.w)/${BANKS}u;
-  if(fresh && !resident && (!sourceOn || (id+tick)%10u!=0u)){return;}
+  ${sandboxV2 ? `// Recycle far-behind or expired environmental grains naturally so the entire map stays alive.
+  if(!fresh && envSlot && p.life<VORTEX && distance(p.pos.xz,U.cam.xz)>225.){fresh=true;}
+  if(fresh && !envSlot && ((!sourceOn && !anyForce) || (id+tick)%8u!=0u)){return ${BANK_DRAW_CAP ? "false" : ""};}
+  if(fresh && envSlot && !sourceOn && (id+tick)%14u!=0u){return ${BANK_DRAW_CAP ? "false" : ""};}` : `if(fresh && !resident && (!sourceOn || (id+tick)%10u!=0u)){return ${BANK_DRAW_CAP ? "false" : ""};}`}
   // A new cast can borrow distant loose grains gradually. Local debris
   // is recaptured where it is, preserving its material and momentum.
   if(sourceOn && !fresh && (id+tick)%12u==0u){
     let nearBall=gather && distance(p.pos,ball.xyz)<U.hold.x;
     let nearFirst=first.w>1. && distance(p.pos.xz,first.xy)<1.65*first.z;
     let nearSecond=second.w>1. && distance(p.pos.xz,second.xy)<1.65*second.z;
-    fresh=!nearBall && !nearFirst && !nearSecond && (p.life<VORTEX || (mode!=3. && !gather && p.life>=PACKED));
+    let driftingBall=mode==2. && ball.w>0. && p.life>=PACKED;
+    fresh=!nearBall && !nearFirst && !nearSecond && !driftingBall && (p.life<VORTEX || (mode!=3. && !gather && p.life>=PACKED));
   }
   let seed=pcg(id+927u);
   let f=pcg(seed);
@@ -11714,6 +11917,103 @@ fn driftGrain(local:u32, bank:u32){
   let radius=max(.5,w.z);
   let useBall=gather && (w.w<=1. || (id&7u)!=0u);
 
+  ${sandboxV2 ? `// Whole-map strictly environment-sourced spawning (ZERO blind floating motes!).
+  // Every ambient grain originates from real local water, sand, snow, flowers, grass, canopy, earth or fire.
+  if(fresh && envSlot && (!sourceOn || (id&3u)==0u)){
+    let launch=pcg(f+tick*7919u+3847u);
+    let ang=6.283185*f32(launch&65535u)/65536.;
+    let rr=sqrt(f32(launch>>16u)/65536.);
+    // 65% near detail ring (2..72 m), 35% wide landscape wind-swept ring (65..210 m)
+    let rad=select(65.+145.*rr,2.+70.*rr,a<.65);
+    let q0=U.cam.xz+vec2f(cos(ang),sin(ang))*rad;
+    if(any(q0<vec2f(1.)) || any(q0>=vec2f(span-1.))){parts[i].life=0.;return ${BANK_DRAW_CAP ? "false" : ""};}
+    let cell=vec2i(q0/U.a.z);
+    let sf=surface(q0);
+    let loose=textureLoad(tLoose,cell,0);
+    let airSample=textureSampleLevel(tWind,sLin,q0/span,0.).xy;
+    let wAir=powerWind(q0,airSample);
+    let wSpd=length(wAir.v);
+    let sVal=textureLoad(tS,cell,0);
+    let xVal=textureLoad(tX,cell,0);
+    let vVal=textureLoad(tV,cell,0);
+    let gr=textureLoad(tGr,cell,0).x;
+    let bl=textureLoad(tB,cell,0);
+    let kd=textureLoad(tKind,cell,0);
+    var mat=0.;
+    var y0=sf.x+.04;
+    var v0=vec3f(wAir.v.x*.45,.25,wAir.v.y*.45);
+    var life0=7.+15.*b;
+    let nearFoot=distance(q0,U.foot.xy)<2.8 && U.foot.z>.1;
+    // 1. Active fire / glowing embers & rising ash
+    if(sVal.w>.08 || sVal.y>260.){
+      mat=select(3.,10.,c<.72);
+      y0=sf.x+.12+.9*j;
+      v0=vec3f(wAir.v.x*.55+(c-.5)*1.4,1.8+3.6*b,wAir.v.y*.55+(j-.5)*1.4);
+      life0=2.8+5.2*b;
+    // 2. Water spindrift, rapids/shoreline spray, rain splash or blowing ice frost (calm still lake spawns nothing!)
+    }else if(sf.y>.04){
+      let wFlow=length(vVal.xy);
+      let shore=sf.y<.45 && wSpd>1.8;
+      let churn=wFlow>.50 || shore || wSpd>3.6 || U.wind.w>.00008 || (distance(q0,U.foot.xy)<3. && U.foot.w>.1);
+      if(vVal.z>.02 && wSpd>2.4){
+        mat=2.; y0=sf.x+.04+.22*j; v0=vec3f(wAir.v.x*.75,.35+.6*c,wAir.v.y*.75);
+      }else if(churn && j<clamp(.18+wFlow*.55+wSpd*.06+U.wind.w*600.,.12,.92)){
+        mat=6.; y0=sf.x+.03+.18*c;
+        v0=vec3f(wAir.v.x*.65+vVal.x*.45,.55+1.8*c+wFlow*.5,wAir.v.y*.65+vVal.y*.45);
+        life0=2.4+4.2*b;
+      }
+    // 3. Live blooming flowers -> true species-matched petals & delicate flower pollen
+    }else if(bl.x*bl.y*(1.-bl.z)>.06 && j<min(.92,bl.x*bl.y*(1.-bl.z)*(.55+.16*wSpd+select(0.,.6,nearFoot)))){
+      let fk=round(kd.x*255.);
+      if(c<.38){
+        mat=11.; // real flower pollen
+        y0=sf.x+.18+.52*j;
+        v0=vec3f(wAir.v.x*.52,.18+.55*b,wAir.v.y*.52);
+        life0=9.+14.*b;
+      }else{
+        mat=select(5.,select(8.,9.,fk>=3.),fk>0.);
+        y0=sf.x+.14+.42*j;
+        v0=vec3f(wAir.v.x*.65,.45+1.1*b,wAir.v.y*.65);
+        life0=8.+15.*b;
+      }
+    // 4. Loose sand saltation & shattered glass grit
+    }else if(loose.x>.015 && gr<.14 && (wSpd>2.0 || nearFoot)){
+      if(xVal.z<-.02 && c<.45){ mat=12.; } else { mat=1.; }
+      y0=sf.x+.02+.26*j;
+      v0=vec3f(wAir.v.x*.82,.25+min(2.2,wSpd*.14)*c+select(0.,1.5,nearFoot),wAir.v.y*.82);
+      life0=4.5+9.*b;
+    // 5. Snowpack spindrift blowing off slopes & ridges
+    }else if(loose.y>.008 && (wSpd>1.8 || nearFoot)){
+      mat=2.;
+      y0=sf.x+.03+.38*j;
+      v0=vec3f(wAir.v.x*.80,.28+min(2.0,wSpd*.15)*c,wAir.v.y*.80);
+      life0=6.+13.*b;
+    // 6. Tree canopy leaf drift (actually falls from tree canopy height!)
+    }else if(xVal.y>.15 && j<clamp((.14+.11*wSpd)*max(.35,U.extra[3].x),.10,.88)){
+      mat=3.;
+      y0=sf.x+3.2+8.5*c;
+      v0=vec3f(wAir.v.x*.55,-.15+.35*b,wAir.v.y*.55);
+      life0=9.+16.*b;
+    // 7. Live grass gusts & meadow clippings
+    }else if(gr>.12 && (wSpd>3.2 || nearFoot) && j<clamp(gr*(.18+.08*wSpd+select(0.,.7,nearFoot)),.08,.85)){
+      mat=4.;
+      y0=sf.x+.08+.36*c;
+      v0=vec3f(wAir.v.x*.72,.35+1.2*c,wAir.v.y*.72);
+      life0=6.+11.*b;
+    // 8. Crater / exposed earth / fallen litter dust in strong gusts or disturbances
+    }else if((kd.a>.05 || loose.z>.001 || nearFoot) && (wSpd>3.8 || kd.a>.15 || nearFoot)){
+      mat=select(7.,3.,loose.z>.002 && c<.5);
+      y0=sf.x+.03+.24*j;
+      v0=vec3f(wAir.v.x*.65,.4+1.4*c,wAir.v.y*.65);
+      life0=5.+9.*b;
+    }
+    if(mat<=0.){parts[i].life=0.;return ${BANK_DRAW_CAP ? "false" : ""};}
+    p.kind=mat+.55;
+    p.pos=vec3f(q0.x,y0,q0.y);
+    p.vel=v0;
+    p.life=life0;
+    fresh=false;
+  }` : `
   // A rolling volume of scattered seeds remains near the camera, even
   // before casting. Recycle beyond the view rather than clearing the sky.
   if(resident && !sourceOn && (fresh || p.life==MOTE)){
@@ -11732,18 +12032,49 @@ fn driftGrain(local:u32, bank:u32){
     p.life=MOTE;
     parts[i]=p;
     ${fused ? "countLive(false,dot(p.vel,p.vel)>.01);" : "atomicAdd(&living,1u);"}
-    return;
-  }
+    return ${BANK_DRAW_CAP ? "true" : ""};
+  }`}
   if(fresh){
-    let center=select(w.xy,ball.xz,useBall);
-    let reach=select(min(38.,radius),min(57.,U.hold.x),useBall);
-    if(distance(center,U.cam.xz)>155.+reach){parts[i].life=0.;return;}
+    var center=select(w.xy,ball.xz,useBall);
+    var reach=select(min(38.,radius),min(57.,U.hold.x),useBall);
+    ${sandboxV2 ? `var surgeMat=0.;
+    if(!sourceOn){
+      // Spawn power-surge grains directly at Black Hole, dust devils, splashes, shockwaves, or active elemental brushes!
+      if(U.extra[0].w>0.){
+        center=U.extra[0].xy; reach=min(85.,U.extra[0].z*.65);
+      }else if(anyDevil){
+        let dv=select(U.whirls[1],U.whirls[2],U.whirls[2].w>U.whirls[1].w);
+        center=dv.xy; reach=min(32.,dv.z*1.3);
+      }else if(U.splash[0].z>.05){
+        center=U.splash[0].xy; reach=max(3.,U.splash[0].w*1.6); surgeMat=6.;
+      }else if(U.world.w>0.){
+        let rb=U.brushes[u32(U.world.w)-1u];
+        center=rb.p.xy; reach=clamp(rb.d.w+4.,5.,48.);
+      }else{
+        let em=u32(round(U.probes[1].z));
+        var picked=false;
+        for(var bi=0u; bi<8u; bi++){
+          if((em&(1u<<bi))!=0u){
+            let bb=U.brushes[bi];
+            center=bb.p.xy; reach=clamp(bb.p.z,4.,52.);
+            if(bb.p.w==2. && bb.d.w<2.5){surgeMat=10.;}
+            else if(bb.p.w==3. || bb.p.w==7.){surgeMat=6.;}
+            else if(bb.p.w==5.){surgeMat=2.;}
+            else if(bb.p.w==6.){surgeMat=10.;}
+            picked=true;
+            if(fract(a*7.3+f32(bi)*.37)<.5){break;}
+          }
+        }
+        if(!picked){parts[i].life=0.;return ${BANK_DRAW_CAP ? "false" : ""};}
+      }
+    }` : ""}
+    if(distance(center,U.cam.xz)>175.+reach){parts[i].life=0.;return ${BANK_DRAW_CAP ? "false" : ""};}
     // Source angle, surface height and final latitude use independent
     // hashes. Correlating them opens a wedge across a wide Gather.
     let launch=pcg(f+3847u);
     let angle=6.283185*f32(launch&65535u)/65536.+U.a.y*.31;
     let q=center+vec2f(cos(angle),sin(angle))*(.07+.82*sqrt(f32(launch>>16u)/65536.))*reach;
-    if(any(q<vec2f(0.)) || any(q>=vec2f(span))){parts[i].life=0.;return;}
+    if(any(q<vec2f(0.)) || any(q>=vec2f(span))){parts[i].life=0.;return ${BANK_DRAW_CAP ? "false" : ""};}
     let cell=vec2i(q/U.a.z);
     let sf=surface(q);
     let loose=textureLoad(tLoose,cell,0).xyz+.001*textureLoad(tA,cell,0).xyz;
@@ -11760,9 +12091,13 @@ fn driftGrain(local:u32, bank:u32){
       let kind=round(textureLoad(tKind,cell,0).x*255.);
       mat=select(5.,select(8.,9.,kind>=3.),kind>0.);
     }
-    if(loose.x>.015 && grass<.1){mat=1.;}
+    if(loose.x>.015 && grass<.1){
+      mat=${sandboxV2 ? "select(1.,12.,textureLoad(tX,cell,0).z<-.02 && c<.45)" : "1."};
+    }
     if(loose.y>.002 && loose.y>loose.x){mat=2.;}
     if(sf.y>.05){mat=select(6.,2.,textureLoad(tV,cell,0).z>.01);}
+    ${sandboxV2 ? `if(textureLoad(tS,cell,0).w>.12 && c<.55){mat=10.;}
+    if(surgeMat>0. && c<.62){mat=surgeMat;}` : ""}
     p.kind=mat+.55;
     p.pos=vec3f(q.x,sf.x+.07+.29*j,q.y);
     p.vel=vec3f(0.,1.+2.*c,0.);
@@ -11772,13 +12107,13 @@ fn driftGrain(local:u32, bank:u32){
   let rate=timeAt(q);
   let dt=min(.23,U.grainTravel.w*max(0.,rate.x));
   if(rate.y>.3 || dt<=0.){
-    if(fresh){parts[i].life=0.;return;}
+    if(fresh){parts[i].life=0.;return ${BANK_DRAW_CAP ? "false" : ""};}
     ${flow ? "parts[i].kind=grainStamp(p.kind,0.,false);" : ""}
     countLive(p.life>=VORTEX${fused ? ",false" : ""});
-    return;
+    return ${BANK_DRAW_CAP ? "shouldEmit(p,id,floor(p.kind))" : ""};
   }
   let material=floor(p.kind);
-  let heavy=material==1. || material==6. || material==7.;
+  let heavy=material==1. || material==6. || material==7. || material==12.;
   let held=p.life>=PACKED;
   let column=p.life==VORTEX;
   let drift=mode==2.;
@@ -11968,14 +12303,47 @@ fn driftGrain(local:u32, bank:u32){
     let oldVel=p.vel;
     p.vel+=((targetAir-p.vel)*dragStep+accel*dt)/(1.+.5*dragStep);` : "p.vel+=(wind-p.vel)*min(1.,dt*drag)+dt*vec3f(g.y,-fall*g.x,g.w);"}
     ${fused ? grainResponse : ""}
+    if(U.extra[0].w>0.){
+      let toH=vec3f(U.extra[0].x,U.extra[1].y,U.extra[0].y)-p.pos;
+      let hd=length(toH);
+      if(hd<U.extra[0].z){
+        let hk=1.-hd/max(1.,U.extra[0].z);
+        let hdir=toH/max(hd,.2);
+        let swirl=cross(vec3f(0.,1.,0.),hdir);
+        let vin=min(55.,sqrt(18000.*max(1./max(hd,1.)-1./max(1.,U.extra[0].z),0.)));
+        let vt=min(45.,250./(hd+3.))*smoothstep(0.,.3,hk);
+        let wantH=hdir*(6.+.45*vin)+swirl*vt;
+        p.vel=mix(p.vel,wantH,min(1.,dt*(3.+7.*hk)*U.extra[0].w));
+      }
+    }
+    let oldPos=p.pos;
+    ${sandboxV2 ? `// Natural dust devils (whirls[1..2]) + Space Portals act on free 1M grains too!
+    if(anyDevil){
+      let hag=max(0.,p.pos.y-bil(tH,q).x);
+      let fnl=funnel(q,hag);
+      if(fnl.w>0.){p.vel=mix(p.vel,fnl.xyz,min(1.,dt*3.8*fnl.w));}
+    }
+    if(U.sun.w>.5){
+      ${columns ? "parcelH=max(0.,p.pos.y-bil(tH,q).x);" : ""}
+      let fg=fieldAt(q);
+      if(abs(fg)>.01){p.vel.y-=fg*fall*dt;}
+    }` : ""}
     ${fused && contact ? "p.pos+=(oldVel+p.vel)*(.5*dt);" : "p.pos+=p.vel*dt;"}
+    ${sandboxV2 ? `if(U.portal[0].w>.05){
+      let p0=portalPass(oldPos,p.pos,p.vel,0.);
+      if(p0.w>.5){p.pos=p0.xyz;p.vel=portalTurn(p.vel,0.);}
+      else{
+        let p1=portalPass(oldPos,p.pos,p.vel,1.);
+        if(p1.w>.5){p.pos=p1.xyz;p.vel=portalTurn(p.vel,1.);}
+      }
+    }` : ""}
     p.life=max(0.,p.life-dt);
     light=.31+.55*c;
   }
   ${flow ? "var bounced=false;" : ""}
   ${contact ? "var riseCode=0u;" : ""}
-  if(any(p.pos.xz<vec2f(0.)) || any(p.pos.xz>=vec2f(span)) ||
-     (U.extra[0].w>0. && distance(p.pos.xz,U.extra[0].xy)<U.extra[0].z)){
+  let swallowed=U.extra[0].w>0. && length(vec3f(U.extra[0].x,U.extra[1].y,U.extra[0].y)-p.pos)<U.extra[1].x*1.3+.4;
+  if(any(p.pos.xz<vec2f(0.)) || any(p.pos.xz>=vec2f(span)) || swallowed){
     p.life=0.;
   }else if(p.life<PACKED || !held || dist2>ball.w*ball.w*2.56){
     ${contact ? `let bed=bil(tH,p.pos.xz);
@@ -12009,13 +12377,17 @@ fn driftGrain(local:u32, bank:u32){
       }else{` : ""}
       ${fused && contact ? `if(p.life<MOTE){
         // Dissipate energy instead of kicking a resting grain back into
-        // the air at every update. Wind or a new cast may lift it again.
+        // the air at every update. Record signed landing chord so presentation
+        // stays continuous without dividing by the legacy .55 bounce factor.
         let normal=normalize(vec3f(-bed.y,1.,-bed.z));
         let speed=max(0.,-dot(p.vel,normal));
         let skid=p.vel+normal*speed;
         let friction=max(0.,1.-speed*.58/max(.001,length(skid)));
         let rebound=select(0.,speed*select(.07,.19,heavy),speed>2.4);
+        let depth=floorY+.018-p.pos.y;
+        let dy=p.vel.y*dt+depth;
         p.vel=skid*friction*.77+normal*rebound;
+        riseCode=u32(31.+sign(dy)*min(31.,round(16.*sqrt(abs(dy)))));
       }else{` : ""}
       let lift=select(.28+.7*j,.10+.23*j,heavy);
       p.vel=vec3f(p.vel.x*.55,max(-p.vel.y*.23,lift),p.vel.z*.55);
@@ -12026,14 +12398,17 @@ fn driftGrain(local:u32, bank:u32){
     }
   }
   p.kind=${flow ? "grainStamp(material+light,dt,bounced)" : "material+light"};
-  ${contact ? `if(bounced && granular && p.life<MOTE){
+  ${contact ? `if(bounced && (${fused ? "true" : "granular"}) && p.life<MOTE){
     p.kind=bitcast<f32>((bitcast<u32>(p.kind)&0xfffe07ffu)|(riseCode<<11u));
   }` : ""}
   parts[i]=p;
   if(p.life>0.){countLive(p.life>=VORTEX${fused ? ",dot(p.vel,p.vel)>.01" : ""});}
+  ${BANK_DRAW_CAP ? "return shouldEmit(p,id,material);" : ""}
 }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
   let bank=u32(U.b.w)%${BANKS}u;
+  ${BANK_DRAW_CAP ? `if(lane==0u){atomicStore(&emitMask[0],0u);atomicStore(&emitMask[1],0u);}
+  workgroupBarrier();` : ""}
   ${shared ? `// All 64 grains use at most two vortex centres. The condition
   // is uniform, including the last partial group. Keep the per-grain
   // collision sample at the new position in driftGrain.
@@ -12044,8 +12419,30 @@ fn driftGrain(local:u32, bank:u32){
     }
     workgroupBarrier();
   }` : ""}
-  if(gid.x<${BANK_SIZE}u){driftGrain(gid.x,bank);}
+  ${BANK_DRAW_CAP ? `var show=false;
+  if(gid.x<${BANK_SIZE}u){show=driftGrain(gid.x,bank);}
+  if(show){atomicOr(&emitMask[lane>>5u],1u<<(lane&31u));}
   workgroupBarrier();
+  let lo=atomicLoad(&emitMask[0]);let hi=atomicLoad(&emitMask[1]);
+  let total=countOneBits(lo)+countOneBits(hi);
+  let cap=min(${BANK_DRAW_CAP}u,u32(max(1024.,U.probes[2].z)));
+  let hdr=bank*${BANK_DRAW_STRIDE}u;
+  if(lane==0u && total>0u){
+    let cur=atomicLoad(&powderDrawIds[hdr]);
+    if(cur<cap){
+      let prev=atomicAdd(&powderDrawIds[hdr],total);
+      emitBase=prev;
+      if(prev+total>cap){atomicMin(&powderDrawIds[hdr],cap);}
+    }else{emitBase=cap;}
+  }
+  workgroupBarrier();
+  if(show){
+    let mask=select(lo,hi,lane>=32u);
+    let bit=1u<<(lane&31u);
+    let off=emitBase+countOneBits(mask&(bit-1u))+select(0u,countOneBits(lo),lane>=32u);
+    if(off<cap){atomicStore(&powderDrawIds[hdr+4u+off],${BASE_POOL}u+bank*${BANK_SIZE}u+gid.x);}
+  }` : `if(gid.x<${BANK_SIZE}u){driftGrain(gid.x,bank);}
+  workgroupBarrier();`}
   if(lane==0u){
     ${grainMotion ? `let both=atomicLoad(&living);
     if(both!=0u){atomicAdd(&census[32u+2u*bank],both&${fused ? "255u" : "65535u"});}
@@ -12059,6 +12456,7 @@ fn driftGrain(local:u32, bank:u32){
 );
 
 // src/gpu/wgsl/powder.js
+var POWDER_DRAW_BINDING = (grains ? 5 : 4) + (swarm ? 1 : 0);
 var powderStep = longDrift ? driftStep(grainWork) : (
   /* wgsl */
   `
@@ -12205,7 +12603,7 @@ fn powder(id:u32){
     light=.3+.56*c;
   }
   if(any(pt.pos.xz<vec2f(0.)) || any(pt.pos.xz>=vec2f(worldSize)) ||
-     distance(pt.pos.xz,U.cam.xz)>200. || (U.extra[0].w>0. && distance(pt.pos.xz,U.extra[0].xy)<U.extra[0].z)){
+     distance(pt.pos.xz,U.cam.xz)>200. || (U.extra[0].w>0. && length(vec3f(U.extra[0].x,U.extra[1].y,U.extra[0].y)-pt.pos)<U.extra[1].x*1.3+.4)){
     pt.life=0.;
   }else if(pt.life<4. || !held || distance2>ball.w*ball.w*2.56){
     let floorY=bil(tH,pt.pos.xz).x;
@@ -12236,7 +12634,7 @@ fn grainPosition(p:Particle,step:vec4f,age:f32)->vec3f{
   if(p.life==32.){return p.pos+p.vel*age;}
   let bits=bitcast<u32>(p.kind);
   let dt=f32(bits&1023u)*(1./${CLOCK_HZ}.);
-  ${grainContact ? `if(p.life<32. && p.kind<3. && (bits&1024u)!=0u){
+  ${grainContact ? `if(p.life<32. && ${wildPhysics ? "true" : "p.kind<3."} && (bits&1024u)!=0u){
     // Compare drift.js. Keep the landing chord through the bank interval.
     let rise=f32((bits>>11u)&63u)-31.;
     return p.pos+vec3f(p.vel.x*dt,rise*abs(rise)/256.,p.vel.z*dt)*step.w;
@@ -12248,15 +12646,22 @@ fn grainPosition(p:Particle,step:vec4f,age:f32)->vec3f{
 );
 function powderDraw(struct, trim = grainWork, flow = grainFlow) {
   const clipDepth = trim ? "o.clip.w<=.6 || o.clip.w>=220." : "o.clip.w<=.35";
+  const indirect = BANK_DRAW_CAP > 0;
   return (
     /* wgsl */
     `
 ${FRAME}
+${sandboxV2 ? SKY : ""}
 ${struct}
 ${flow ? grainPosition : ""}
 @group(1) @binding(0) var<storage,read> parts:array<Particle>;
+${indirect ? `@group(1) @binding(${POWDER_DRAW_BINDING}) var<storage,read> powderDrawIds:array<u32>;` : ""}
 struct GrainVertex { @builtin(position) clip:vec4f, @location(0) rgba:vec4f }
-${longDrift ? `@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) tick:u32)->GrainVertex{
+${indirect ? `@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) bank:u32)->GrainVertex{
+  let i=powderDrawIds[bank*${BANK_DRAW_STRIDE}u+4u+vertex];
+  let windowFade=1.;
+  let age=${flow ? "(1.+F.grainStep[bank].w)*clamp(F.misc.y,0.,.045)*f32(" + BANKS + "u)" : `f32((u32(F.misc.x)+${BANKS}u-bank)%${BANKS}u)*clamp(F.misc.y,0.,.045)`};
+` : longDrift ? `@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) tick:u32)->GrainVertex{
   let bank=vertex%${BANKS}u;
   let slot=vertex/${BANKS}u;
   // Preserve the resident layer. Move the sampling window through all
@@ -12279,20 +12684,26 @@ ${longDrift ? `@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance
   let along=select(age,age-${BANKS - 1}.*clamp(F.misc.y,0.,.045),p.life==36. || p.life==40.);
   let pos=p.pos+p.vel*along;` : "let pos=p.pos+p.vel*age;"}
   o.clip=toClip(pos);
-  if(${clipDepth} || any(abs(o.clip.xy)>vec2f(o.clip.w))){o.clip=vec4f(2.,2.,2.,1.);return o;}` : "o.clip=toClip(p.pos);"}
+  if(${clipDepth} || any(abs(o.clip.xy)>vec2f(o.clip.w))){o.clip=vec4f(2.,2.,2.,1.);return o;}` : "let pos=p.pos; o.clip=toClip(pos);"}
   let mat=i32(p.kind);
   let variation=fract(f32(i)*.618034);
   var tint=F.pal[11].rgb*vec3f(.94,.77,.61);
-  if(mat==2){tint=vec3f(.85,.92,1.);}
-  if(mat==3){tint=vec3f(.54,.34,.10);}
+  if(mat==2){tint=vec3f(.86,.93,1.);}
+  if(mat==3){tint=${sandboxV2 ? "mix(F.leaf.rgb,mix(vec3f(.72,.30,.08),vec3f(.52,.33,.11),variation),F.leaf.a*.65)" : "vec3f(.54,.34,.10)"};}
   if(mat==4){tint=mix(vec3f(.08,.19,.025),vec3f(.49,.55,.12),variation);}
   if(mat==5){tint=mix(vec3f(.98,.11,.025),vec3f(1.,.71,.16),variation);}
-  if(mat==6){tint=vec3f(.40,.68,.86);}
-  ${longDrift ? `if(mat==7){tint=mix(vec3f(.18,.09,.045),vec3f(.50,.31,.155),variation);}
+  if(mat==6){tint=${sandboxV2 ? "vec3f(.74,.88,.96)" : "vec3f(.40,.68,.86)"};}
+  ${longDrift ? `if(mat==7){tint=${sandboxV2 ? "mix(F.pal[3].rgb,F.pal[4].rgb,variation)" : "mix(vec3f(.18,.09,.045),vec3f(.50,.31,.155),variation)"};}
   if(mat==5){tint=F.flora[min(2,i32(variation*3.))].rgb;}
-  if(mat==8){tint=vec3f(.96,.94,.80);}
-  if(mat==9){tint=mix(vec3f(.42,.16,.026),vec3f(1.,.71,.09),variation);}
+  if(mat==8){tint=vec3f(.96,.95,.86);}
+  if(mat==9){tint=mix(vec3f(.48,.18,.03),vec3f(1.,.74,.10),variation);}
   if(mat==4){tint=mix(F.grass[0].rgb,F.grass[1].rgb,variation)*vec3f(.93,.99,.87);}
+  if(mat==10){tint=mix(vec3f(1.6,.22,.02),vec3f(3.2,1.35,.28),clamp(p.life/4.5,0.,1.));}
+  if(mat==11){tint=mix(vec3f(.96,.88,.54),vec3f(1.,.96,.72),variation);}
+  if(mat==12){
+    let tw=pow(max(sin(F.cam.w*(8.+variation*36.)+variation*280.),0.),10.);
+    tint=mix(vec3f(.36,.80,.72),vec3f(.70,.98,.93),variation)*(1.+2.8*tw)+vec3f(1.4)*tw;
+  }
   if(p.life==32.){tint=vec3f(.97,.79,.43);}` : ""}
   ${wildPhysics && flow ? `if(p.life>=40.){
     if(mat==4){tint=mix(tint,vec3f(.105,.119,.028),.46);}
@@ -12301,14 +12712,37 @@ ${longDrift ? `@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance
   }` : ""}
   let light=F.sunColor.rgb*F.sunColor.a*.75+F.skyTop.rgb*.55+F.skyHorizon.rgb*.23;
   let shade=(.28+1.26*fract(p.kind))*(.71+.58*variation);
-  var rgb=tint*light*shade;
-  ${lantern ? "if(F.lamp.w>0.){rgb+=tint*lampFill(p.pos);}" : ""}
+  ${sandboxV2 ? `let emissive=mat==10;
+  let cs=select(cloudShadowQuick(pos),1.,emissive);
+  let cloudShade=mix(mix(.38,.18,1.-smoothstep(.08,.34,cs)),1.,cs);
+  var rgb=select(tint*light*shade*cloudShade,tint,emissive);
+  // Subtle sunlit forward scattering on delicate flower pollen & water spray
+  let toEye=F.cam.xyz-pos; let de=max(length(toEye),.01); let viewDir=toEye/de;
+  if(mat==11 || mat==6){
+    let back=pow(max(dot(-viewDir,F.sunDir.xyz),0.),4.);
+    rgb+=tint*F.sunColor.rgb*F.sunColor.a*select(.25,.55,mat==11)*back*cs;
+  }
+  ${lantern ? "rgb+=tint*lampFill(pos);" : ""}
+  for(var bi=0;bi<4;bi++){
+    let bo=F.bolts[bi]; if(bo.w>0.){let d2=dot(pos-bo.xyz,pos-bo.xyz); rgb+=tint*vec3f(.8,.9,1.35)*(bo.w*240./(d2+32.));}
+    let bo2=F.bolts2[bi]; if(bo2.w>0.){let d2=dot(pos-bo2.xyz,pos-bo2.xyz); rgb+=tint*vec3f(.8,.9,1.35)*(bo2.w*240./(d2+32.));}
+  }
+  if(F.fx.w>0.){rgb=timeTint(rgb,pos.xz);}
+  if(de>35.){rgb=select(hazeOver(rgb,pos,viewDir,de),rgb*hazeThrough(airTau(pos.y,de)),emissive);}
+  if(F.fx.z>0.){
+    let fogged=fogBanks(rgb,viewDir,de);
+    rgb=select(fogged,rgb*.55+fogged*.45,emissive);
+  }
+  let cb=cloudsBetween(pos,de);` : `var rgb=tint*light*shade;
+  ${lantern ? "rgb+=tint*lampFill(pos);" : ""}`}
   ${longDrift ? `// Match integrated opacity as the point sample shrinks.
   let density=select(${wildPhysics && flow ? ".76" : ".535"},.28,p.life==36.);
-  let tail=select(.30,.44,(mat>=2 && mat<=5) || mat>=8);
-  let alpha=windowFade*smoothstep(.6,3.5,o.clip.w)*(1.-smoothstep(112.,220.,o.clip.w))*
-    smoothstep(0.,3.4,p.life)*select(tail,density,p.life>=36.);` : `let density=select(.16,.095,p.life==4.);
-  let alpha=smoothstep(.45,3.,o.clip.w)*smoothstep(0.,.55,p.life)*select(.26,density,p.life>=4.);`}
+  let tail=select(.34,.52,(mat>=2 && mat<=5) || mat>=8);
+  var alpha=windowFade*smoothstep(.55,3.2,o.clip.w)*(1.-smoothstep(125.,220.,o.clip.w))*
+    smoothstep(0.,2.6,p.life)*select(tail,density,p.life>=36.);` : `let density=select(.16,.095,p.life==4.);
+  var alpha=smoothstep(.45,3.,o.clip.w)*smoothstep(0.,.55,p.life)*select(.26,density,p.life>=4.);`}
+  ${sandboxV2 ? `if(cb.a>0.){alpha*=(1.-cb.a);}
+  if(mat==10){o.rgba=vec4f(rgb*alpha,0.);return o;}` : ""}
   o.rgba=vec4f(rgb*alpha,alpha);
   return o;
 }
@@ -14046,6 +14480,11 @@ fn groundCell(id : vec3u) -> u32 {
     if (st > 0.0) {
       fire = max(fire, min(st, 1.0) * smoothstep(0.1, 0.4, canopy) * (1.0 - covered));
       canopy = max(canopy - canopy * min(st * dt * 3.0, 1.0), 0.0);
+      ${sandboxV2 ? `// Lightning + Sand -> instant branching fulgurite glass ridges
+      if (l0.x > 0.04 && underWater < 0.5) {
+        let ridge = 0.55 + 0.45 * vnoise(q * 0.55 + vec2f(U.a.y * 0.2));
+        glass = min(max(glass, 0.0) + st * dt * 4.8 * ridge, 1.0);
+      }` : ""}
     }
     let fronts=frontsAt(q);
     shock = fronts.z; plantHit = fronts.w; grow = growAt(q); fogHere = fogAt(q);
@@ -14171,7 +14610,7 @@ fn groundCell(id : vec3u) -> u32 {
   var taken = e0.w;
   ${wildPhysics ? `// A displaced hillside exposes earth, including the sides of a bore.
   let cut=biomeData.a;
-  taken=max(taken,cut);
+  taken=max(taken,${sandboxV2 ? "smoothstep(0.45,0.95,cut)" : "cut"});
   crack=max(crack,.56*cut);
   canopy=min(canopy,1.-cut);
   fuel=min(fuel,1.-cut);` : ""}
@@ -14581,6 +15020,7 @@ ${dense ? "@group(1) @binding(13) var tLoose: texture_2d<f32>;" : ""}
 @group(1) @binding(${dense ? 14 : 13}) var sLin : sampler;
 @group(1) @binding(${dense ? 15 : 14}) var<storage, read_write> parts : array<Particle>;
 @group(1) @binding(${dense ? 16 : 15}) var<storage, read_write> census : array<atomic<u32>, ${CENSUS_SLOTS}>; // 32 material counts and optional live / entrained grains
+${BANK_DRAW_CAP ? `@group(1) @binding(${dense ? 17 : 16}) var<storage, read_write> powderDrawIds : array<atomic<u32>>;` : ""}
 
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
@@ -14933,6 +15373,7 @@ var PARTICLE_BIRTH = (
         // (Fire out makes no flames: it ends them; and a fireball's are its own, born in the air: see above)
         else if (b.p.w == 2.0) { if (b.d.w > 2.5) { snuff += f; } else { let hot = smoothstep(0.06, 0.3, b.e.w); flamy += f * hot * (1.0 - step(0.01, sf.y)); flamyAll += f * hot; } }      // (a touch of heat makes no flames: it only warms)
         else if (b.p.w == 3.0) { pouring += f * b.e.w; splash += f * b.e.w * step(b.p.z, 40.0); }
+        else if (b.p.w == 7.0) { pouring += f * clamp(b.d.z * 12.0, 0.0, 1.0); splash += f * clamp(b.d.z * 8.0, 0.0, 0.8); }
         else if (b.p.w == 5.0) { frosty += f * (0.25 + 0.75 * clamp(b.d.w, 0.0, 1.0)); }
         else if (b.p.w == 4.0 && (b.d.w < 0.5 || b.d.w > 1.5)) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
         // the newer powers show themselves: sparks where a bolt strikes (and all over water it strikes), motes of bloom
@@ -17808,6 +18249,7 @@ var Sim = class _Sim {
                     this.powderPipeline = grains2.pipeline;
                     this.sharedWhirl = grainWork && grains2.optimized;
                     this.grainFlow = grainFlow && grains2.optimized;
+                    this.powderFallbackCompile = trial && grains2.optimized ? () => compile(" independent grains fallback", directBankShader(false)) : null;
                   } catch (error) {
                     if (!particleDriverError(error)) throw error;
                     console.warn("Fine grains unavailable on this adapter", error);
@@ -17973,9 +18415,11 @@ var Sim = class _Sim {
     const fresh = (f) => ({ f, fresh: true });
     this.maxParticles = BASE_POOL;
     this.particleCount = this.maxParticles;
+    this.powderDrawScale = 1;
     this.particleSlots = BASE_POOL + POWDER_COUNT;
     if (BANKS > 1) this.powderClock = new PowderClock();
     this.particleBuf = device.createBuffer({ label: "particles", size: this.particleSlots * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    this.powderDrawBuf = powderIndirectBuffer(device);
     this.censusBuf = device.createBuffer({ label: "particle census", size: CENSUS_SLOTS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     this.census = new Uint32Array(CENSUS_SLOTS + (dense ? 4 : 0));
     this.drawnCards = 0;
@@ -18044,7 +18488,7 @@ var Sim = class _Sim {
     this.declare("giants near", GIANTS_NEAR, [fresh(H2), fresh(B2), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.giantBuf] });
     this.declare("grass near", GRASS_NEAR, [fresh(H2), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr), fresh(Fi)], [], { samplers: 1, buffers: [this.grassBuf, this.villageRows] });
     for (let k = 0; k < GRASS_FAR.length; k++) this.declare("grass ring " + k, GRASS_RING[k], [fresh(H2), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.farBuf[k], this.villageRows] });
-    this.declare("particles", PARTICLES, [fresh(H2), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B2), Kind, fresh(Gr), ...dense ? [fresh(Lf)] : []], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
+    this.declare("particles", PARTICLES, [fresh(H2), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B2), Kind, fresh(Gr), ...dense ? [fresh(Lf)] : []], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf, ...this.powderDrawBuf ? [this.powderDrawBuf] : []] });
     this.declare("probe", PROBE, [fresh(H2), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     this.declare("folk probe", FOLK_PROBE, [fresh(H2), fresh(D), fresh(V), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(Lf)], [], { samplers: 1, buffers: [this.folkIn, this.folkOut] });
     const CF = this.field("CF", FAR_MAP_N, F16);
@@ -18373,6 +18817,7 @@ var Sim = class _Sim {
       reset.clearBuffer(this.particleBuf);
       reset.clearBuffer(this.censusBuf);
       this.device.queue.submit([reset.finish()]);
+      if (this.powderDrawBuf) resetPowderIndirect(this.device, this.powderDrawBuf);
     }
     this.powderClock?.reset();
     this.powderTime = this.powderPipeline && !RESIDENT ? 0.1 : 0;
@@ -18538,6 +18983,13 @@ var Sim = class _Sim {
       });
     }
     this._shiftParticles(dx, dz);
+    const wu = this.ubo?.data;
+    if (wu) {
+      for (let i = 0; i < 4; i++) if (wu[SIM_WHIRLS + i * 4 + 3] > 0) {
+        wu[SIM_WHIRLS + i * 4] -= dx;
+        wu[SIM_WHIRLS + i * 4 + 1] -= dz;
+      }
+    }
     const fc = dx / FINE_CELL, fz = dz / FINE_CELL;
     this.fineOrigin[0] -= fc;
     this.fineOrigin[1] -= fz;
@@ -18977,7 +19429,7 @@ var Sim = class _Sim {
       i--;
     }
     let mTime = 0, mStrike = 0, mBloom = 0, ring2 = 0, strongest = 0;
-    let element = 0, fog = 0, density = 0;
+    let element = 0, elementMask = 0, fog = 0, density = 0;
     for (let i = 0; i < MAX_BRUSHES; i++) {
       const k = i * 12, kind = b[k + 3], strength = b[k + 6];
       if (wildPhysics) {
@@ -18986,7 +19438,11 @@ var Sim = class _Sim {
           density = weight;
           fog = i + 1;
         }
-        if (!element && strength > 0 && (kind === 2 || kind === 3 || kind === 5 || kind === 6 || kind === 7 || kind === 9)) element = i + 1;
+        const elemHit = strength > 0 && (kind === 2 || kind === 3 || kind === 5 || kind === 6 || kind === 7 || kind === 9 || sandboxV2 && kind === 4);
+        if (elemHit) {
+          if (!element) element = i + 1;
+          elementMask |= 1 << i;
+        }
       }
       if (strength <= 0) continue;
       if (kind === 16) mTime = 1;
@@ -18994,7 +19450,8 @@ var Sim = class _Sim {
       else if (kind === 9) mBloom = 1;
       if (casterSafe && kind === 15 && world2.castPulses?.[i - 1]?.tag === "gravityRing") {
         u[SIM_HEAD + k + 11] = -1;
-      } else if (IMPACTS && kind === 15 && strength > strongest && b[k + 7] < b[k + 2] * 1.1 + 3.2) {
+      }
+      if (IMPACTS && kind === 15 && strength > strongest && b[k + 7] < b[k + 2] * 1.1 + 3.2) {
         ring2 = i + 1;
         strongest = strength;
       }
@@ -19036,7 +19493,13 @@ var Sim = class _Sim {
       u[po + i * 4 + 1] = this.probePoints[i * 2 + 1];
     }
     u[po + 2] = squallWeight(world2);
-    if (wildPhysics) {
+    const anyForce = !!(elementMask || ring2 || world2.hole && world2.hole[3] > 0 || world2.splashes?.a?.[2] > 0.05);
+    if (sandboxV2) {
+      u[po + 3] = anyForce ? 1 : 0;
+      u[po + 6] = elementMask;
+      u[po + 7] = fog;
+      u[po + 10] = Math.max(1024, Math.round(BANK_DRAW_CAP * (this.powderDrawScale ?? 1)));
+    } else if (wildPhysics) {
       u[po + 6] = element;
       u[po + 7] = fog;
     }
@@ -19126,6 +19589,9 @@ var Sim = class _Sim {
       }
       if (st.name === "particles") {
         clearCounts(enc, this.censusBuf, s);
+        if (this.powderDrawBuf && this.powderPipeline) {
+          enc.clearBuffer(this.powderDrawBuf, 4 * (s % BANKS) * BANK_DRAW_STRIDE, 4);
+        }
         if (!st.pipeline) continue;
       }
       if (st.name === "folk probe") {
@@ -19157,12 +19623,19 @@ var Sim = class _Sim {
           pass.dispatchWorkgroups(groups);
         }
         if (this.powderPipeline) {
-          const wasActive = this.powderTime > 0;
-          this.powderTime = this.carryOn ? DRIFT_TIME : Math.max(0, this.powderTime - world2.dt);
-          this.clearPowder = wasActive && this.powderTime === 0;
-          if (RESIDENT || this.powderTime > 0) {
+          if (sandboxV2 && this.powderDrawBuf) {
+            this.powderTime = DRIFT_TIME;
+            this.clearPowder = false;
             pass.setPipeline(this.powderPipeline);
-            pass.dispatchWorkgroups(Math.ceil((this.powderTime > 0 ? BANK_SIZE : RESIDENT) / 64));
+            pass.dispatchWorkgroups(Math.ceil(BANK_SIZE / 64));
+          } else {
+            const wasActive = this.powderTime > 0;
+            this.powderTime = this.carryOn ? DRIFT_TIME : Math.max(0, this.powderTime - world2.dt);
+            this.clearPowder = wasActive && this.powderTime === 0;
+            if (RESIDENT || this.powderTime > 0) {
+              pass.setPipeline(this.powderPipeline);
+              pass.dispatchWorkgroups(Math.ceil((this.powderTime > 0 ? BANK_SIZE : RESIDENT) / 64));
+            }
           }
         }
       } else if (st.name === "flowers near") pass.dispatchWorkgroups(FLORA_GRID / 8, FLORA_GRID / 8, 1);
@@ -20276,7 +20749,7 @@ fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
   let light=(1.0-smoothstep(0.0,1.1,sh.x-v.world.y))*(1.0-0.62*smoothstep(0.0,2.0,sh.w-v.world.y));
   let sun=F.sunColor.rgb*(F.sunColor.a*light);
   let sky=mix(F.skyHorizon.rgb,F.skyTop.rgb,.47+.42*n.y);
-  let ground=vec3f(.36,.315,.26);
+  let ground=mix(F.pal[5].rgb,F.pal[10].rgb,.45)*max(.18,F.sunColor.a*.45)+F.skyHorizon.rgb*.24;
   let indirect=mix(ground,sky,.50+.48*n.y)*.58;
   let metal=surface.a; let rough=clamp(surface.b,.28,.96);
   let h=normalize(S+view+vec3f(0.0001));
@@ -21959,8 +22432,8 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   // is not whited out. The bolt's own stroke (streaks.js) carries the flash.)
   if (R.slab.w > 0.5) {
     var Lb = vec3f(0.0);
-    for (var i = 0; i < 4; i++) {
-      let bo = F.bolts[i];
+    for (var i = 0; i < 8; i++) {
+      let bo = select(F.bolts2[max(i - 4, 0)], F.bolts[min(i, 3)], i < 4);
       if (bo.w <= 0.0 || bo.w >= 1.0) { continue; }
       let fl = 1.0 - bo.w;
       let flick = fl * fl * (0.75 + 0.25 * sin(bo.w * 40.0));
@@ -21969,6 +22442,9 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
       // high; with the base 100 m up (70 until build 950) a storm's belly, 65 to 180 m over the strike, would get little of the flash)
       Lb += vec3f(0.75, 0.80, 1.0) * ${knob("boltgain", 4)} * flick * exp(-dxz / 160.0) * smoothstep(bo.y, max(R.vol2.z - 40.0, bo.y + 30.0), p.y) * exp(-max(p.y - bo.y - 900.0, 0.0) / 500.0);
     }
+    // Under-cloud illumination from intense ground fires, sunfall, and arcana bursts.
+    let underGlow = dynLightsFill(vec3f(p.x, min(p.y, R.vol2.z + 20.0), p.z)) * (1.0 - smoothstep(0.0, 0.45, up)) * 0.75;
+    Lb += underGlow;
     Lb *= mix(1.0, 0.45, heavyK * (1.0 - up));
     Lc += Lb;
     (*r).dyn += (*r).T * (1.0 - exp(-sig * ds)) * clamp(lum3(Lb) / max(lum3(Lc), 1e-4), 0.0, 1.0) * sigC / sig;
@@ -22752,7 +23228,7 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
     let aoW = smoothstep(-0.48, 0.18, N.y) * (1.0 - smoothstep(2600.0, 6800.0, tR) * ${knob("aofar", 0.45)});
     let cav = smoothstep(0.14, 0.84, aoBaked * 0.70 + b0 * 0.20 + detR * 0.10);
     let ao = 1.0 - aoW * (1.0 - mix(${knob("aolo", 0.64)}, 1.0, smoothstep(0.0, ${knob("aotop", 0.82)}, hf)) * mix(${knob("cavlo", 0.66)}, 1.0, cav));
-    let lowSun = 1.0 - smoothstep(0.12, 0.44, F.sunDir.y);
+    let lowSun = (1.0 - smoothstep(0.12, 0.44, F.sunDir.y)) * (1.0 - smoothstep(0.55, 0.90, F.sunDir.w));
     let litWarm = mix(vec3f(1.06, 1.02, 0.94), vec3f(1.20, 0.98, 0.78), lowSun);
     let shdCool = mix(vec3f(0.84, 0.91, 1.10), vec3f(0.78, 0.86, 1.14), lowSun);
     let dirTint = mix(shdCool, litWarm, litK);
@@ -23141,7 +23617,6 @@ ${FRAME}
 @group(1) @binding(4) var tX : texture_2d<f32>;        // char, canopy, glass, embers
 @group(1) @binding(5) var sLin : sampler;
 @group(1) @binding(6) var tK : texture_2d<f32>;        // sky map: rain, sunlight reaching the ground, cloud, smoke
-@group(1) @binding(7) var tC : texture_3d<f32>;        // the air box: vapour, cloud, smoke, sunlight
 @group(1) @binding(8) var tFi : texture_2d<f32>;       // the fine window: trodden, ripple height, ripple speed, brushed
 @group(1) @binding(9) var sRep : sampler;
 @group(1) @binding(16) var tE : texture_2d<f32>;       // marks: cracked 0..1, pressed down (m), flattened 0..1
@@ -23308,7 +23783,7 @@ fn timeSky(col : vec3f) -> vec3f {
 // footprint follows the pixel angle so distant pinpricks don't blink.
 ${twilight ? `
 fn nightSky(rd:vec3f)->vec3f {
-  ${lantern ? `let zone=localSkyAt(F.cam.xz);
+  ${lantern ? `let zone=localSkyAt(F.cam.xz)*smoothstep(-0.05,0.45,rd.y)*0.72;
   let amount=mix(F.sunDir.w,select(1.,0.,zone>0.),abs(zone));
   if(amount<=0. && zone==0.){return skyColor(rd);}` : `
   let amount=F.sunDir.w;
@@ -23418,7 +23893,7 @@ fn nightSky(rd:vec3f)->vec3f {
   // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
   ${edgeLight ? "cl=billows(cl,dir);" : ""}
   cl=cloudTone(cl,dir.y);
-  ${lantern ? `let k=localSkyAt(F.cam.xz);
+  ${lantern ? `let k=localSkyAt(F.cam.xz)*smoothstep(-0.05,0.45,dir.y)*0.72;
   if(k!=0.){cl=vec4f(localLit(cl.rgb,vec3f(.52,.57,.66)*(1.-cl.a),k,.75),cl.a);}` : ""}
   ${nightAir ? `// The lunar disc is occulted by the same column that
   // scatters its halo. Thin veils glow, dense banks absorb the light.
@@ -24160,10 +24635,11 @@ struct WeatherVertex {
     let r=max(.008,distance(p,F.cam.xyz)*F.misc.w*.75);
     let streak=vec3f(${fit?.rain ?? 0.56}*air.x,-speed,${fit?.rain ?? 0.56}*air.y)${local ? "+W.gust[id*2u+1u].xyz" : ""};
     p+=right*r*side+v*select(streak*.013,up*r*1.45,snow);
-    let fade=smoothstep(0.,.14,min(fall,1.-fall))*smoothstep(.6,2.2,length(d));
+    let groundCut=smoothstep(min(F.player.y,F.cam.y)-1.6,min(F.player.y,F.cam.y)-.1,p.y);
+    let fade=groundCut*smoothstep(0.,.14,min(fall,1.-fall))*smoothstep(.6,2.2,length(d));
     rgba=vec4f(.72,.85,1.,fade*select(.34,.79,snow)*(1.-smoothstep(6.,9.,length(d))));
   }
-  ${local ? `if(F.lamp.w>0.){rgba=vec4f(rgba.rgb+lampFill(p)*.3,rgba.a);}` : ""}
+  ${local ? `if(F.lamp.w>0.${sandboxV2 ? "||F.dynPos[0].w>0." : ""}){rgba=vec4f(rgba.rgb+lampFill(p)*.3,rgba.a);}` : ""}
   o.pos=toClip(p);
   o.shape=vec2f(side,v);
   o.light=rgba;
@@ -24989,7 +25465,6 @@ ${FRAME}
 @group(1) @binding(4) var tX : texture_2d<f32>;        // char, canopy, glass, grip
 @group(1) @binding(5) var sLin : sampler;
 @group(1) @binding(6) var tK : texture_2d<f32>;        // sky map: rain, sunlight reaching the ground, cloud, smoke
-@group(1) @binding(7) var tC : texture_3d<f32>;        // the air box: vapour, cloud, smoke, sunlight
 @group(1) @binding(8) var tFi : texture_2d<f32>;       // the fine window: trodden, ripple height, ripple speed, brushed
 @group(1) @binding(9) var sRep : sampler;
 @group(1) @binding(10) var tV : texture_2d<f32>;       // water velocity x, z, ice, depth
@@ -25767,7 +26242,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       ${rooted && fast ? "lodged=gS.zw;" : ""}
       // (the map's own grass filtered the same way as the field, so that the two agree between cells: read unfiltered,
       // every cell edge where the map's grass steps up showed a metre-wide band of 'grown' where nothing grew)
-      if (gr > 0.02 ${wildPhysics ? "|| (E.x>.015 && E.w>.01 && !beyond)" : ""}) {
+      if (gr > 0.02 ${wildPhysics ? "|| !beyond" : ""}) {
         ${wildPhysics ? `let flora = textureSampleLevel(tKind, sLin, uv, 0.0);
         let mapGr = flora.g;
         excavated = select(flora.a*(1.-wkM),0.,beyond);` : "let mapGr = textureSampleLevel(tKind, sLin, uv, 0.0).g;"}
@@ -26557,17 +27032,19 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let bnSky = clamp(dot(n, fgiBn) * 0.62 + 0.38 * fgiBn.y, 0.10, 1.18);
     let skySculpt = (0.24 + 0.86 * bnSky) * (0.18 + 0.82 * v.giAo.a);
     skyLUse = skyL * mix(1.0, skySculpt, 0.88);
-    // 4-bounce physically colored terrain radiosity (warm canyon terracotta glow, icy azure snow bowls, lush jungle fill!)
-    let giCol = v.giAo.rgb * dynSky * (1.05 + 0.55 * (1.0 - direct));
+    // 4-bounce physically colored terrain radiosity \u2014 attenuated smoothly into cool sky fill at dusk/midnight
+    // so baked noon GI never bleeds warm sunlight across moonlit ground!
+    let dayGI = 1.0 - smoothstep(0.35, 0.88, F.sunDir.w);
+    let giCol = mix(F.skyTop.rgb * 0.42, v.giAo.rgb, dayGI) * dynSky * (1.05 + 0.55 * (1.0 - direct));
     bounce = mix(bounce, giCol, 0.90);
     if(F.raySun.w>0.){
       // BMRT stores solar visibility instead of cavity. Release the static
       // penumbra as the live sun moves away from its baked direction.
-      let matchSun=select(smoothstep(.90,.998,dot(F.raySun.xyz,sunDir)),1.,F.raySun.w>=3.);
+      let matchSun=select(smoothstep(.90,.998,dot(F.raySun.xyz,sunDir)),1.,F.raySun.w>=3.) * dayGI;
       let sh=1.-(1.-v.bnCav.w)*matchSun*.89;
       farS=vec2f(farS.x*mix(.75,1.,v.giAo.a),farS.y*sh);
       skyLUse*=vec3f(.86,.96,1.11);
-      let sunHeight=smoothstep(.025,.45,sunDir.y);
+      let sunHeight=smoothstep(.025,.45,sunDir.y) * dayGI;
       bounce=mix(bounce,giCol*(1.12+.4*(1.-sh)),.75)*(.28+.72*sunHeight);
     }else{
       let giCav = 1.0 + (v.bnCav.w - 0.5) * 0.66;
@@ -26612,8 +27089,8 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   ${lantern ? `// Light the bed before applying the water's transmission.
   let skyShift=localSkyAt(xz);
   col=localLit(col,c,skyShift,n.y);
+  col+=sunLamp(v.world-vec3f(0.,depth,0.),n,c,true);
   if(F.lamp.w>0.){
-    col+=sunLamp(v.world-vec3f(0.,depth,0.),n,c,true);
     let sheen=max(ice,max(glass,.13*wet));
     if(sheen>.01 && depth<.025){
       let f=1.-clamp(dot(n,view),0.,1.);
@@ -26803,6 +27280,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     if (S.y > 92.0) { seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, wuv(xz, 0.9) + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b); }
     ${lantern ? `wc=localLit(wc,vec3f(.057,.165,.248),skyShift,1.);
     if(F.lamp.w>0.){wc+=lampMirror(v.world,rdir,fres,.032+sig,pxAcross);}` : ""}
+    wc += dynLightsMirror(v.world, rdir, fres);
     wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam + seethe * 0.8, 0.0, 1.0));
     col = mix(col, wc, wAmt * (1.0 - ice));
     `}
@@ -26817,7 +27295,13 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // a bolt lights the ground round where it strikes, blue-white, for its moment
   // (the giant's as much more as it is bigger, and further; nothing yet while a volley bolt's leader is coming down;
   // nothing under a flash inside a cloud, game/powers.js SHEET, whose top is 0)
-  for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > select(0.0, ${BOLT.lead.toFixed(3)}, F.boltx[i * 3 + 1].w > 0.5) && bt.w < 1.0 && F.boltx[i * 3].y > 0.5) { let sz = max(F.boltx[i * 3].x, 1.0); let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 * sz / (1.0 + d2 / (40.0 * sz * sz)); } }
+  for (var i = 0; i < 8; i++) {
+    let bt = select(F.bolts2[max(i - 4, 0)], F.bolts[min(i, 3)], i < 4);
+    if (bt.w > select(0.0, ${BOLT.lead.toFixed(3)}, F.boltx[i * 3 + 1].w > 0.5) && bt.w < 1.0 && F.boltx[i * 3].y > 0.5) {
+      let sz = max(F.boltx[i * 3].x, 1.0); let d2 = dot(xz - bt.xz, xz - bt.xz);
+      col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 * sz / (1.0 + d2 / (40.0 * sz * sz));
+    }
+  }
   // ball lightning lights the land under it, violet-blue, and each arc it throws flashes where it lands
   { let ob = F.orb[0]; if (ob.w > 0.0) { let d2 = dot(xz - ob.xz, xz - ob.xz) + ${(ORB.hover * ORB.hover).toFixed(2)}; col += c * vec3f(1.1, 1.3, 3.0) * ob.w * 4.0 / (1.0 + d2 / 10.0);
     let ar = F.orb[1]; if (ar.w > 0.0) { let e2 = dot(xz - ar.xz, xz - ar.xz); col += c * vec3f(2.0, 2.2, 3.2) * ar.w * 5.0 / (1.0 + e2 / 3.0); } } }
@@ -29008,8 +29492,9 @@ fn smallReachOf(part : i32) -> f32 {
     let ring = select(exp(-at * at / 40.0), exp(-bh / select(9.0, 14.0, palmP)) * cos(bh * select(0.5, 0.33, palmP)), at < 0.0);
     shove += d / max(dl, 0.5) * ring * rg.w;
   }
-  for (var i = 0; i < 4; i++) {
-    let bo = F.bolts[i]; if (bo.w <= 0.0 || F.boltx[i * 3].y < 0.5) { continue; }
+  for (var i = 0; i < 8; i++) {
+    let bo = select(F.bolts2[max(i - 4, 0)], F.bolts[min(i, 3)], i < 4);
+    if (bo.w <= 0.0 || F.boltx[i * 3].y < 0.5) { continue; }
     let d = base - bo.xz; let dl = length(d);
     shove += d / max(dl, 0.5) * (1.0 - smoothstep(4.0, 24.0, dl)) * (1.0 - bo.w) * exp(-bo.w * 2.5) * cos(bo.w * select(19.0, 13.0, palmP)) * 0.95;
   }
@@ -29022,8 +29507,9 @@ fn smallReachOf(part : i32) -> f32 {
   var world = vec3f(base.x + p.x + sin(F.cam.w * 0.8 + own * 30.0) * 0.25 * afloat, h + p.y + hang, base.y + p.z + cos(F.cam.w * 0.7 + own * 17.0) * 0.25 * afloat);
   if (taken > 0.0) {
     let k = taken * taken;
-    world = mix(world, mix(vec3f(base.x, h, base.y), F.hole.xyz, step(0.001, F.hole.w)), k);
-    world = mix(world, vec3f(base.x, h, base.y), step(F.hole.w, 0.001) * step(0.999, taken));
+    let inHole = F.hole.w > 0.001 && distance(base, F.hole.xz) < F.hole2.y * 1.15;
+    world = mix(world, mix(vec3f(base.x, h, base.y), F.hole.xyz, select(0.0, 1.0, inHole)), k);
+    world = mix(world, vec3f(base.x, h, base.y), select(1.0, 0.0, inHole) * step(0.999, taken));
     if (taken >= 0.999) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   }
   o.pos = toClipWhole(world, vec3f(base.x, h, base.y));
@@ -30557,6 +31043,9 @@ var newCutTree = () => ({
   kt: new Float64Array(2),
   kx: new Float64Array(2),
   kz: new Float64Array(2),
+  vx: new Float64Array(2),
+  vy: new Float64Array(2),
+  vz: new Float64Array(2),
   falls: new Uint8Array(2),
   drop: new Float64Array(2),
   rw: 0,
@@ -31478,7 +31967,7 @@ var Plants = class {
     if (sword2) this._comeBack(sword2, dt);
     this._regrowTick(dt);
     if (sword2) this._giantTick(sword2, dt);
-    this._fall(sword2, dt);
+    this._fall(sword2, dt, map2);
     const D = this._data, q = this.engine.device.queue;
     for (let j = 0; j < this._nDirty; j++) {
       const id = this._dirtyList[j], lo = this._dirtyLo[id], hi = this._dirtyHi[id];
@@ -31676,6 +32165,9 @@ var Plants = class {
         T.tz[p] = 0;
         T.kt[p] = -1;
         T.drop[p] = 0;
+        T.vx[p] = 0;
+        T.vy[p] = 0;
+        T.vz[p] = 0;
       }
       const r = 0.16 * size;
       if (ny <= 0.3) {
@@ -31767,28 +32259,213 @@ var Plants = class {
     R2[o + 18] = T.tz[p] + T.kz[p] * k;
     R2[o + 19] = 0;
   }
-  // pieces fall (by the time where they are); the drop brings a fallen top down onto the ground
-  _fall(sw, dt) {
-    let bent = false;
-    const b = sw && sw.powers && sw.powers.b;
-    if (b) {
-      for (let k = 0; k < 8; k++) if (b[k * 12 + 3] === 16 && b[k * 12 + 6] > 0) bent = true;
+  // Explosions, craters and shockwaves physically uproot and topple standing trees outward
+  // instead of silently erasing them in the ground mask.
+  uprootAt(x, z, r, force, dirX = 0, dirZ = 0, map2 = null) {
+    if (!this.pCut || !this._data || !(r > 0) || !(force > 0)) return 0;
+    const D = this._data, st = this._chunkStep || 128, wp = this.engine.worldPos || [0, 0];
+    const rad = Math.min(28, r * 1.12), rad2 = rad * rad;
+    let felled = 0;
+    const MAX_PER_BLAST = 14;
+    for (let ki = 0; ki < this.kinds.length && felled < MAX_PER_BLAST; ki++) {
+      const K = this.kinds[ki];
+      if (K.reach <= 1e3) continue;
+      const ch = K.chunks;
+      for (let cz = Math.floor((z - rad) / st); cz <= Math.floor((z + rad) / st) && felled < MAX_PER_BLAST; cz++) {
+        for (let cx = Math.floor((x - rad) / st); cx <= Math.floor((x + rad) / st) && felled < MAX_PER_BLAST; cx++) {
+          const c = this._chunkAt(ki, cx * st + 1, cz * st + 1);
+          if (c < 0) continue;
+          const a = ch[c * 4], e = a + ch[c * 4 + 1];
+          for (let i = a; i < e && felled < MAX_PER_BLAST; i++) {
+            const size = D[i * 4 + 2];
+            if (size <= 0) continue;
+            const tx = D[i * 4], tz = D[i * 4 + 1];
+            const rx = tx - x, rz = tz - z, d2 = rx * rx + rz * rz;
+            if (d2 > rad2) continue;
+            const T = this._takeTree();
+            if (!T) {
+              felled = MAX_PER_BLAST;
+              break;
+            }
+            const d = Math.sqrt(d2);
+            let fx2 = d > 0.2 ? rx / d : Math.cos(D[i * 4 + 3] * 6.283);
+            let fz = d > 0.2 ? rz / d : Math.sin(D[i * 4 + 3] * 6.283);
+            const dl = hypP(dirX, dirZ);
+            if (dl > 0.5) {
+              fx2 = fx2 * 0.65 + dirX / dl * 0.35;
+              fz = fz * 0.65 + dirZ / dl * 0.35;
+              const fl = hypP(fx2, fz) || 1;
+              fx2 /= fl;
+              fz /= fl;
+            }
+            T.on = true;
+            T.born = ++this._serial;
+            T.ki = ki;
+            T.i = i;
+            T.ax = tx + wp[0];
+            T.az = tz + wp[1];
+            T.y = map2 ? map2.solidAt(tx, tz) : 0;
+            T.size = size;
+            T.size0 = this._size0[i] || size;
+            T.own = D[i * 4 + 3];
+            const can0 = map2?.soil && map2.inside(tx, tz) ? map2._bilinear(map2.soil, tx, tz, 4, 3) : 1;
+            T.alive = can0 >= 0.034 ? 1 : Math.min(1, Math.max(0.2, can0 * 3.5));
+            T.pl[0] = 0;
+            T.pl[1] = 1;
+            T.pl[2] = 0;
+            T.pl[3] = -0.02;
+            T.pl2[0].fill(0);
+            T.pl2[1].fill(0);
+            T.t = 0;
+            T.delay = Math.min(0.18, d / Math.max(rad, 1) * 0.14);
+            T.mask = 2;
+            T.rw = 0;
+            T.bl = 0;
+            T.still = false;
+            for (let p = 0; p < 2; p++) {
+              T.tx[p] = 0;
+              T.tz[p] = 0;
+              T.kt[p] = -1;
+              T.kx[p] = 0;
+              T.kz[p] = 0;
+              T.drop[p] = 0;
+              T.vx[p] = 0;
+              T.vy[p] = 0;
+              T.vz[p] = 0;
+            }
+            T.fa[0] = 0;
+            T.fa[1] = Math.atan2(-fx2, fz);
+            T.yp[0] = 0;
+            T.yp[1] = 0.12;
+            T.falls[0] = 0;
+            T.falls[1] = 1;
+            const kick = Math.min(9, (1.8 + 4.5 * force) * (1 - 0.55 * (d / Math.max(rad, 1))));
+            T.vx[1] = fx2 * kick;
+            T.vz[1] = fz * kick;
+            T.vy[1] = Math.min(6.5, 1.8 + 3.2 * force);
+            this._setSize(ki, c, i, 0);
+            this.cutStats.hits++;
+            felled++;
+          }
+        }
+      }
     }
+    if (felled > 0) this._stageDirty = true;
+    return felled;
+  }
+  // pieces fall (by the time where they are), and active tornadoes, gravity gathers,
+  // shockwaves and black holes can loft, spin and hurl felled trunks through the air!
+  _fall(sw, dt, map2) {
+    let bent = false, forceOn = false;
+    const pw = sw && sw.powers, b = pw && pw.b;
+    if (b) for (let k = 0; k < 8; k++) {
+      const kd = b[k * 12 + 3], s = b[k * 12 + 6];
+      if (s <= 0) continue;
+      if (kd === 16) bent = true;
+      if (kd === 1 && s > 24 || kd === 4 || kd === 15) forceOn = true;
+    }
+    const hole = pw && pw.hole && pw.hole.on ? pw.hole : null;
+    if (hole) forceOn = true;
     const wp = this.engine.worldPos || this._wp00 || (this._wp00 = new Float64Array(2));
     for (const T of this.cutTreesList) {
-      if (!T.on || T.still) continue;
+      if (!T.on) continue;
+      if (T.still && !forceOn) continue;
       const x = T.ax - wp[0], z = T.az - wp[1];
       const sc = bent ? Math.max(0, Math.min(12, sw.timeAt(x, z).scale)) : 1, d = dt * sc;
+      if (d <= 1e-5) continue;
       const before = T.t;
       T.t += d;
       let moving = false;
       for (let p = 0; p < 2; p++) {
+        if (!(T.mask & 1 << p)) continue;
         if (T.falls[p]) {
           const u = Math.min(1, Math.pow(Math.max(0, T.t - T.delay) / FALL_T, 2));
           if (u < 1 || T.t - d < T.delay + FALL_T) moving = true;
-          const want = Math.max(0, T.yp[p] - 0.35 * T.size) * Math.min(1, Math.max(0, (u - 0.6) / 0.4));
-          if (T.drop[p] !== want) {
-            T.drop[p] = want;
+          const cx = x + T.tx[p], cz = z + T.tz[p];
+          const baseWant = Math.max(0, T.yp[p] - 0.35 * T.size) * Math.min(1, Math.max(0, (u - 0.6) / 0.4));
+          const groundShift = map2 && map2.inside(cx, cz) ? Math.max(-4, Math.min(20, T.y - map2.solidAt(cx, cz))) : 0;
+          const restDrop = baseWant + groundShift;
+          if (forceOn && u > 0.15) {
+            if (b) for (let k = 0; k < 8; k++) {
+              const o = k * 12, kd = b[o + 3], s = b[o + 6], rad = b[o + 2];
+              if (s <= 0 || rad <= 0) continue;
+              const rx = b[o] - cx, rz = b[o + 1] - cz, dist = hypP(rx, rz);
+              if (dist >= rad) continue;
+              const f = 1 - dist / rad;
+              if (kd === 1 && s > 24) {
+                const whirl = b[o + 7] > 0.5;
+                const inv = dist > 0.2 ? 1 / dist : 0;
+                const gain = d * f * Math.min(34, s) * 0.42;
+                if (whirl) {
+                  T.vx[p] += (rx * inv * 0.45 + rz * inv) * gain;
+                  T.vz[p] += (rz * inv * 0.45 - rx * inv) * gain;
+                  T.vy[p] += gain * 0.55;
+                  T.fa[p] += d * f * 2.4;
+                } else {
+                  T.vx[p] += b[o + 4] * gain;
+                  T.vz[p] += b[o + 5] * gain;
+                  if (s > 36) T.vy[p] += gain * 0.22;
+                }
+                moving = true;
+              } else if (kd === 4) {
+                const mode = Math.round(b[o + 7]), gain = d * f * Math.min(34, Math.abs(s));
+                if (mode === 2) {
+                  const inv = dist > 0.2 ? 1 / dist : 0;
+                  T.vx[p] += rx * inv * gain * 0.55;
+                  T.vz[p] += rz * inv * gain * 0.55;
+                  T.vy[p] += gain * 0.45;
+                  T.fa[p] += d * f * 1.4;
+                  moving = true;
+                } else if (mode === 0) {
+                  T.vy[p] += gain * 0.6;
+                  moving = true;
+                }
+              } else if (kd === 15) {
+                const band = 1 - Math.abs(dist - b[o + 7]) / Math.max(2, 0.14 * rad);
+                if (band > 0) {
+                  const inv = dist > 0.2 ? 1 / dist : 0, blast = d * band * s * 24;
+                  T.vx[p] -= rx * inv * blast;
+                  T.vz[p] -= rz * inv * blast;
+                  T.vy[p] += blast * 0.45;
+                  moving = true;
+                }
+              }
+            }
+            if (hole && hole.reach > 0) {
+              const rx = hole.x - cx, rz = hole.z - cz, dist = hypP(rx, rz);
+              if (dist < hole.reach) {
+                const inv = dist > 0.2 ? 1 / dist : 0, pull = d * hole.pull * 36 * (1 - dist / hole.reach);
+                T.vx[p] += (rx * inv + 0.35 * rz * inv) * pull;
+                T.vz[p] += (rz * inv - 0.35 * rx * inv) * pull;
+                T.vy[p] += pull * 0.4;
+                T.fa[p] += d * 3;
+                moving = true;
+              }
+            }
+          }
+          const hasVel = Math.abs(T.vx[p]) + Math.abs(T.vy[p]) + Math.abs(T.vz[p]) > 0.06;
+          const airborne2 = T.drop[p] < restDrop - 0.05;
+          if (hasVel || airborne2) {
+            T.vy[p] -= 12.5 * d;
+            T.tx[p] += T.vx[p] * d;
+            T.tz[p] += T.vz[p] * d;
+            T.drop[p] -= T.vy[p] * d;
+            if (T.drop[p] >= restDrop) {
+              T.drop[p] = restDrop;
+              if (T.vy[p] < 0) T.vy[p] = Math.abs(T.vy[p]) > 3 ? -T.vy[p] * 0.18 : 0;
+              const drag = Math.exp(-d * 6.5);
+              T.vx[p] *= drag;
+              T.vz[p] *= drag;
+            } else {
+              const airDrag = Math.exp(-d * 0.8);
+              T.vx[p] *= airDrag;
+              T.vz[p] *= airDrag;
+              T.fa[p] += d * 0.7;
+            }
+            T.drop[p] = Math.max(-28, T.drop[p]);
+            moving = true;
+          } else if (Math.abs(T.drop[p] - restDrop) > 0.01) {
+            T.drop[p] = restDrop;
             moving = true;
           }
         }
@@ -31797,8 +32474,10 @@ var Plants = class {
           moving = true;
         }
       }
-      if (moving || before === 0) this._stageDirty = true;
-      else T.still = true;
+      if (moving || before === 0) {
+        T.still = false;
+        this._stageDirty = true;
+      } else T.still = true;
     }
   }
   // A stroke through a lying top or a stump: knocked 2 m along its normal; with its second plane free, split once more
@@ -31892,6 +32571,9 @@ var Plants = class {
     N5.kt.set(T.kt);
     N5.kx.set(T.kx);
     N5.kz.set(T.kz);
+    N5.vx.set(T.vx);
+    N5.vy.set(T.vy);
+    N5.vz.set(T.vz);
     N5.falls.set(T.falls);
     N5.drop.set(T.drop);
     N5.rw = 0;
@@ -34005,7 +34687,7 @@ var SHAFTS_ON = GRADE && knob2("shafts", 1) > 0;
 var SHAFT_K = knob2("shafts", 1).toFixed(4);
 var GLOW_ON = GRADE && knob2("glow", 1) > 0;
 var GLOW_K = knob2("glow", 1).toFixed(4);
-var originalTone = knob2("aces", directPicture ? 1 : 0) > 0;
+var originalTone = knob2("aces", sandboxV2 ? 0 : directPicture ? 1 : 0) > 0;
 var colorFunctions = originalTone ? (
   /* wgsl */
   `
@@ -34111,9 +34793,10 @@ fn look(o : vec3f, uv : vec2f) -> vec3f {
     let sat = (mx - mn) / max(mx, 1e-4);
     c = vec3f(l0) + (c - vec3f(l0)) * (1.0 + ${VIB} * (1.0 - sat) * smoothstep(0.03, 0.25, l0));
   }
-  // Naturalistic forest/grass green-hue restraint: shifts overly yellow-neon midtones slightly toward authentic earthy olive-emerald
+  // Naturalistic forest/grass green-hue restraint: when the graded 3D LUT is active (U.glow.w > 0.5),
+  // palette.js already balanced foliage greens, so scale down the extra restraint to avoid double desaturation.
   let gEx = max(c.g - max(c.r, c.b), 0.0);
-  c = mix(c, vec3f(c.r * 0.96, c.g * 0.92, c.b * 1.03), smoothstep(0.04, 0.22, gEx) * 0.42);
+  c = mix(c, vec3f(c.r * 0.96, c.g * 0.92, c.b * 1.03), smoothstep(0.04, 0.22, gEx) * 0.42 * (1.0 - 0.72 * U.glow.w));
   return clamp(c * vig, vec3f(0.0), vec3f(1.0));
 }
 `
@@ -34173,6 +34856,22 @@ ${colorFunctions}
   let suv = v.uv + shear * tg;
   let uv = clamp(suv * U.scale.xy, vec2f(0.0), U.scale.zw);
   var c0 = textureSampleLevel(tColor, sLin, uv, 0.0).rgb * U.grade.x;
+  // Run contrast-adaptive sharpening (CAS) on the pre-bloom scene color BEFORE adding sun glare,
+  // radial shafts, and bloom so bright fireballs, lightning, and sun discs never acquire dark halos!
+  if (U.grade.z > 0.0) {
+    let d = 1.0 / vec2f(textureDimensions(tColor));
+    let lo = tonemap1(dot(c0, LUMA));
+    let n = tonemap1(dot(textureSampleLevel(tColor, sLin, min(uv - vec2f(0.0, d.y), U.scale.zw), 0.0).rgb, LUMA) * U.grade.x);
+    let s = tonemap1(dot(textureSampleLevel(tColor, sLin, min(uv + vec2f(0.0, d.y), U.scale.zw), 0.0).rgb, LUMA) * U.grade.x);
+    let w = tonemap1(dot(textureSampleLevel(tColor, sLin, min(uv - vec2f(d.x, 0.0), U.scale.zw), 0.0).rgb, LUMA) * U.grade.x);
+    let e = tonemap1(dot(textureSampleLevel(tColor, sLin, min(uv + vec2f(d.x, 0.0), U.scale.zw), 0.0).rgb, LUMA) * U.grade.x);
+    let mn = min(lo, min(min(n, s), min(w, e)));
+    let mx = max(lo, max(max(n, s), max(w, e)));
+    let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0));
+    let k = -amp * U.grade.z;
+    let r = (lo + k * (n + s + w + e)) / ((1.0 + 4.0 * k) * max(lo, 1e-4));
+    c0 *= clamp(r, 0.55, 1.45);
+  }
   // the sun's glare where it shows: a bright core round its disc and a wide soft veil, both in its colour, laid over
   // whatever stands near it on the screen (light scattered in the eye and the air close by), before the tone curve
   if (v.sunVis > 0.001) {
@@ -34206,29 +34905,6 @@ ${colorFunctions}
     }
   }
   var o = ${bypass ? "pow(clamp(c0,vec3f(0.),vec3f(1.)),vec3f(1./2.2))" : "tonemap(c0)"};
-  // sharpen (for reduced phone pictures and the last two desktop steps, where the browser stretches the picture; else
-  // 0 and skipped): the centre and its 4 neighbours one picture texel apart, a negative lobe limited by local contrast
-  // (CAS), worked on tonemapped values so the sun and the bright sky cannot halo. Worked on the luma alone (each tap's
-  // luma put through the curve, one pow instead of three; the centre's luma the same way, so a flat patch of any
-  // colour gets no lobe) and given to the centre's full colour as a ratio, which keeps its hue. Against the colour
-  // form it replaced the luma of the result is within 2/255 (notes/lean-passes.md); only the colour dots (flowers on
-  // grass) lose a touch of the extra saturation each channel's own lobe gave them.
-  if (U.grade.z > 0.0) {
-    let d = 1.0 / vec2f(textureDimensions(tColor));
-    let lo = tonemap1(dot(c0, LUMA));
-    let n = tonemap1(dot(textureSampleLevel(tColor, sLin, min(uv - vec2f(0.0, d.y), U.scale.zw), 0.0).rgb, LUMA) * U.grade.x);
-    let s = tonemap1(dot(textureSampleLevel(tColor, sLin, min(uv + vec2f(0.0, d.y), U.scale.zw), 0.0).rgb, LUMA) * U.grade.x);
-    let w = tonemap1(dot(textureSampleLevel(tColor, sLin, min(uv - vec2f(d.x, 0.0), U.scale.zw), 0.0).rgb, LUMA) * U.grade.x);
-    let e = tonemap1(dot(textureSampleLevel(tColor, sLin, min(uv + vec2f(d.x, 0.0), U.scale.zw), 0.0).rgb, LUMA) * U.grade.x);
-    let mn = min(lo, min(min(n, s), min(w, e)));
-    let mx = max(lo, max(max(n, s), max(w, e)));
-    let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0));
-    let k = -amp * U.grade.z;
-    // (the sharpened luma over the centre's: (lo + k (n + s + w + e)) / (1 + 4k) / lo. Near black amp is near 0 as
-    // well, so the floor on lo only keeps the division finite; a ratio under 0 is black, as the colour form clamped)
-    let r = (lo + k * (n + s + w + e)) / ((1.0 + 4.0 * k) * max(lo, 1e-4));
-    o = clamp(o * max(r, 0.0), vec3f(0.0), vec3f(1.0));
-  }
   ${bypass ? "" : "o = look(o, v.uv);"}
   o = mix(o, vec3f(dot(o, vec3f(0.2126, 0.7152, 0.0722))), U.grade.w * side);   // the Sword's stopped time: grey
   // struck: the rim of the picture flushes red for a moment
@@ -45350,8 +46026,9 @@ var Quarry = class {
     this.probe = 0;
     this.shot = this.ball = this.target = this.wall = null;
   }
-  // Reserve room for a blade to split an intact tower. Reuse sleepers
-  // before dropping a new chip, never a flying, held or load-bearing body.
+  // Reserve room for a blade to split an intact tower. Reuse sleepers first,
+  // then fall back to oldest non-bound/non-held/non-flying rock chips so heavy
+  // destruction never stalls even while a Keep is standing.
   slot(k) {
     const limit2 = k.blocks.length - (k.bound ? 14 : 0);
     if (k.n < limit2) return k.blocks[k.n++];
@@ -45359,6 +46036,57 @@ var Quarry = class {
       const b = k.blocks[(this.serial + i) % k.n];
       if (b.state === ASLEEP) return b;
     }
+    for (let i = 0; i < k.n; i++) {
+      const b = k.blocks[(this.serial + i) % k.n];
+      if (b.state === FREE && b.rock && !b.held && !b.flight && !b.fresh) return b;
+    }
+  }
+  // Translucent buoyant ice shards when frozen lakes, glaciers or iced walls shatter.
+  blastIce(k, m, x, y, z, r, force, init2, orient2) {
+    if (!(r > 0 && force > 0 && Number.isFinite(x + y + z + r + force))) return 0;
+    const power = Math.min(1.5, force), reach3 = Math.min(22, r);
+    const n = clamp9(Math.ceil(5 + 3.5 * Math.sqrt(reach3) * power), 5, 18);
+    let made = 0;
+    for (let i = 0; i < n; i++) {
+      const b = this.slot(k);
+      if (!b) break;
+      const a = this.serial++ * 2.39996323, s = Math.sin(a), c = Math.cos(a);
+      const f = 0.62 * Math.sqrt((i + 0.2) / n);
+      const px = x + f * reach3 * s, pz = z + f * reach3 * c;
+      const size = clamp9(reach3 * (0.16 - 0.1 * f) * (0.45 + 0.75 * (1 - i * 0.618034 % 1)), 0.22, 1.9);
+      b.w = size;
+      b.d = size * (0.74 + 0.26 * Math.cos(a * 1.9));
+      b.h = clamp9(size * 0.26, 0.11, 0.55);
+      b.yaw = a;
+      b.row = 0;
+      b.tint = Math.fround(4.5 + 0.32 * Math.cos(a * 3.7));
+      b.x = px;
+      b.z = pz;
+      b.y = y + 0.15;
+      init2(b);
+      b.state = FREE;
+      b.radius = 0.42 * Math.cbrt(b.w * b.h * b.d);
+      shape(b);
+      b.rock = true;
+      b.fresh = true;
+      b.ice = 1;
+      b.delay = i === 0 ? 0 : f * 0.12;
+      orient2(b, s, c, 0.25 * Math.cos(a * 2.3));
+      const speed = (3 + 8.5 * power) * (0.85 + 0.25 * Math.sin(3.1 * a)) / (0.8 + b.radius * 0.38);
+      b.vx = s * speed * (0.45 + f);
+      b.vz = c * speed * (0.45 + f);
+      b.vy = Math.min(9.5, speed * (0.68 - 0.3 * f) + power * 0.7);
+      b.spin = (2.2 + 2.4 * Math.cos(2.4 * a)) / (0.65 + b.radius);
+      made++;
+    }
+    if (made && (!k.bound || made === k.n)) {
+      k.x = x;
+      k.y = y;
+      k.z = z;
+      if (!k.age) k.age = 1;
+    }
+    k.moving += made;
+    return made;
   }
   // Fit the intact upper face to a tangent of the pre-impact surface.
   blast(k, m, x, y, z, r, force, init2, orient2) {
@@ -45405,6 +46133,9 @@ var Quarry = class {
       b.x = px - inset * b.ux;
       b.z = pz - inset * b.uz;
       b.y = top - 0.5 * b.h * Math.cos(b.pitch);
+      b.ox = b.x;
+      b.oy = b.y;
+      b.oz = b.z;
       const speed = (2.6 + 7.7 * power) * (0.9 + 0.17 * Math.sin(3.57 * a)) / (0.86 + 0.43 * b.radius);
       b.vx = s * speed * (0.36 + f);
       b.vz = c * speed * (0.36 + f);
@@ -45412,11 +46143,11 @@ var Quarry = class {
       b.spin = (1.6 + 1.9 * Math.cos(2.84 * a)) / (0.75 + b.radius);
       made++;
     }
-    if (made === k.n && made) {
+    if (made && (!k.bound || made === k.n)) {
       k.x = x;
       k.y = y;
       k.z = z;
-      k.age = 1;
+      if (!k.age) k.age = 1;
     }
     k.moving += made;
     return made;
@@ -45539,7 +46270,18 @@ var Quarry = class {
           continue;
         }
         const heat = Math.min(1.9, kind === 6 ? 5 * s : s / 360) * k;
-        b.ice = Math.max(0, b.ice - heat * 3);
+        if (b.ice > 0.25 && heat > 0.05) {
+          const shock = Math.min(14, (4 + 7 * b.ice) * air);
+          b.vx += (b.gx || 0.5) * shock;
+          b.vz += (b.gz || -0.5) * shock;
+          b.vy += shock * 0.65;
+          b.spin += 5 * b.gx;
+          b.ice = 0;
+          b.glow = Math.max(b.glow, 0.75);
+          wake = true;
+        } else {
+          b.ice = Math.max(0, b.ice - heat * 3);
+        }
         b.heat = Math.min(1, b.heat + heat);
         if (kind === 6) {
           const blast = k * 220 * air / Math.max(1, d);
@@ -45610,28 +46352,32 @@ var Quarry = class {
         this.splashZ = b.z;
       }
     }
-    const wood2 = b.tint >= 6, drag = 1 / (1 + dt * wet * (wood2 ? 7 : 4));
-    b.vy += FALL2 * wet * dt * (wood2 ? 1.82 : 0.38);
+    const buoyant = b.tint >= 6 || b.ice > 0.45, drag = 1 / (1 + dt * wet * (buoyant ? 7 : 4));
+    b.vy += FALL2 * wet * dt * (buoyant ? 1.82 : 0.38);
     b.vx *= drag;
     b.vy *= drag;
     b.vz *= drag;
     b.spin *= drag;
     let drifting = false;
-    if (wood2 && wet < 1 && pw?.windAt) {
+    if (buoyant && wet < 1 && pw?.windAt) {
       const air = pw.windAt(b.x, b.z, this.air) || this.air;
-      const exposed = (1 - wet) * (1 - b.ice), gain = 0.16 * exposed * (1 - drag);
+      const exposed = (1 - wet) * (b.tint >= 6 ? 1 - b.ice : 0.85), gain = 0.16 * exposed * (1 - drag);
       b.vx += clamp9(air[0], -22, 22) * gain;
       b.vz += clamp9(air[1], -22, 22) * gain;
       drifting = exposed > 0.15 && air[0] * air[0] + air[1] * air[1] > 2.25;
     }
-    b.afloat = wood2 && !drifting && Math.abs(wet - 0.55) < 0.08 && Math.abs(b.vy) < 0.12;
+    b.afloat = buoyant && !drifting && Math.abs(wet - 0.55) < 0.08 && Math.abs(b.vy) < 0.12;
     b.heat = Math.max(0, b.heat - 4 * dt * wet);
     if (wet > 0.5) b.flight = 0;
   }
   // Only sample a tangent on a substantial bed strike. The impulse is
   // normal to the slope, leaving the downhill part of velocity intact.
-  land(b, map2, unobstructed) {
+  land(b, map2, unobstructed, k) {
     const rebound = b.depth > 0.08 ? 0.05 : b.tint >= 4 && b.tint < 5 ? 0.09 : b.tint >= 6 ? 0.15 : 0.24;
+    if (b.heat > 0.55 && b.depth < 0.05 && b.vy < -2.4 && k?.onHotLand) {
+      k.onHotLand(b.x, b.z, b.heat);
+      b.heat *= 0.55;
+    }
     if (unobstructed && b.vy < -2.6) {
       const h = Math.max(0.34, b.radius);
       const x = clamp9((map2.solidAt(b.x - h, b.z) - map2.solidAt(b.x + h, b.z)) / (2 * h), -1.3, 1.3);
@@ -45842,6 +46588,13 @@ function orient(b, ux, uz, angle) {
 }
 function init(b) {
   b.vx = b.vy = b.vz = b.spin = b.pitch = b.rest = b.glow = 0;
+  b.qvx = b.qvy = b.qvz = 0;
+  b.ox = b.x;
+  b.oy = b.y;
+  b.oz = b.z;
+  b.pgen = 0;
+  b.ps0 = NaN;
+  b.ps1 = NaN;
   b.held = b.flight = b.ice = b.heat = b.depth = b.delay = 0;
   b.sliding = b.afloat = b.rock = b.fresh = false;
   b.state = FIXED;
@@ -45870,13 +46623,53 @@ var Keep = class {
     this.reset();
   }
   reset() {
-    this.n = this.bound = this.age = this.moving = this.courses = this.impact = 0;
+    this.n = this.bound = this.age = this.moving = this.courses = this.impact = this.queued = 0;
     this.quarry?.reset();
     this.cap = 0;
     for (const g of this.sections) g.n = 0;
   }
   fractureGround(map2, x, y, z, r, force = 1) {
     return this.quarry?.blast(this, map2, x, y, z, r, force, init, orient) ?? 0;
+  }
+  fractureIce(map2, x, y, z, r, force = 1) {
+    return this.quarry?.blastIce(this, map2, x, y, z, r, force, init, orient) ?? 0;
+  }
+  fenceSplinters(ax, az, bx, bz, y, dirX = 0, dirZ = 0) {
+    if (!this.quarry) return 0;
+    const mx = 0.5 * (ax + bx), mz = 0.5 * (az + bz), yaw = Math.atan2(bz - az, bx - ax);
+    if (!this.n) {
+      this.x = mx;
+      this.y = y;
+      this.z = mz;
+      this.age = 1;
+    }
+    let made = 0;
+    for (let i = 0; i < 3; i++) {
+      const b = this.quarry.slot(this);
+      if (!b) break;
+      const t = (i + 0.5) / 3;
+      b.x = ax + (bx - ax) * t;
+      b.z = az + (bz - az) * t;
+      b.y = y + 0.45 + 0.2 * i;
+      b.yaw = -yaw + (i - 1) * 0.25;
+      b.row = 0;
+      b.w = 0.95 + 0.35 * (i % 2);
+      b.h = 0.13;
+      b.d = 0.14;
+      b.tint = 6.5 + 0.24 * Math.sin(i * 4.3);
+      init(b);
+      b.state = FREE2;
+      b.rock = false;
+      b.glow = 0.12;
+      const a = i * 2.1 + yaw;
+      b.vx = dirX * 4 + Math.cos(a) * 2.6;
+      b.vz = dirZ * 4 + Math.sin(a) * 2.6;
+      b.vy = 2.2 + 1.4 * (i % 2);
+      b.spin = 3.2 * (i - 1 || 1);
+      this.moving++;
+      made++;
+    }
+    return made;
   }
   hitStructure(x, y, z, dx, dy, dz, radius, folk2) {
     return this.quarry?.hitStructure(this, x, y, z, dx, dy, dz, radius, folk2) ?? 1;
@@ -45927,6 +46720,10 @@ var Keep = class {
       const b = this.blocks[i];
       b.x -= dx;
       b.z -= dz;
+      if (b.ox !== void 0) {
+        b.ox -= dx;
+        b.oz -= dz;
+      }
     }
     for (const g of this.sections) if (g.n) {
       g.x -= dx;
@@ -46324,21 +47121,89 @@ var Keep = class {
   _tick(dt, map2, loop, pw, folk2) {
     this.head.fill(-1);
     this.moving = 0;
+    this.queued = 0;
     const q = this.quarry;
-    const scale = q ? dt * 60 : 1, grip = 0.69 ** scale, slip = 0.94 ** scale, spinDrag = 0.62 ** scale;
     if (q) q.captured = q.flying = q.thermal = 0;
     const sw = pw?.sword;
+    let timeBent = false;
+    const pb = pw?.b;
+    if (pb && pw?.timeAt) {
+      for (let j = 0; j < 96; j += 12) if (pb[j + 3] === 16 && pb[j + 6] > 0) {
+        timeBent = true;
+        break;
+      }
+    }
+    const portalOn = !!(pw?.portalSide && pw.portals?.[7] > 0);
     for (let i = 0; i < this.sections.length; i++) {
       const g = this.sections[i];
-      if (g.n) this._fall(g, dt, map2, sw);
+      if (!g.n) continue;
+      let gdt = dt;
+      if (timeBent) {
+        const tm = pw.timeAt(g.x, g.z);
+        gdt = dt * clamp10(tm.scale, 0, 12);
+      }
+      if (gdt > 1e-4) this._fall(g, gdt, map2, sw);
+      else this.moving++;
     }
     const n = this.n;
     for (let j = 0; j < n; j++) {
       const i = q ? (j + q.cursor) % n : j, b = this.blocks[i];
-      if (b.glow > 0) b.glow = Math.max(0, b.glow - dt * 1.6);
+      let bdt = dt, rw = 0;
+      if (timeBent) {
+        const tm = pw.timeAt(b.x, b.z);
+        bdt = dt * clamp10(tm.scale, 0, 12);
+        rw = Math.max(tm.rewind || 0, tm.back || 0);
+      }
+      if (b.glow > 0) b.glow = Math.max(0, b.glow - bdt * 1.6);
       if (!b.state) continue;
+      if (rw > 0.05 && b.ox !== void 0) {
+        const k = Math.min(1, dt * rw * 3.2);
+        b.x += (b.ox - b.x) * k;
+        b.y += (b.oy - b.y) * k;
+        b.z += (b.oz - b.z) * k;
+        b.vx *= 0.5;
+        b.vy *= 0.5;
+        b.vz *= 0.5;
+        b.spin *= 0.5;
+        b.pitch *= 1 - k;
+        orient(b, b.ux, b.uz, b.pitch);
+        b.state = FREE2;
+        b.rest = 0;
+        this.moving++;
+        continue;
+      }
+      if (bdt < 1e-4) {
+        if (b.state === FREE2 || b.state === ASLEEP2) {
+          const vx0 = b.vx, vy0 = b.vy, vz0 = b.vz, st0 = b.state;
+          if (q && (q.active || pw?.hole?.on)) q.forces(b, pw, dt);
+          else if (!q) this._field(b, dt, pb);
+          const dvx = b.vx - vx0, dvy = b.vy - vy0, dvz = b.vz - vz0;
+          if (dvx * dvx + dvy * dvy + dvz * dvz > 1e-6) {
+            b.qvx = clamp10((b.qvx || 0) + dvx, -42, 42);
+            b.qvy = clamp10((b.qvy || 0) + dvy, -26, 34);
+            b.qvz = clamp10((b.qvz || 0) + dvz, -42, 42);
+            b.glow = Math.max(b.glow, 0.55);
+          }
+          b.vx = vx0;
+          b.vy = vy0;
+          b.vz = vz0;
+          b.state = st0;
+        }
+        if (b.qvx || b.qvy || b.qvz) this.queued++;
+        this.moving++;
+        continue;
+      }
+      if (b.qvx || b.qvy || b.qvz) {
+        b.vx = clamp10(b.vx + b.qvx, -48, 48);
+        b.vy = clamp10(b.vy + b.qvy, -30, 38);
+        b.vz = clamp10(b.vz + b.qvz, -48, 48);
+        b.qvx = b.qvy = b.qvz = 0;
+        b.state = FREE2;
+        b.rest = 0;
+        b.glow = Math.max(b.glow, 0.9);
+      }
       if (b.delay > 0) {
-        b.delay = q.mode ? 0 : Math.max(0, b.delay - dt);
+        b.delay = q?.mode ? 0 : Math.max(0, b.delay - bdt);
         if (b.delay > 0) continue;
       }
       b.fresh = false;
@@ -46353,29 +47218,51 @@ var Keep = class {
         b.state = FREE2;
         b.rest = 0;
       }
-      if (q && (b.held || b.flight || q.mode)) q.carry(b, dt);
+      if (q && (b.held || b.flight || q.mode)) q.carry(b, bdt);
       if (!b.held) {
         if (q) {
-          if (q.active || b.ice || b.heat || b.glow || pw?.hole?.on) q.forces(b, pw, dt);
+          if (q.active || b.ice || b.heat || b.glow || pw?.hole?.on) q.forces(b, pw, bdt);
           else b.sliding = false;
-        } else this._field(b, dt, pw?.b);
+        } else this._field(b, bdt, pb);
       }
       if (b.state === FREE2) {
-        const half = q && !b.held ? dt * FALL2 * 0.5 : 0;
-        if (!b.held) b.vy -= q ? half : dt * 15;
-        if (b.flight) q.strike(this, b, dt, folk2);
+        const half = q && !b.held ? bdt * FALL2 * 0.5 : 0;
+        if (!b.held) b.vy -= q ? half : bdt * 15;
+        if (b.flight) q.strike(this, b, bdt, folk2);
         const oldBottom = b.y - b.ey;
-        b.x += dt * b.vx;
-        b.y += dt * b.vy;
-        b.z += dt * b.vz;
+        b.x += bdt * b.vx;
+        b.y += bdt * b.vy;
+        b.z += bdt * b.vz;
         b.vy -= half;
-        b.pitch += dt * b.spin;
-        b.yaw += dt * b.spin * 0.43;
+        b.pitch += bdt * b.spin;
+        b.yaw += bdt * b.spin * 0.43;
         orient(b, b.ux, b.uz, b.pitch);
         if (b.held) continue;
+        if (portalOn) {
+          if (b.pgen !== pw.portalGen) {
+            b.pgen = pw.portalGen;
+            b.ps0 = NaN;
+            b.ps1 = NaN;
+          }
+          for (let pk = 0; pk < 2; pk++) {
+            const s1 = pw.portalSide(pk, b.x, b.z), s0 = pk ? b.ps1 : b.ps0;
+            if (pk) b.ps1 = s1;
+            else b.ps0 = s1;
+            if (!pw.portalCross(pk, s0, s1, b.x, b.y, b.z)) continue;
+            const tr = pw.portalCarry(pk, b.x, b.y, b.z, b.vx, b.vz);
+            b.x = tr.x;
+            b.y = tr.y;
+            b.z = tr.z;
+            b.vx = tr.vx;
+            b.vz = tr.vz;
+            b.ps0 = pw.portalSide(0, b.x, b.z);
+            b.ps1 = pw.portalSide(1, b.x, b.z);
+            break;
+          }
+        }
         const ground = map2.solidAt(b.x, b.z);
         b.bed = ground;
-        if (q) q.water(b, pw, ground, dt, oldBottom);
+        if (q) q.water(b, pw, ground, bdt, oldBottom);
         b.floor = (sw?.count ? sw.floorAt(b.x, b.z, ground, false) : ground) + b.ey;
         if (this.bound && (b.x - this.x) ** 2 + (b.z - this.z) ** 2 < 8.6 && b.y >= this.cap - 0.22)
           b.floor = Math.max(b.floor, this.cap + b.ey);
@@ -46387,6 +47274,15 @@ var Keep = class {
     for (let i = 0; i < n; i++) {
       const b = this.blocks[i];
       if (b.state !== FREE2) continue;
+      let bdt = dt;
+      if (timeBent) {
+        const tm = pw.timeAt(b.x, b.z);
+        bdt = dt * clamp10(tm.scale, 0, 12);
+        if (bdt < 1e-4) {
+          this.moving++;
+          continue;
+        }
+      }
       if (b.delay > 0) {
         this.moving++;
         continue;
@@ -46400,16 +47296,17 @@ var Keep = class {
         b.y = b.floor;
         b.support = true;
         b.flight = 0;
-        if (q) q.land(b, map2, Math.abs(b.floor - b.ey - b.bed) < 0.05);
+        if (q) q.land(b, map2, Math.abs(b.floor - b.ey - b.bed) < 0.05, this);
         else if (b.vy < 0) b.vy *= -0.23;
       }
       if (b.flight) q.flying++;
       if (b.support || b.afloat) {
+        const sc = q ? bdt * 60 : 1, grip = 0.69 ** sc, slip = 0.94 ** sc, spinDrag = 0.62 ** sc;
         const friction = b.sliding ? slip : grip;
         b.vx *= friction;
         b.vz *= friction;
         b.spin *= spinDrag;
-        if (Math.abs(b.vy) < 0.84 && Math.abs(b.vx) + Math.abs(b.vz) < 1.4) b.rest += dt;
+        if (Math.abs(b.vy) < 0.84 && Math.abs(b.vx) + Math.abs(b.vz) < 1.4) b.rest += bdt;
       } else if (b.vy < -1) b.rest = 0;
       if (b.rest > 0.14) {
         const ground = map2.solidAt(b.x, b.z);
@@ -46427,8 +47324,25 @@ var Keep = class {
     this.age += dt;
     const dx = player2.x - this.x, dz = player2.z - this.z, d = Math.hypot(dx, dz);
     if (d > 280) {
-      this.reset();
-      return;
+      if (!this.quarry || this.bound) {
+        this.reset();
+        return;
+      }
+      let near = false;
+      for (let i = 0; i < this.n; i++) {
+        const b = this.blocks[i];
+        if ((player2.x - b.x) ** 2 + (player2.z - b.z) ** 2 <= 280 * 280) {
+          near = true;
+          this.x = b.x;
+          this.y = b.y;
+          this.z = b.z;
+          break;
+        }
+      }
+      if (!near) {
+        this.reset();
+        return;
+      }
     }
     if (this.bound && d < 3.26 && player2.y < this.cap && player2.y > this.y - 2) {
       player2.x = this.x + (d ? dx / d : 1) * 3.26;
@@ -46438,9 +47352,9 @@ var Keep = class {
     if (this.bound === this.n) return;
     if (!this.moving && !loop.life) {
       const q2 = this.quarry;
-      let disturbed = q2 && (q2.mode || q2.active || q2.thermal || powers2?.hole?.on);
-      if (!q2 && powers2?.b) {
-        for (let j = 3; j < 96; j += 12) if (powers2.b[j] === 4 || powers2.b[j] === 1) {
+      let disturbed = this.queued > 0 || q2 && (q2.mode || q2.active || q2.thermal || powers2?.hole?.on);
+      if (!disturbed && powers2?.b) {
+        for (let j = 3; j < 96; j += 12) if (powers2.b[j] === 4 || powers2.b[j] === 1 || powers2.b[j] === 16) {
           disturbed = true;
           break;
         }
@@ -46476,7 +47390,7 @@ fn quadCorner(k:u32)->vec2f{
   return vec2f(select(-1.,1.,k==1u||k==4u||k==5u),select(-1.,1.,k==2u||k==3u||k==5u));
 }
 `;
-var BLOCK = COMMON + /*wgsl*/
+var BLOCK = COMMON + SKY + /*wgsl*/
 `
 struct Out { @builtin(position) p:vec4f, @location(0) normal:vec3f,
   @location(1) uv:vec2f, @location(2) ink:vec3f, @location(3) world:vec3f }
@@ -46585,17 +47499,24 @@ fn roofCorner(i:u32,root:vec4f,top:vec4f,base:vec4f)->vec3f{
     stone=mix(inside,top,smoothstep(.51,.79,layer))*(.80+.38*seed);
   }
   let key=clamp(dot(o.normal,F.sunDir.xyz),0.,1.);
-  let sky=vec3f(.115)+F.skyTop.rgb*(.48+.26*o.normal.y);
-  let light=sky+F.sunColor.rgb*(.86*F.sunColor.a*key)+lampFill(o.world);
+  let sky=vec3f(.085)+F.skyTop.rgb*(.46+.28*o.normal.y)+F.skyHorizon.rgb*.14;
+  let clSh=cloudShadowQuick(o.world);
+  let light=sky+F.sunColor.rgb*(.86*F.sunColor.a*key*clSh);
   let seam=select(0.,1.,iron&&abs(o.uv.y)<.075);
-  let col=stone*light*(.68+.34*smoothstep(.0,.088,rim)+.08*grain);
+  var col=stone*light*(.68+.34*smoothstep(.0,.088,rim)+.08*grain);
+  ${lantern ? "col=localLit(col,stone,localSkyAt(o.world.xz),o.normal.y);" : ""}
+  col+=sunLamp(o.world,o.normal,stone,false);
   let fracture=1.-smoothstep(.004,.17,rim);
   if(o.ink.y<0.){
     let glitter=smoothstep(.58,.96,grain)*(.55+.45*cos(o.world.y*6.-F.cam.w*2.3));
     let frost=vec3f(.26,.66,.95)*(.11+.23*fracture+.19*glitter);
-    return vec4f(mix(col,col*vec3f(.59,.89,1.1)+frost,-o.ink.y),1.);
+    col=mix(col,col*vec3f(.59,.89,1.1)+frost,-o.ink.y);
+  }else{
+    col+=vec3f(1.,.42,.068)*(.58*seam+o.ink.y*(.13+2.1*fracture));
   }
-  return vec4f(col+vec3f(1.,.42,.068)*(.58*seam+o.ink.y*(.13+2.1*fracture)),1.);
+  let toEye=F.cam.xyz-o.world; let dist=max(length(toEye),.001);
+  skyShadeDone=true;
+  return vec4f(airBetween(col,o.world,toEye/dist,dist),1.);
 }
 `;
 function convection(device) {
@@ -48585,7 +49506,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     shoots: fg.shoots,
     colabLighting: light.colab.sort().join(", "),
     natural,
-    indirectSky: light.colab.includes("sky") ? skyIrradiance(skyBytes) : null,
+    indirectSky: skyBytes ? skyIrradiance(skyBytes) : null,
     pbrAlbTex: pb.pbrAlbTex,
     pbrNrmTex: pb.pbrNrmTex,
     artAlbTex: wa.artAlbTex,
@@ -50958,7 +51879,6 @@ var Engine = class {
       L.tex(4, "f"),
       L.samp(5, "vf"),
       L.tex(6, "f"),
-      L.tex(7, "v", "float", "3d"),
       L.tex(8, "f"),
       L.samp(9, "f"),
       L.tex(10, "vf"),
@@ -50994,7 +51914,6 @@ var Engine = class {
         this.sim.viewAt("X", c, k),
         this.sLin,
         this.sim.viewAt("K", c, k),
-        this.sim.viewAt("C", c, k),
         this.sim.viewAt("Fi", c, k),
         this.sRep,
         this.sim.viewAt("V", c, k),
@@ -51183,8 +52102,10 @@ var Engine = class {
     this.partCards = device.createBuffer({ label: "particle cards", size: this.sim.maxParticles * PART_CARD_BYTES, usage: GPUBufferUsage.STORAGE });
     this.grainIds = grains ? grainBuffer(device, dense ? this.sim.maxParticles : 0) : null;
     const grainBinding = grains ? [this.grainIds] : [];
-    this.lParts = layout(device, "particles draw", [L.buf(0, "v", true), L.tex(1, "f", "float", "2d-array"), L.samp(2, "f"), L.buf(3, "v", true), ...grains ? [L.buf(4, "v", true)] : [], ...swarm ? [L.tex(5, "f", "float", "2d-array")] : []]);
-    this.bgParts = bindGroup(device, "particles draw", this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards, ...grainBinding, ...swarm ? [tuftView(device)] : []]);
+    this.lParts = layout(device, "particles draw", [L.buf(0, "v", true), L.tex(1, "f", "float", "2d-array"), L.samp(2, "f"), L.buf(3, "v", true), ...grains ? [L.buf(4, "v", true)] : [], ...swarm ? [L.tex(5, "f", "float", "2d-array")] : [], ...this.sim.powderDrawBuf ? [L.buf(POWDER_DRAW_BINDING, "v", true)] : []]);
+    const tuft2 = swarm ? tuftView(device) : null;
+    this.tuftTex = tuft2?.texture || null;
+    this.bgParts = bindGroup(device, "particles draw", this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards, ...grainBinding, ...tuft2 ? [tuft2] : [], ...this.sim.powderDrawBuf ? [this.sim.powderDrawBuf] : []]);
     const particleDraw = {
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
       depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" }
@@ -51196,6 +52117,15 @@ var Engine = class {
         this.pPowder = points.pipeline;
         this.trimGrains = grainWork && points.optimized;
         this.grainFlow = this.sim.grainFlow && points.optimized;
+        if (this.sim.grainFlow && !this.grainFlow) {
+          this.sim.grainFlow = false;
+          if (this.sim.powderFallbackCompile) {
+            try {
+              this.sim.powderPipeline = await this.sim.powderFallbackCompile();
+            } catch (_) {
+            }
+          }
+        }
       } catch (error) {
         if (!particleDriverError(error)) throw error;
         this.sim.powderPipeline = null;
@@ -51628,10 +52558,11 @@ var Engine = class {
     if (lightPower && scene2.light?.power > 0 && this.parts.lamp !== false) {
       scene2.light.write(u, this.frameUBO.u32, this.weatherCount);
       this.weatherCount += 10;
-    } else if (lightPower && scene2.arcana?.count && this.parts.lamp !== false) {
+    } else if (lightPower && (scene2.arcana?.count || scene2.arcana?.flash?.life > 0 || scene2.arcana?.burst?.life > 0) && this.parts.lamp !== false) {
       const spill = scene2.arcana.spill(this.sim.map);
       if (spill) spill.write(u, this.frameUBO.u32, this.weatherCount);
     }
+    if (sandboxV2) this._packDynLights(u, scene2);
     u.set(bp, 424);
     u.set(cam.viewProj, 460);
     if (skyFit && phonePace) fitSky(this, w, h, this.skyBudget?.update(scene2));
@@ -51643,11 +52574,12 @@ var Engine = class {
     this._cloudPix = h / (2 * hhv);
     this._skyUniforms(u, scene2, hwv, hhv, cwv, chv);
     const p = this.postUBO.data;
+    const nightLift = sandboxV2 ? 1 + 0.24 * ss4(0.45, 1, sky.twilight || 0) : 1;
     p[0] = w / this.cw;
     p[1] = h / this.ch;
     p[2] = (w - 0.5) / this.cw;
     p[3] = (h - 0.5) / this.ch;
-    p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene2.fx ? scene2.fx.flash : 0));
+    p[4] = (sky.exposure || 0.72) * nightLift * (1 + 0.9 * (scene2.fx ? scene2.fx.flash : 0));
     p[5] = scene2.hurt || 0;
     this.sharpen ??= ((q) => q === null ? 0.07 : +q || 0)(typeof location !== "undefined" ? new URLSearchParams(location.search).get("sharpen") : null);
     const sharpMix = phonePace ? ss4(1, 0.86, RES_STEPS[this.resLevel]) : this.resLevel >= 5 ? ss4(0.9, 0.5, w / this.cw) : 0;
@@ -51864,10 +52796,10 @@ var Engine = class {
         c.draws++;
         c.tris += 2 * this.sim.census[0];
       }
-      if (this.pPowder && (RESIDENT || this.sim.powderTime > 0)) {
+      if (this.pPowder && (this.sim.powderDrawBuf || RESIDENT || this.sim.powderTime > 0)) {
         mp.setPipeline(this.pPowder);
-        drawPowder(mp, this.sim);
-        c.draws++;
+        drawPowder(mp, this.sim, this.sim.powderDrawBuf);
+        c.draws += this.sim.powderDrawBuf ? 4 : 1;
       }
     }
     if (this.weatherCount) {
@@ -52002,6 +52934,77 @@ var Engine = class {
   // picture unhidden (skyColor in common.js: 34 x the sun's colour at its middle); post[20..22] the glare's colour,
   // post[23] the screen's width over its height; post[24] the reach of the nine reads over the disc, in picture texels
   // (half the disc's radius, 1.09 degrees). No allocation.
+  // Pack up to 8 colored dynamic world lights into Frame UBO [DYN_FRAME .. DYN_FRAME + 63]
+  // (0 extra texture slots; zero heap allocation).
+  _packDynLights(u, scene2) {
+    let n = 0;
+    const add4 = (x, y, z, radius, r, g, b, power) => {
+      if (n >= 8 || !(radius > 0.5) || !(power > 0.02)) return;
+      const po = DYN_FRAME + n * 4, co = DYN_FRAME + 32 + n * 4;
+      u[po] = x;
+      u[po + 1] = y;
+      u[po + 2] = z;
+      u[po + 3] = 1 / radius;
+      u[co] = r;
+      u[co + 1] = g;
+      u[co + 2] = b;
+      u[co + 3] = power;
+      n++;
+    };
+    const ar = scene2.arcana;
+    if (ar) {
+      const b = ar.burst;
+      if (b && b.life > 0) {
+        const k = b.life / 0.68, pw = 6.5 * b.power * k * k;
+        if (b.sky || b.wet) add4(b.x, b.y + 1.5, b.z, Math.max(14, b.r * 2.8), 0.45, 0.78, 1.35, pw);
+        else add4(b.x, b.y + 1.8, b.z, Math.max(16, b.r * 3), 1.35, 0.68, 0.22, pw);
+      }
+      const fl = ar.flash;
+      if (fl && fl.life > 0) {
+        const k = fl.life / 0.38;
+        add4(fl.x, fl.y + 1, fl.z, Math.max(10, fl.r * 1.4), 1.25, 0.85, 0.45, fl.power * k * k * 1.4);
+      }
+      for (let i = 0; i < Math.min(ar.count || 0, 24) && n < 5; i++) {
+        const e = ar.effects[i];
+        if (!e || e.alpha < 0.08) continue;
+        if (e.type === 1) add4(e.x, e.y, e.z, 16 + e.r * 5.5, 1.35, 0.78, 0.25, 1.8 + e.r * 0.9);
+        else if (e.type === 7) add4(e.x, e.y + 1.8, e.z, 14 + e.r * 1.6, 1.3, 0.48, 0.14, 2.2 * e.alpha);
+        else if (e.type === 3 || e.type === 11) add4(e.x + (e.dx || 0) * 0.5, e.y + (e.dy || 0) * 0.5, e.z + (e.dz || 0) * 0.5, 22, 0.45, 0.8, 1.45, 2.6 * e.alpha);
+        else if (e.type === 2) add4(e.x + (e.dx || 0) * 0.85, e.y + (e.dy || 0) * 0.85, e.z + (e.dz || 0) * 0.85, 16, 1.35, 0.24, 0.2, 2.2 * e.alpha);
+        else if (e.type === 10) add4(e.x, e.y + 1, e.z, Math.max(10, e.r * 4.5), 0.52, 0.65, 1.35, 1.5 * e.alpha);
+      }
+    }
+    const br = scene2.world?.brushes;
+    if (br) {
+      for (let i = 0; i < 8 && n < 7; i++) {
+        const k = i * 12, kind = br[k + 3], s = br[k + 6];
+        if (s <= 0) continue;
+        const x = br[k], z = br[k + 1], r = br[k + 2], mode = br[k + 7], y = br[k + 10];
+        if (kind === 2 && mode < 2.5) {
+          const isBall = Math.abs(mode - 2) < 0.3;
+          const rad = isBall ? Math.max(12, r * 6.5) : Math.max(10, Math.min(48, r * 2.2));
+          const pw = isBall ? 2.4 : Math.min(3.2, 0.6 + s / 2200);
+          add4(x, y + (isBall ? 0.5 : 1.6), z, rad, 1.35, 0.56, 0.14, pw);
+        } else if (kind === 6) {
+          add4(x, y + 2, z, Math.max(18, r * 4.5), 0.62, 0.84, 1.45, Math.min(4, 1.5 + s * 2));
+        }
+      }
+    }
+    const fx2 = scene2.fx;
+    if (fx2?.portals && fx2.portals[3] > 0.2 && n < 8) {
+      add4(fx2.portals[0], fx2.portals[1] + 2.2, fx2.portals[2], Math.max(12, fx2.portals[3] * 5.2), 0.56, 0.44, 1.35, 1.45);
+      if (fx2.portals[7] > 0.2 && n < 8) {
+        add4(fx2.portals[4], fx2.portals[5] + 2.2, fx2.portals[6], Math.max(12, fx2.portals[7] * 5.2), 0.48, 0.72, 1.35, 1.45);
+      }
+    }
+    if (fx2?.orb && fx2.orb[3] > 0.05 && n < 8) {
+      add4(fx2.orb[0], fx2.orb[1], fx2.orb[2], 18, 0.55, 0.68, 1.45, 2.2 * fx2.orb[3]);
+    }
+    for (let i = n; i < 8; i++) {
+      u[DYN_FRAME + i * 4 + 3] = 0;
+      u[DYN_FRAME + 32 + i * 4 + 3] = 0;
+    }
+  }
   _sunGlare(sky, cam, w, h, p) {
     const M = cam.viewProj, d = sky.sunDir, sc = sky.sunColor;
     const cx = M[0] * d[0] + M[4] * d[1] + M[8] * d[2], cy = M[1] * d[0] + M[5] * d[1] + M[9] * d[2], cw = M[3] * d[0] + M[7] * d[1] + M[11] * d[2];
@@ -52009,17 +53012,18 @@ var Engine = class {
     p[17] = 0;
     p[18] = 0;
     p[19] = 0;
+    const dayGlare = 1 - 0.84 * ss4(0.62, 0.92, sky.twilight || 0);
     if (cw > 1e-4 && d[1] > -0.02) {
       const u = cx / cw * 0.5 + 0.5, v = 0.5 - cy / cw * 0.5, m = 0.04, a = h / w;
       const inside = Math.min(u / (m * a), (1 - u) / (m * a), v / m, (1 - v) / m);
       if (inside > 0) {
         p[16] = u;
         p[17] = v;
-        p[18] = Math.min(1, inside) * Math.min(1, (d[1] + 0.02) / 0.06);
+        p[18] = Math.min(1, inside) * Math.min(1, (d[1] + 0.02) / 0.06) * dayGlare;
         p[19] = 34 * (0.2126 * sc[0] + 0.7152 * sc[1] + 0.0722 * sc[2]);
       }
     }
-    const k = 0.6 * (sc[3] || 1);
+    const k = 0.6 * (sc[3] || 1) * dayGlare;
     p[20] = sc[0] * k;
     p[21] = sc[1] * k;
     p[22] = sc[2] * k;
@@ -52053,7 +53057,8 @@ var Engine = class {
       if (cw > 1e-4 && d[1] >= -0.02) {
         const u = cx / cw * 0.5 + 0.5, v = 0.5 - cy / cw * 0.5, a = w / Math.max(h, 1);
         const off = Math.max(0, -u * a, (u - 1) * a, -v, v - 1);
-        k = 0.5 * (1 - ss4(0.33, 0.9, off)) * Math.min(1, (d[1] + 0.02) / 0.08);
+        const dayShaft = 1 - ss4(0.62, 0.88, sky.twilight || 0);
+        k = 0.5 * (1 - ss4(0.33, 0.9, off)) * Math.min(1, (d[1] + 0.02) / 0.08) * dayShaft;
         if (k > 2e-3) {
           this.shaftUBO.data[16] = u;
           this.shaftUBO.data[17] = v;
@@ -52097,7 +53102,7 @@ var Engine = class {
       this.device.queue.writeBuffer(this.blurUBO, 0, b);
       p[28] = ew / this.glowW;
       p[29] = eh / this.glowH;
-      p[30] = 0.12;
+      p[30] = sandboxV2 ? 0.16 : 0.12;
     }
   }
   // The Sword's post seam (DESIGN.md 8.3) into the post uniform p: exposure x post[0], the grey post[1], and the seam
@@ -52280,9 +53285,10 @@ var Engine = class {
     r[38] = this.cloudBandFar ? this.cloudBandFar[0] : this.cloudBand[0];
     let bolt = 0;
     for (let i = 0; i < 4; i++) {
-      const w = u[264 + i * 4 + 3];
-      if (w > 0 && w < 1) bolt = 1;
+      const w1 = u[264 + i * 4 + 3], w2 = u[476 + i * 4 + 3];
+      if (w1 > 0 && w1 < 1 || w2 > 0 && w2 < 1) bolt = 1;
     }
+    if (sandboxV2 && !bolt && u[DYN_FRAME + 3] > 0 && u[DYN_FRAME + 35] > 1.8) bolt = 1;
     r[39] = bolt;
     const WT = 32768 * 1.3, d16x = dr[0] * 1.6, d16z = dr[1] * 1.6, d24x = dr[0] * 2.4, d24z = dr[1] * 2.4;
     const wdl = Math.hypot(u[88] + 1e-4, u[89]) || 1, wdx = (u[88] + 1e-4) / wdl, wdz = u[89] / wdl;
@@ -54853,6 +55859,44 @@ var Arcana = class {
     q.z = tz;
     q.wait = 0.16;
   }
+  // Lightning + Water synergy: branching surface electric arc chains skip across
+  // connected wet lakes, flooded craters, wet houses and debris.
+  chainWater(x, y, z, power, pw, m, folk2) {
+    const reach3 = 14 + 10 * power;
+    let cx = x, cy = y, cz = z, hops = 0;
+    const baseAng = (x * 0.17 + z * 0.23) % TAU5;
+    for (let h = 0; h < 3; h++) {
+      let bx = 0, by = 0, bz = 0, found = false;
+      for (let i = 0; i < 8; i++) {
+        const a = baseAng + h * 1.9 + i * 0.785398, dist = reach3 * (0.55 + 0.35 * ((i + h) % 2));
+        const px = cx + Math.cos(a) * dist, pz = cz + Math.sin(a) * dist;
+        if (px < 4 || pz < 4 || px > m.size - 4 || pz > m.size - 4) continue;
+        const depth = pw.waterAt(px, pz);
+        if (depth > 0.2) {
+          bx = px;
+          by = m.solidAt(px, pz) + depth + 0.25;
+          bz = pz;
+          found = true;
+          break;
+        }
+      }
+      if (!found) break;
+      const p = power * (0.72 - h * 0.16);
+      this._stroke(FORK, 0.34, cx, cy, cz, 0.28 + 0.18 * p, BLUE, bx - cx, by - cy, bz - cz, 0.05 * h);
+      this._stroke(SPRAY, 0.52, bx, by, bz, 2.4 + 2 * p, BLUE, 0, 0, 0, 0.05 * h);
+      if (folk2?.houses) for (const hs of folk2.houses) {
+        if (!hs.cut && hs.damage < 1 && Math.hypot(hs.x - bx, hs.z - bz) < hs.rad + 5) {
+          hs.damage = Math.min(1, hs.damage + 0.22 * p);
+        }
+      }
+      if (pw.pulses.some((slot) => slot.t <= 0)) pw._pulse(0.16, bx, bz, 2.6, 6, 0, 0, p * 0.45, 0, by, 1);
+      cx = bx;
+      cy = by;
+      cz = bz;
+      hops++;
+    }
+    return hops;
+  }
   // Use the sight ray for masonry. A bounded cone around the reticle
   // accommodates the difference between the chase camera and the hand.
   _target(key2, p, c, m, pw, folk2, plants, area) {
@@ -55081,7 +56125,8 @@ var Arcana = class {
         area,
         breached: false,
         step: 0,
-        scorched: false
+        scorched: false,
+        steamed: false
       });
     } else if (key2 === "shear") {
       const r = 5 + area * 8, seam = Math.max(m.solidAt(x, z) + 0.95, y);
@@ -55135,6 +56180,13 @@ var Arcana = class {
       w.scorched = true;
       this.groundImpact?.(w.x, w.y, w.z, half * 0.72, 0.45, "wave");
       this._stroke(SPRAY, 0.72, w.x, w.y + 0.35, w.z, half * 0.69, WARM);
+    }
+    if (wildPhysics && !w.steamed) {
+      const wd = pw.waterAt(w.x, w.z);
+      if (wd > 0.25) {
+        w.steamed = true;
+        pw.steamDetonation?.(w.x, w.z, half * 0.85, 0.75, wd);
+      }
     }
     this._show(WALL, w.x, w.y + 0.3, w.z, half, WARM, Math.min(1, w.life * 5), false, u, w.ux, 0, w.uz);
     if (!w.hit && en.active) {
@@ -56873,6 +57925,7 @@ var Sound = class {
 
 // src/world/strata.js
 var MAX = 48;
+var cellKey = (i, j) => (j + 32768) * 65536 + (i + 32768);
 function interpolate(h, u, v) {
   return u + v <= 1 ? h[0] + u * (h[1] - h[0]) + v * (h[2] - h[0]) : h[3] + (1 - u) * (h[2] - h[3]) + (1 - v) * (h[1] - h[3]);
 }
@@ -56905,7 +57958,7 @@ var Strata = class {
   add(i, j, top, base) {
     const m = this.map, c = m.cell, x = (i + 0.5) * c, z = (j + 0.5) * c;
     const wx = x + (m.world?.x0 || 0), wz = z + (m.world?.z0 || 0);
-    const key2 = Math.floor(wx / c) + 65536 * Math.floor(wz / c);
+    const key2 = cellKey(Math.floor(wx / c), Math.floor(wz / c));
     if (this.cells.has(key2)) return;
     this.cells.set(key2, { x, z, wx, wz, key: key2, cell: c, biome: this.biome, top, base });
   }
@@ -56914,7 +57967,7 @@ var Strata = class {
     const m = this.map, c = m.cell;
     if (x < c * 0.5 || z < c * 0.5 || x >= m.size - c * 0.5 || z >= m.size - c * 0.5) return null;
     const i = Math.floor((x + (m.world?.x0 || 0)) / c - 0.5), j = Math.floor((z + (m.world?.z0 || 0)) / c - 0.5);
-    return this.cells.get(i + 65536 * j);
+    return this.cells.get(cellKey(i, j));
   }
   height(h, x, z, upper) {
     return interpolate(upper ? h.top : h.base, (x - h.x) / h.cell, (z - h.z) / h.cell);
@@ -56970,7 +58023,7 @@ var Strata = class {
 // src/world/impact.js
 var SIDE3 = 16;
 var N4 = SIDE3 * SIDE3;
-var blockKey = (x, z) => z * 65536 + x;
+var blockKey = (x, z) => (z + 32768) * 65536 + (x + 32768);
 var clamp14 = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 var ImpactTerrain = class {
   constructor(map2, sim, collision, stream2) {
@@ -57014,6 +58067,48 @@ var ImpactTerrain = class {
     );
     this.sim.groundChanged?.(i, j, w, h);
     this.collision?.invalidate(i, j, w, h);
+    this.scarCoarse(i, j, w, h);
+  }
+  // Propagate excavated ground scars into map.world.coarse (and GPU worldTex if attached)
+  // so major craters, trenches and breached dam walls remain visible from 300 m+ aloft.
+  scarCoarse(i, j, w, h) {
+    const W = this.map.world, cw = W?.coarse;
+    if (!cw?.data || !cw.n || !(W.size > 0)) return;
+    const m = this.map, cn = cw.n, cW = W.size / cn, x0 = W.x0 || 0, z0 = W.z0 || 0;
+    const ci0 = clamp14(Math.floor((x0 + i * m.cell) / cW), 0, cn - 1);
+    const cj0 = clamp14(Math.floor((z0 + j * m.cell) / cW), 0, cn - 1);
+    const ci1 = clamp14(Math.floor((x0 + (i + w) * m.cell) / cW), 0, cn - 1);
+    const cj1 = clamp14(Math.floor((z0 + (j + h) * m.cell) / cW), 0, cn - 1);
+    const f = cw.f || (cw.f = new Float32Array(cw.data.buffer));
+    let any = false;
+    for (let cj = cj0; cj <= cj1; cj++) for (let ci = ci0; ci <= ci1; ci++) {
+      const gx0 = clamp14(Math.floor((ci * cW - x0) / m.cell), 0, m.n - 1);
+      const gz0 = clamp14(Math.floor((cj * cW - z0) / m.cell), 0, m.n - 1);
+      const gx1 = clamp14(Math.ceil(((ci + 1) * cW - x0) / m.cell), gx0 + 1, m.n);
+      const gz1 = clamp14(Math.ceil(((cj + 1) * cW - z0) / m.cell), gz0 + 1, m.n);
+      const ly = m.layers, ice = m.ice;
+      let nh = Infinity;
+      for (let gz = gz0; gz < gz1; gz++) for (let gx = gx0; gx < gx1; gx++) {
+        const idx = gz * m.n + gx;
+        const h0 = m.ground[idx] + (ly ? ly[idx * 4] + ly[idx * 4 + 1] : 0) + (ice ? ice[idx] : 0);
+        if (h0 < nh) nh = h0;
+      }
+      if (!Number.isFinite(nh)) continue;
+      const k = (cj * cn + ci) * 4;
+      if (Math.abs(f[k] - nh) > 0.15) {
+        f[k] = nh;
+        any = true;
+      }
+    }
+    if (any && this.worldTex && this.sim?.device?.queue) {
+      const cwW = ci1 - ci0 + 1, cwH = cj1 - cj0 + 1;
+      this.sim.device.queue.writeTexture(
+        { texture: this.worldTex, origin: [ci0, cj0, 0] },
+        cw.data,
+        { offset: 16 * (cj0 * cn + ci0), bytesPerRow: 16 * cn },
+        [cwW, cwH, 1]
+      );
+    }
   }
   // Alpha on the existing flora texture was unused. Only upload it where
   // an impact exposed fresh earth, keeping the biome and damp channels.
@@ -57159,7 +58254,7 @@ var ImpactTerrain = class {
     }
   }
   update(pw, dt) {
-    if (!this.blocks.size) return;
+    if (!this.blocks.size && !this.strata.cells.size) return;
     for (let i = 0; i < 96; i += 12) {
       if (pw.b[i + 6] <= 0) continue;
       if (pw.b[i + 3] === 16 && pw.b[i + 7] === 2 || pw.b[i + 3] === 9 && pw.b[i + 7] === 4) {
@@ -57261,19 +58356,25 @@ var MassFlight = class {
     p.cy = Math.max(floor2 + p.radius + 0.22, held ? b[1] : a[8] + p.radius * 1.52 + 0.62);
     p.vy = 4.8 + 4.8 * clamp(a[9], 0, 1);
     p.contact = "";
+    p.warps = 0;
+    const pb = pw.particleBall;
+    p.fireHeat = pb?.fireHeat || 0;
+    p.waterMass = pb?.waterMass || 0;
+    p.iceMass = pb?.iceMass || 0;
   }
   advance(pw, p, t) {
     if (t <= 0) return;
     const a = p.args, r = p.radius, en = this.encounters, o = this.out;
+    const sx = a[0], sy = p.cy, sz = a[1];
     const dy = (p.vy - 4.905 * t) * t;
     const kind = sweepMass(
       pw,
       this.keep,
       this.folk,
       en?.active ? en.boss : null,
-      a[0],
-      p.cy,
-      a[1],
+      sx,
+      sy,
+      sz,
       p.vx * t,
       dy,
       p.vz * t,
@@ -57284,7 +58385,29 @@ var MassFlight = class {
     a[0] = o.x;
     a[1] = o.z;
     p.cy = o.y;
+    if (!kind && pw.portalSide && pw.portals?.[7] > 0 && (p.warps || 0) < 2) {
+      for (let pk = 0; pk < 2; pk++) {
+        const s0 = pw.portalSide(pk, sx, sz), s1 = pw.portalSide(pk, a[0], a[1]);
+        if (!pw.portalCross(pk, s0, s1, a[0], p.cy, a[1])) continue;
+        const tr = pw.portalCarry(pk, a[0], p.cy, a[1], p.vx, p.vz);
+        a[0] = tr.x;
+        p.cy = Math.max(pw._height(tr.x, tr.z) + r + 0.2, tr.y);
+        a[1] = tr.z;
+        p.vx = tr.vx;
+        p.vz = tr.vz;
+        p.warps = (p.warps || 0) + 1;
+        const wind2 = pw._tagged("throwWind");
+        if (wind2) {
+          wind2.args[0] = tr.x;
+          wind2.args[1] = tr.z;
+          wind2.vx = tr.vx;
+          wind2.vz = tr.vz;
+        }
+        break;
+      }
+    }
     if (!kind && p.t > t) return;
+    pw.particleBall?.noteImpactTravel?.(o.x - sx, o.y - sy, o.z - sz);
     p.t = 0;
     p.contact = kind || "exit";
     const wind = pw._tagged("throwWind");
@@ -57294,8 +58417,24 @@ var MassFlight = class {
     }
     if (p.contact === "exit") return;
     this.hits[kind]++;
-    const force = clamp(0.24 + 0.48 * a[9] + Math.hypot(p.vx, p.vz) * 7e-3, 0.3, 1);
+    let force = clamp(0.24 + 0.48 * a[9] + Math.hypot(p.vx, p.vz) * 7e-3, 0.3, 1);
     a[8] = pw._height(o.x, o.z);
+    if (sandboxV2) {
+      if (p.fireHeat > 0.35) {
+        force = Math.min(1, force * 1.28);
+        const rad = 3 + r * 1.8;
+        pw._pulse?.(2.4, o.x, o.z, rad, 2, 0, 0, 5200 * p.fireHeat, 1, a[8], 1);
+        pw._pulse?.(0.6, o.x, o.z, rad * 2, 15, 0, 0, 0.65 * p.fireHeat, 0, o.y, 0, void 0, void 0, 28);
+        if (kind === "water") pw.steamDetonation?.(o.x, o.z, rad, force, pw.waterAt(o.x, o.z));
+      } else if (p.iceMass > 0.35) {
+        const rad = 3 + r * 1.7;
+        pw._pulse?.(2.2, o.x, o.z, rad, 5, 0, 0, 2.4 * p.iceMass, 1, a[8], 2.5);
+        this.keep?.fractureIce?.(pw.map, o.x, o.y, o.z, rad, force);
+      } else if (p.waterMass > 0.35) {
+        const rad = 3.5 + r * 1.9;
+        pw._pulse?.(1.4, o.x, o.z, rad, 3, 0, 0, 2.2 * p.waterMass, 0, a[8], 1);
+      }
+    }
     if (kind === "wall") this.keep.hitByMass(o.x, o.y, o.z, r + 0.25, force, this.folk);
     if (kind === "guardian") en.strike(o.x, o.y, o.z, r * 1.45, 38 * force);
     if (kind === "roof") pw.groundImpact?.(o.x, o.y, o.z, 2.2 + r * 1.5, force, "throw");
@@ -57308,8 +58447,30 @@ var MassFlight = class {
 function connectImpacts(map2, sim, collision, stream2, pw, magic2, folk2, splashes) {
   const land = new ImpactTerrain(map2, sim, collision, stream2);
   const keep = magic2?.keep;
-  if (keep) keep.splash = (x, z, speed, size) => splashes.add(x, z, speed, size);
+  if (keep) {
+    keep.splash = (x, z, speed, size) => splashes.add(x, z, speed, size);
+    keep.onHotLand = (x, z, heat) => pw.igniteAt?.(x, z, heat);
+  }
+  pw.onIceShatter = (x, y, z, r, force) => keep?.fractureIce?.(map2, x, y, z, r, force) ?? 0;
+  pw.onWetBolt = (x, y, z, power) => magic2?.chainWater?.(x, y, z, power, pw, map2, folk2) ?? 0;
+  if (folk2 && keep) folk2.keep = keep;
   pw.massFlight = new MassFlight(keep, folk2, magic2?.encounters);
+  function shatterIceAt(x, z, r) {
+    if (!map2.ice) return 0;
+    const c = map2.cell, n = map2.n;
+    const i0 = Math.max(0, Math.floor((x - r) / c)), i1 = Math.min(n - 1, Math.floor((x + r) / c));
+    const j0 = Math.max(0, Math.floor((z - r) / c)), j1 = Math.min(n - 1, Math.floor((z + r) / c));
+    const r2 = r * r;
+    let maxIce = 0;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const ux = (i + 0.5) * c - x, uz = (j + 0.5) * c - z;
+      if (ux * ux + uz * uz > r2) continue;
+      const k = j * n + i, v = map2.ice[k];
+      if (v > maxIce) maxIce = v;
+      if (v > 0) map2.ice[k] = 0;
+    }
+    return maxIce;
+  }
   function hit(x, y, z, r, force, kind, dx = 0, dz = 0, grade = 0) {
     if (!map2.inside(x, z) || !(r > 0 && force > 0) || !Number.isFinite(x + y + z + r + force + dx + dz)) return false;
     const floor2 = map2.solidAt(x, z), depth = pw.waterAt(x, z);
@@ -57323,21 +58484,40 @@ function connectImpacts(map2, sim, collision, stream2, pw, magic2, folk2, splash
       }
     }
     if (y - floor2 - depth > r) return false;
+    const iceHit = map2.ice && map2.inside(x, z) ? shatterIceAt(x, z, r * 0.85) : 0;
+    if (iceHit > 0.04) {
+      land.shards += keep?.fractureIce?.(map2, x, floor2 + depth + iceHit, z, r * 0.85, force) ?? 0;
+    }
     if (depth > 0.1) {
       splashes.add(x, z, 6 + 13 * force, 0.7 + Math.min(1.2, r / 8));
       land.splashes++;
-      if (kind !== "bore") return false;
+      if (sandboxV2 && (kind === "fireball" || kind === "lightning" || kind === "sunfall" || kind === "collapse")) {
+        pw.steamDetonation?.(x, z, r, force, depth);
+      }
+      if (!sandboxV2 && kind !== "bore") return false;
       y = floor2;
-      force *= 0.8;
+      force *= kind === "bore" ? 0.8 : Math.exp(-depth * 0.28);
     }
-    if (kind === "fireball" || kind === "crush" || kind === "slam" || kind === "collapse" || kind === "lightning")
+    if (kind === "bore") {
+      const steps = Math.max(1, Math.min(4, Math.ceil(Math.hypot(dx, dz) / Math.max(4, r))));
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const bx = x + dx * t, by = y + grade * t, bz = z + dz * t;
+        keep?.hitByMass(bx, by, bz, r * 0.67, force, folk2);
+        folk2?.breakFencesAt?.(bx, bz, r * 0.9, keep);
+      }
+    } else if (kind === "fireball" || kind === "crush" || kind === "slam" || kind === "collapse" || kind === "lightning" || kind === "throw" || kind === "boss" || kind === "wave" || kind === "shear" || kind === "sunfall") {
       keep?.hitByMass(x, y, z, r * 0.67, force, folk2);
+    }
     const alt = Math.max(0, (y - floor2) / r);
     force *= Math.max(0, 1 - alt * alt);
     if (force * r < 0.6) return false;
+    folk2?.breakFencesAt?.(x, z, r * 1.08, keep);
     if (depth <= 0.1) magic2?.dust?.(map2, x, floor2, z, r, force);
     land.shards += keep?.fractureGround(map2, x, y, z, r, force) ?? 0;
-    return land.cut(x, z, r, force, dx, dz, kind === "bore" ? floor2 : null, grade);
+    const cutOk = land.cut(x, z, r, force, dx, dz, kind === "bore" ? floor2 : null, grade);
+    if (cutOk) pw.onTreeUproot?.(x, z, r, force, dx, dz);
+    return cutOk;
   }
   pw.groundImpact = hit;
   pw.strata = land.strata;
@@ -59627,27 +60807,50 @@ var FolkCut = class {
     }
     const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp15(tm.scale, 0, RUSH.sim) : 1);
     q.t += dt;
+    const P = sw && sw.powers;
     {
-      const P = sw && sw.powers, rv = P && P.reviveAt ? P.reviveAt(q.x0, q.z0) : 0;
-      if (rv > 0) {
+      const rv = P && P.reviveAt ? P.reviveAt(q.x0, q.z0) : 0;
+      const rw = tm ? Math.max(tm.rewind || 0, tm.back || 0) : 0;
+      if (rv > 0 || rw > 0.05) {
         h.cut = false;
         h.damage = Math.max(h.damage, 1);
         for (const o of this.houseHalves) if (o.on && o.h === h) o.on = false;
         return;
       }
     }
+    let lifted2 = false;
     if (this._drag(sw, q.x0, q.z0, dt)) {
       q.x0 += this._g2[0];
       q.z0 += this._g2[1];
+      const dLen = Math.hypot(this._g2[0], this._g2[1]);
+      if (dt > 1e-4 && dLen / dt > 2.2) {
+        q.liftV = Math.min(12, (q.liftV || 0) + dLen / dt * 1.4 * dt);
+        lifted2 = true;
+      }
+    }
+    if (P?.hole?.on && P.hole.reach > 0 && dt > 1e-4) {
+      const hx = P.hole.x - q.x0, hz = P.hole.z - q.z0, hd = Math.hypot(hx, hz);
+      if (hd < P.hole.reach) {
+        const pull = (1 - hd / P.hole.reach) * P.hole.pull * dt * 14 / Math.max(2, hd);
+        q.x0 += hx * pull;
+        q.z0 += hz * pull;
+        q.liftV = Math.min(16, (q.liftV || 0) + (P.hole.y - (q.y0 + (q.lift || 0))) * pull * 0.45);
+        lifted2 = true;
+      }
+    }
+    if ((q.lift || 0) > 0 || (q.liftV || 0) !== 0) {
+      if (!lifted2) q.liftV = (q.liftV || 0) - G3 * dt;
+      q.lift = Math.max(0, (q.lift || 0) + (q.liftV || 0) * dt);
+      if (q.lift === 0 && q.liftV < 0) q.liftV = 0;
     }
     const tau = q.t - q.delay;
-    let x = q.x0, y = q.y0, z = q.z0;
+    let x = q.x0, y = q.y0 + (q.lift || 0), z = q.z0;
     if (tau > 0) {
       if (q.mode === 0) {
         const e = ease4(tau);
         x += q.dx * 3 * e;
         z += q.dz * 3 * e;
-        if (tau > 0.7) {
+        if (tau > 0.7 && !(q.lift > 0.05)) {
           const tgt = this._floor(sw, map2, x, z) - q.yc;
           if (q.drop > tgt) {
             q.dropV += G3 * dt;
@@ -59665,7 +60868,7 @@ var FolkCut = class {
     q.x = x;
     q.y = y;
     q.z = z;
-    if (tau > 8) {
+    if (tau > 8 && !(q.lift > 0.2)) {
       h.cut = false;
       h.damage = 1;
       for (const o of this.houseHalves) if (o.on && o.h === h) o.on = false;
@@ -61730,7 +62933,66 @@ var Folk = class {
     const hole = powers2.hole;
     if (hole.on) this._ev(hole.x, hole.z, hole.reach, "hole", 1, 1);
     this._hole = hole.on ? hole : null;
-    for (let k = 0; k < this._nEv; k++) this._react(this._evs[k], this._res2);
+    for (let k = 0; k < this._nEv; k++) {
+      const e = this._evs[k];
+      this._react(e, this._res2);
+      if (e.harm > 0 && (e.kind === 6 || e.kind === 15 || e.kind === "hole" || e.kind === 1 && e.s > 36 || e.kind === 3 && e.s > 1.5)) {
+        this.breakFencesAt(e.x, e.z, e.r, this.keep);
+      }
+    }
+    for (let i = 0; i < 8; i++) {
+      const o = i * 12, kind = b[o + 3], s = b[o + 6];
+      if (s > 0 && (kind === 16 && Math.round(b[o + 7]) === 2 || kind === 9 && Math.round(b[o + 7]) === 4)) {
+        this._mendFencesAt(b[o], b[o + 1], b[o + 2]);
+      }
+    }
+  }
+  breakFencesAt(x, z, r, keep) {
+    if (!(r > 0) || !this.villages.length) return 0;
+    const [ox, oz] = this.origin, id = this.map.meta.id, map2 = this.map;
+    let broke = 0;
+    for (const v of this.villages) {
+      if (!v.on) continue;
+      const vx = v.x - ox, vz = v.z - oz, lay = layout2(v, id);
+      if (!lay.fenceOk || !lay.fences.length) continue;
+      const vr = (lay.R || 60) + r + 4;
+      if (hyp5(vx - x, vz - z) > vr) continue;
+      const st = this.state.get(v.id);
+      if (!st) continue;
+      for (let fi = 0; fi < lay.fences.length; fi++) {
+        if (st.fencesBroken && st.fencesBroken[fi]) continue;
+        const e = lay.fences[fi];
+        const ax = vx + e.ax, az = vz + e.az, bx = vx + e.bx, bz = vz + e.bz;
+        const mx = 0.5 * (ax + bx), mz = 0.5 * (az + bz);
+        const dx = mx - x, dz = mz - z, dd = hyp5(dx, dz);
+        if (dd > r + 2.2) continue;
+        if (!st.fencesBroken) st.fencesBroken = new Uint8Array(lay.fences.length);
+        st.fencesBroken[fi] = 1;
+        broke++;
+        const k = keep || this.keep;
+        if (k?.fenceSplinters && dd < 120) {
+          const inv = dd > 0.1 ? 1 / dd : 0;
+          k.fenceSplinters(ax, az, bx, bz, map2.solidAt(mx, mz), dx * inv, dz * inv);
+        }
+      }
+    }
+    return broke;
+  }
+  _mendFencesAt(x, z, r) {
+    if (!(r > 0)) return;
+    const [ox, oz] = this.origin, id = this.map.meta.id;
+    for (const v of this.villages) {
+      if (!v.on) continue;
+      const st = this.state.get(v.id);
+      if (!st?.fencesBroken) continue;
+      const vx = v.x - ox, vz = v.z - oz, lay = layout2(v, id);
+      if (hyp5(vx - x, vz - z) > (lay.R || 60) + r + 4) continue;
+      for (let fi = 0; fi < lay.fences.length; fi++) {
+        if (!st.fencesBroken[fi]) continue;
+        const e = lay.fences[fi], mx = vx + 0.5 * (e.ax + e.bx), mz = vz + 0.5 * (e.az + e.bz);
+        if (hyp5(mx - x, mz - z) <= r + 2.5) st.fencesBroken[fi] = 0;
+      }
+    }
   }
   // ---- the Sword (sword-things: src/game/folkcut.js): what its strokes cut this frame comes apart, then the door is told
   _sever(ctx) {
@@ -61811,6 +63073,8 @@ var Folk = class {
         x: hx,
         z: hz,
         y: at.y,
+        y0: at.y,
+        tVer: map2.terrainVersion || 0,
         yaw: L3.yaw,
         w: L3.w,
         d: L3.d,
@@ -62257,13 +63521,40 @@ var Folk = class {
   // turned back; while it stands its people can hide in it
   _house(h, dt, ctx) {
     const a = this._answer(h, ctx.sim), d = ctx.sim.folkData, wasDamage = h.damage;
+    const tVer = this.map.terrainVersion || 0;
+    if (tVer !== (h.tVer || 0)) {
+      h.tVer = tVer;
+      const map2 = this.map, mid = map2.solidAt(h.x, h.z);
+      const cy = Math.cos(h.yaw || 0), sy = Math.sin(h.yaw || 0), hw = h.w * 0.42, hd = h.d * 0.42;
+      let lo = mid, hi = mid;
+      for (let sx = -1; sx <= 1; sx += 2) for (let sz = -1; sz <= 1; sz += 2) {
+        const g = map2.solidAt(h.x + cy * sx * hw - sy * sz * hd, h.z + sy * sx * hw + cy * sz * hd);
+        if (g < lo) lo = g;
+        if (g > hi) hi = g;
+      }
+      const drop = h.y - lo;
+      if (drop > 0.35) {
+        h.y = Math.max(lo, Math.min(h.y, mid));
+        h.found = Math.max(h.found, Math.min(6, hi - lo + 0.6));
+        if (drop > 0.65) h.damage = Math.min(1, h.damage + (drop - 0.55) * 0.42);
+      } else if (lo > h.y + 0.1 && h.y0 !== void 0) {
+        h.y = Math.min(h.y0, lo);
+      }
+    }
     if (a >= 0) {
-      const fire = d[a + 3], temp5 = d[a + 4], wind = hyp5(d[a + 6], d[a + 7]), g = d[a + 8], chr = d[a + 12], flat2 = d[a + 13], shock = hyp5(d[a + 16], d[a + 17]), fuel = d[a + 19];
+      const depth = d[a + 1], fire = d[a + 3], temp5 = d[a + 4], wind = hyp5(d[a + 6], d[a + 7]), g = d[a + 8], chr = d[a + 12], flat2 = d[a + 13], flow = hyp5(d[a + 14], d[a + 15]), shock = hyp5(d[a + 16], d[a + 17]), fuel = d[a + 19];
       h.fire += (clamp(fire * 1.6, 0, 1) - h.fire) * Math.min(1, dt * 3);
+      if (depth > 0.35 && h.fire > 0) h.fire = Math.max(0, h.fire - dt * depth * 1.8);
       h.char = Math.max(h.char * 0.999, chr);
       if (h.char > 0.55 && fuel < 0.35 && HOUSE[h.style].fuel > 0) h.burnt = Math.max(h.burnt, h.char);
       if (h.char > 0.6 && h.fire > 0.5 && HOUSE[h.style].fuel > 0) h.damage = Math.min(0.62, h.damage + h.fire * dt * 0.06);
       if (h.burnt > 0.5) h.damage = Math.max(h.damage, 0.55 + 0.45 * smoothstep(0.5, 0.9, h.burnt));
+      if (depth > 0.75 && flow > 1.8) h.damage = Math.min(1, h.damage + clamp((flow - 1.8) * 0.08 * Math.min(2, depth), 0, 0.35) * dt);
+      else if (depth > 2.2) h.damage = Math.min(1, h.damage + (depth - 2.2) * 0.04 * dt);
+      if (h.ice > 0.3 && (temp5 > 90 || fire > 0.35)) {
+        h.damage = Math.min(1, h.damage + h.ice * dt * 0.55);
+        h.ice = Math.max(0, h.ice - dt * 1.6);
+      }
       if (flat2 > 0.3 || g > 2.2) h.damage = Math.max(h.damage, clamp(Math.max(flat2, (g - 2.2) / 2) * 1.3, 0, 1));
       if (wind > 42) h.damage = Math.min(1, h.damage + (wind - 42) / 30 * dt);
       {
@@ -62314,6 +63605,9 @@ var Folk = class {
     } else if (h.lit && h.outT > 1.5) {
       h.lit = false;
       h.blamed = false;
+    }
+    if (h.damage >= 0.7 && wasDamage < 0.7 && !h.cut && this.keep?.splinters) {
+      this.keep.splinters(h, h.y + h.hh * 0.55);
     }
     if (h.damage > wasDamage + 0.02 || caught) {
       h.v.fear = 30;
@@ -64149,9 +65443,10 @@ var Folk = class {
       if (d - R2 < reachG) {
         for (const p of lay.paths) if (p.ok && (p.w >= 2 || d < 2500)) path(x + p.ax, z + p.az, x + p.bx, z + p.bz, p.w, fg);
       }
-      if (d - R2 < 450 && lay.fenceOk) for (const e of lay.fences) {
+      if (d - R2 < 450 && lay.fenceOk) for (let fi = 0; fi < lay.fences.length; fi++) {
+        if (st?.fencesBroken?.[fi]) continue;
         if (ne >= MAX_FENCES) break;
-        const o = ne++ * FENCE_FLOATS;
+        const e = lay.fences[fi], o = ne++ * FENCE_FLOATS;
         Fe[o] = x + e.ax;
         Fe[o + 1] = z + e.az;
         Fe[o + 2] = x + e.bx;
@@ -64631,7 +65926,7 @@ function setPlace(meta) {
   };
   hazeFloor.floor = null;
   const hour = params.get("hour");
-  scene.daylight = dawn ? new Daylight(scene.sky, setSun, hour === "dusk" || hour === "night", twilight, hour === "night") : null;
+  scene.daylight = dawn ? new Daylight(scene.sky, setSun, hour === "dusk" || hour === "night", twilight, hour === "night", meta.id) : null;
   sound.setBiome(meta.id);
   world.wind = [meta.wind[0], meta.wind[1]];
   world.gust = w.gust;
@@ -64782,7 +66077,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.VAS4BZ6R.js"),
+    import("./fallback.2VVE4SGH.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -65041,7 +66336,11 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       around.collision = camera.collision = new TerrainCollision(map, around.heightAt, worker, params.has("collisionDebug") || params.has("bench"));
       around.collision.update(player.x, player.z);
     }
-    if (wildPhysics) impacts = connectImpacts(map, engine.sim, around.collision, stream, powers, engine.bossDraw ? magic : null, folk, world.splashes);
+    if (wildPhysics) {
+      impacts = connectImpacts(map, engine.sim, around.collision, stream, powers, engine.bossDraw ? magic : null, folk, world.splashes);
+      impacts.worldTex = engine.worldTex;
+      powers.onTreeUproot = (x, z, r, f, dx, dz) => engine.plants?.uprootAt?.(x, z, r, f, dx, dz, map);
+    }
     engine.sim.jumpTo(player.x, player.z);
     engine.sim.probeHold = 0;
     shell.loading("Loading", 0.99, "Warming up");
