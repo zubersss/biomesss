@@ -36445,6 +36445,23 @@ var TravellerMotion = class {
   }
 };
 
+// src/core/fluid.js
+function fluidSlices(bytes) {
+  if (!bytes || bytes.byteLength < 96) return null;
+  const h = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (h.getUint32(0, true) !== 1481002306 || h.getUint32(4, true) !== 1 || h.getUint32(12, true) !== 1024 || h.getUint32(16, true) !== 4 || h.getUint32(20, true) !== 8 || h.getUint32(24, true) !== 64) return null;
+  const slices = [];
+  let offset = 96;
+  for (let i = 0; i < 8; i++) {
+    const size = h.getUint32(64 + 4 * i, true);
+    if (size < 12 || offset + size > bytes.length || h.getUint32(offset, true) !== 1179011410 || h.getUint32(offset + 8, true) !== 1346520407) return null;
+    slices.push(bytes.subarray(offset, offset + size));
+    offset += size;
+  }
+  return offset === bytes.length ? slices : null;
+}
+var fluidUrl = "./assets/aaa/fluidfx_v2.bin";
+
 // src/core/orbit.js
 var section = new Float32Array(4);
 function spinWord(phase, i, whirls, dt, kind, roof) {
@@ -36954,23 +36971,6 @@ var WindWake = class {
   }
 };
 
-// src/core/fluid.js
-function fluidSlices(bytes) {
-  if (!bytes || bytes.byteLength < 96) return null;
-  const h = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (h.getUint32(0, true) !== 1481002306 || h.getUint32(4, true) !== 1 || h.getUint32(12, true) !== 1024 || h.getUint32(16, true) !== 4 || h.getUint32(20, true) !== 8 || h.getUint32(24, true) !== 64) return null;
-  const slices = [];
-  let offset = 96;
-  for (let i = 0; i < 8; i++) {
-    const size = h.getUint32(64 + 4 * i, true);
-    if (size < 12 || offset + size > bytes.length || h.getUint32(offset, true) !== 1179011410 || h.getUint32(offset + 8, true) !== 1346520407) return null;
-    slices.push(bytes.subarray(offset, offset + size));
-    offset += size;
-  }
-  return offset === bytes.length ? slices : null;
-}
-var fluidUrl = "./assets/aaa/fluidfx_v2.bin";
-
 export {
   define_TREES_default,
   define_WEATHER_default,
@@ -37293,14 +37293,14 @@ export {
   PALETTE_OFFSET,
   TRAVELLER_FLOATS,
   TravellerMotion,
+  fluidSlices,
+  fluidUrl,
   spinWord,
   columnAir,
   carryArc,
   MAX_WAKES,
   STRIDE2 as STRIDE,
-  WindWake,
-  fluidSlices,
-  fluidUrl
+  WindWake
 };
 /*! Bundled license information:
 
