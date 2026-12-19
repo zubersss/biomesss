@@ -5,8 +5,8 @@ import { fieldWind } from './breeze.js';
 import { carryStep, carriedSlot } from './carry.js';
 import { powderStep } from './powder.js';
 import { driftStep } from './drift.js';
-import { POWDER_COUNT, BANKS, MOTION_BANKS } from '../powder-clock.js';
-import { swarm, fastCast, surge, wildPhysics } from '../../core/mobile.js';
+import { POWDER_COUNT, BANKS, MOTION_BANKS, BANK_DRAW_CAP } from '../powder-clock.js';
+import { swarm, fastCast, surge, wildPhysics, sandboxV2 } from '../../core/mobile.js';
 import { pickup, gatherShape, bindGrain, releaseGrain, latitude } from './grains.js';
 import { PROFILE_WGSL } from './columns.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
@@ -1609,6 +1609,11 @@ fn groundCell(id : vec3u) -> u32 {
     if (st > 0.0) {
       fire = max(fire, min(st, 1.0) * smoothstep(0.1, 0.4, canopy) * (1.0 - covered));
       canopy = max(canopy - canopy * min(st * dt * 3.0, 1.0), 0.0);
+      ${sandboxV2 ? `// Lightning + Sand -> instant branching fulgurite glass ridges
+      if (l0.x > 0.04 && underWater < 0.5) {
+        let ridge = 0.55 + 0.45 * vnoise(q * 0.55 + vec2f(U.a.y * 0.2));
+        glass = min(max(glass, 0.0) + st * dt * 4.8 * ridge, 1.0);
+      }` : ''}
     }
     let fronts=frontsAt(q);
     shock = fronts.z; plantHit = fronts.w; grow = growAt(q); fogHere = fogAt(q);
@@ -1735,7 +1740,7 @@ fn groundCell(id : vec3u) -> u32 {
   var taken = e0.w;
   ${wildPhysics?`// A displaced hillside exposes earth, including the sides of a bore.
   let cut=biomeData.a;
-  taken=max(taken,cut);
+  taken=max(taken,${sandboxV2?'smoothstep(0.45,0.95,cut)':'cut'});
   crack=max(crack,.56*cut);
   canopy=min(canopy,1.-cut);
   fuel=min(fuel,1.-cut);`:''}
@@ -2156,6 +2161,7 @@ ${dense?'@group(1) @binding(13) var tLoose: texture_2d<f32>;':''}
 @group(1) @binding(${dense?14:13}) var sLin : sampler;
 @group(1) @binding(${dense?15:14}) var<storage, read_write> parts : array<Particle>;
 @group(1) @binding(${dense?16:15}) var<storage, read_write> census : array<atomic<u32>, ${CENSUS_SLOTS}>; // 32 material counts and optional live / entrained grains
+${BANK_DRAW_CAP?`@group(1) @binding(${dense?17:16}) var<storage, read_write> powderDrawIds : array<atomic<u32>>;`:''}
 
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
@@ -2508,6 +2514,7 @@ const PARTICLE_BIRTH = /* wgsl */`
         // (Fire out makes no flames: it ends them; and a fireball's are its own, born in the air: see above)
         else if (b.p.w == 2.0) { if (b.d.w > 2.5) { snuff += f; } else { let hot = smoothstep(0.06, 0.3, b.e.w); flamy += f * hot * (1.0 - step(0.01, sf.y)); flamyAll += f * hot; } }      // (a touch of heat makes no flames: it only warms)
         else if (b.p.w == 3.0) { pouring += f * b.e.w; splash += f * b.e.w * step(b.p.z, 40.0); }
+        else if (b.p.w == 7.0) { pouring += f * clamp(b.d.z * 12.0, 0.0, 1.0); splash += f * clamp(b.d.z * 8.0, 0.0, 0.8); }
         else if (b.p.w == 5.0) { frosty += f * (0.25 + 0.75 * clamp(b.d.w, 0.0, 1.0)); }
         else if (b.p.w == 4.0 && (b.d.w < 0.5 || b.d.w > 1.5)) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
         // the newer powers show themselves: sparks where a bolt strikes (and all over water it strikes), motes of bloom

@@ -79,7 +79,7 @@ import { bendParams, bendAtPoint, BENDW } from './bendwarp.js';
 import { riftWidth } from './rift-shape.js';
 import { Sword } from './sword.js';
 import { SunLight, lightModes, reach, lightCharge } from './light.js';
-import { lantern, particleCarry, casterSafe, surge } from '../core/mobile.js';
+import { lantern, particleCarry, casterSafe, surge, sandboxV2 } from '../core/mobile.js';
 import { ParticleBall } from './particle-ball.js';
 import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
@@ -923,7 +923,12 @@ export class Powers {
     if (this._bolts.length > BOLT.most) this._bolts.shift();
     this.flash = Math.max(this.flash, (0.4 + 0.6 * power) * lit * (giant ? GIANT.flash : 1));      // (lit: how much of its flash reaches the eye, see _stormsStep)
     // (wet: it struck standing water, which carries it to whoever is in the water: folk.js WET_BOLT)
-    this.thunder.push({ x: bx, z: bz, power, roll: giant ? GIANT.roll : undefined, hit: giant ? GIANT.hit : undefined, wet: (this.waterAt(bx, bz) || 0) > 0.3 });
+    const wetDepth = this.waterAt(bx, bz) || 0;
+    this.thunder.push({ x: bx, z: bz, power, roll: giant ? GIANT.roll : undefined, hit: giant ? GIANT.hit : undefined, wet: wetDepth > 0.3 });
+    if (sandboxV2 && !quiet && wetDepth > 0.25 && this.onWetBolt && (this._wetArcCool || 0) <= 0) {
+      this._wetArcCool = 0.28;
+      this.onWetBolt(bx, y + wetDepth, bz, power);
+    }
     // the mist it strikes through is thinned
     for (const p of this._fogs) if (hyp(p.x - bx, p.z - bz) < p.r) p.d -= 0.1;
     for (const p of this._banks) if (hyp(p.x - bx, p.z - bz) < p.r) p.d -= 0.1 * Math.min(1, (20 / p.r) ** 2);     // (a bank: by how little of it a bolt reaches)
@@ -1234,6 +1239,33 @@ export class Powers {
 
   // ---- mist: a puff of fog (vx, vz: its own drift, m/s); a new one past the eighth takes the place of the oldest
   // (steam: it rises by itself, STEAM, and the heat that makes it does not burn it off)
+  // Explosive steam detonation when intense fire/lightning hits water or white-hot ground is drenched.
+  steamDetonation(x, z, r, force = 0.8, depth = 0.5) {
+    if (!(r > 0) || (this._steamCool || 0) > 0) return;
+    this._steamCool = 0.22;
+    const R = clamp(r * 1.65, 6, 36), y = this._height(x, z) + Math.max(0, depth);
+    this._pulse(R / RING_SPEED + 0.28, x, z, R, 15, 0, 0, clamp(0.45 + 0.55 * force, 0.35, 1.15), R * 0.22, y, 0, undefined, undefined, RING_SPEED);
+    for (let k = 0; k < 3; k++) {
+      const a = k * 2.0944 + rnd() * 0.9, d = R * (0.18 + 0.24 * rnd());
+      this._puff(x + Math.cos(a) * d, z + Math.sin(a) * d, clamp(r * 0.65, 4.5, 14), 0.78, 10, Math.cos(a) * 1.8, Math.sin(a) * 1.8, true);
+    }
+    if (this.map?.ice && this.map.inside(x, z) && this.map._bilinear(this.map.ice, x, z, 1, 0) > 0.04) {
+      this.onIceShatter?.(x, y, z, r * 0.9, force);
+    }
+    this.shake = Math.max(this.shake, 0.22 * force);
+    this._found('quench');
+  }
+  // Glowing hot thrown rocks/debris ignite dry ground where they land.
+  igniteAt(x, z, heat = 0.8) {
+    if (!sandboxV2 || !(heat > 0.3) || (this._igniteCool || 0) > 0) return;
+    if ((this.waterAt(x, z) || 0) > 0.05) return;
+    this._igniteCool = 0.25;
+    if (this.pulses.some(q => q.t <= 0)) {
+      const y = this._height(x, z);
+      const h = this._pulse(0.85, x, z, 2.8, 2, 0, 0, 1400 * clamp(heat, 0.4, 1.2), 1, y, 1);
+      h.tag = 'hotRock';
+    }
+  }
   // The Ice or the Water on fire or hot ground under the aim (see QUENCH): a puff of steam every STEAM.every s while there is any
   _quench(x, z, r, ch, dt) {
     const on = this.aimIs;
@@ -1241,6 +1273,7 @@ export class Powers {
     this._next -= dt; if (this._next > 0) return;
     const a = rnd() * 6.2832, d = rnd() * STEAM.at * r, k = clamp(QUENCH.least + on.fire + (on.heat - QUENCH.hot) / 600, QUENCH.least, 1);
     this._puff(x + Math.cos(a) * d, z + Math.sin(a) * d, Math.max(4, r * 0.5), STEAM.thick * k * (0.5 + 0.5 * clamp(ch, 0, 1)), STEAM.life, 0, 0, true);
+    if (sandboxV2 && on.heat > 500) this.steamDetonation(x, z, Math.max(5, r * 0.65), clamp((on.heat - 400) / 900, 0.4, 1), 0.3);
     this._next = STEAM.every; this._found('quench');
   }
   _puff(x, z, r, thick, life, vx, vz, steam = false) {
@@ -1719,22 +1752,37 @@ export class Powers {
 
   // The fireballs fly (see FIREBALL), each at the pace time runs where it is.
   _balls(dt) {
+    if (this._steamCool > 0) this._steamCool = Math.max(0, this._steamCool - dt);
+    if (this._igniteCool > 0) this._igniteCool = Math.max(0, this._igniteCool - dt);
+    if (this._wetArcCool > 0) this._wetArcCool = Math.max(0, this._wetArcCool - dt);
     const L = this.balls, b = this.b;
     // (the burning patch of a ball that a whirl took in goes where the whirl goes, and ends with it)
+    let tornadoHasFire = false;
+    const torn = this._tagged('tornado');
     for (const p of this.pulses) {
       if (p.t <= 0 || p.tag !== 'burst' || !p.ride) continue;
       const w = p.ride, on = w.args === b ? b[3] === 1 && b[7] >= 0.5 && b[6] > 0 : w.t > 0 && w.args[3] === 1;
       if (!on) {
-        const t = w.args === b ? this._tagged('tornado') : null;
+        const t = w.args === b ? torn : null;
         if (t && hyp(t.args[0] - p.args[0], t.args[1] - p.args[1]) < t.args[2]) p.ride = t;
         else { p.ride = null; p.t = Math.min(p.t, 1); continue; }
       }
+      if (p.ride === torn) tornadoHasFire = true;
       // The slots have already been written this frame. Read the actual
       // centre sent to the GPU, including the handoff to a moving tornado.
       // Updating just the next tick's args left the flames one frame behind.
       const k=p.slot*12, j=p.ride.args===b ? 0 : p.ride.slot*12;
       p.args[0]=p.args[10]=b[k]=b[k+8]=b[j];
       p.args[1]=p.args[11]=b[k+1]=b[k+9]=b[j+1];
+    }
+    // Self-igniting Firenado: a roaming Tornado crossing wildfire or a burning patch
+    // sucks the flames into its funnel and becomes a travelling Fire Whirl!
+    if (sandboxV2 && torn && !tornadoHasFire && torn.args[2] < 100 && (this.watch.fire > 0.25 || this.watch.heat > 400)) {
+      if (this.pulses.some(q => q.t <= 0)) {
+        const tx = torn.args[0], tz = torn.args[1], ty = this._height(tx, tz);
+        const h = this._pulse(FIREBALL.whirl, tx, tz, Math.max(4, torn.args[2] * 0.55), 2, 0, 0, FIREBALL.heat * 0.85, 1, ty, 1);
+        h.tag = 'burst'; h.ride = torn;
+      }
     }
     if (!L.length) return;
     const hole = this.hole, g = this._bg || (this._bg = [0, 0]);
@@ -1763,7 +1811,19 @@ export class Powers {
           if (this._ballAir(bl, d)) { this._puff(bl.x, bl.z, Math.max(4, bl.r * 3), 0.5, 6, 0, 0); this._endBall(bl); continue; }
           this.pullAt(bl.x, bl.z, g); bl.vx += g[0] * d; bl.vz += g[1] * d;
           bl.vy -= 9.8 * this.weightAt(bl.x, bl.z) * d;
+          const bx0 = bl.x, bz0 = bl.z;
           this.bendMove(bl.x, bl.z, bl.vx * d, bl.vz * d, BMV); bl.x += BMV[0]; bl.y += bl.vy * d; bl.z += BMV[1];      // (through a bend: see BEND)
+          // Space Portals: flying fireballs teleport seamlessly through linked Rifts!
+          if (this.portals[7] > 0 && (bl.warps || 0) < 2) {
+            for (let pk = 0; pk < 2; pk++) {
+              const s0 = this.portalSide(pk, bx0, bz0), s1 = this.portalSide(pk, bl.x, bl.z);
+              if (!this.portalCross(pk, s0, s1, bl.x, bl.y, bl.z)) continue;
+              const tr = this.portalCarry(pk, bl.x, bl.y, bl.z, bl.vx, bl.vz);
+              bl.x = tr.x; bl.y = tr.y; bl.z = tr.z; bl.vx = tr.vx; bl.vz = tr.vz;
+              bl.px = undefined; bl.warps = (bl.warps || 0) + 1;
+              break;
+            }
+          }
         }
         // a black hole it reaches swallows it whole
         if (hole.on && hyp(bl.x - hole.x, bl.z - hole.z) < hole.eventR + bl.r + 2 && Math.abs(bl.y - hole.y) < hole.eventR + bl.r + 4) { this._endBall(bl); continue; }

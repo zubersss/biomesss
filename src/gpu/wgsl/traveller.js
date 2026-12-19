@@ -88,7 +88,7 @@ fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
   let light=(1.0-smoothstep(0.0,1.1,sh.x-v.world.y))*(1.0-0.62*smoothstep(0.0,2.0,sh.w-v.world.y));
   let sun=F.sunColor.rgb*(F.sunColor.a*light);
   let sky=mix(F.skyHorizon.rgb,F.skyTop.rgb,.47+.42*n.y);
-  let ground=vec3f(.36,.315,.26);
+  let ground=mix(F.pal[5].rgb,F.pal[10].rgb,.45)*max(.18,F.sunColor.a*.45)+F.skyHorizon.rgb*.24;
   let indirect=mix(ground,sky,.50+.48*n.y)*.58;
   let metal=surface.a; let rough=clamp(surface.b,.28,.96);
   let h=normalize(S+view+vec3f(0.0001));

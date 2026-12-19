@@ -292,7 +292,6 @@ ${FRAME}
 @group(1) @binding(4) var tX : texture_2d<f32>;        // char, canopy, glass, grip
 @group(1) @binding(5) var sLin : sampler;
 @group(1) @binding(6) var tK : texture_2d<f32>;        // sky map: rain, sunlight reaching the ground, cloud, smoke
-@group(1) @binding(7) var tC : texture_3d<f32>;        // the air box: vapour, cloud, smoke, sunlight
 @group(1) @binding(8) var tFi : texture_2d<f32>;       // the fine window: trodden, ripple height, ripple speed, brushed
 @group(1) @binding(9) var sRep : sampler;
 @group(1) @binding(10) var tV : texture_2d<f32>;       // water velocity x, z, ice, depth
@@ -1070,7 +1069,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       ${rooted && fast ? 'lodged=gS.zw;' : ''}
       // (the map's own grass filtered the same way as the field, so that the two agree between cells: read unfiltered,
       // every cell edge where the map's grass steps up showed a metre-wide band of 'grown' where nothing grew)
-      if (gr > 0.02 ${wildPhysics?'|| (E.x>.015 && E.w>.01 && !beyond)':''}) {
+      if (gr > 0.02 ${wildPhysics?'|| !beyond':''}) {
         ${wildPhysics?`let flora = textureSampleLevel(tKind, sLin, uv, 0.0);
         let mapGr = flora.g;
         excavated = select(flora.a*(1.-wkM),0.,beyond);`:'let mapGr = textureSampleLevel(tKind, sLin, uv, 0.0).g;'}
@@ -1870,17 +1869,19 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let bnSky = clamp(dot(n, fgiBn) * 0.62 + 0.38 * fgiBn.y, 0.10, 1.18);
     let skySculpt = (0.24 + 0.86 * bnSky) * (0.18 + 0.82 * v.giAo.a);
     skyLUse = skyL * mix(1.0, skySculpt, 0.88);
-    // 4-bounce physically colored terrain radiosity (warm canyon terracotta glow, icy azure snow bowls, lush jungle fill!)
-    let giCol = v.giAo.rgb * dynSky * (1.05 + 0.55 * (1.0 - direct));
+    // 4-bounce physically colored terrain radiosity — attenuated smoothly into cool sky fill at dusk/midnight
+    // so baked noon GI never bleeds warm sunlight across moonlit ground!
+    let dayGI = 1.0 - smoothstep(0.35, 0.88, F.sunDir.w);
+    let giCol = mix(F.skyTop.rgb * 0.42, v.giAo.rgb, dayGI) * dynSky * (1.05 + 0.55 * (1.0 - direct));
     bounce = mix(bounce, giCol, 0.90);
     if(F.raySun.w>0.){
       // BMRT stores solar visibility instead of cavity. Release the static
       // penumbra as the live sun moves away from its baked direction.
-      let matchSun=select(smoothstep(.90,.998,dot(F.raySun.xyz,sunDir)),1.,F.raySun.w>=3.);
+      let matchSun=select(smoothstep(.90,.998,dot(F.raySun.xyz,sunDir)),1.,F.raySun.w>=3.) * dayGI;
       let sh=1.-(1.-v.bnCav.w)*matchSun*.89;
       farS=vec2f(farS.x*mix(.75,1.,v.giAo.a),farS.y*sh);
       skyLUse*=vec3f(.86,.96,1.11);
-      let sunHeight=smoothstep(.025,.45,sunDir.y);
+      let sunHeight=smoothstep(.025,.45,sunDir.y) * dayGI;
       bounce=mix(bounce,giCol*(1.12+.4*(1.-sh)),.75)*(.28+.72*sunHeight);
     }else{
       let giCav = 1.0 + (v.bnCav.w - 0.5) * 0.66;
@@ -1925,8 +1926,8 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   ${lantern?`// Light the bed before applying the water's transmission.
   let skyShift=localSkyAt(xz);
   col=localLit(col,c,skyShift,n.y);
+  col+=sunLamp(v.world-vec3f(0.,depth,0.),n,c,true);
   if(F.lamp.w>0.){
-    col+=sunLamp(v.world-vec3f(0.,depth,0.),n,c,true);
     let sheen=max(ice,max(glass,.13*wet));
     if(sheen>.01 && depth<.025){
       let f=1.-clamp(dot(n,view),0.,1.);
@@ -2118,6 +2119,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     if (S.y > 92.0) { seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, wuv(xz, 0.9) + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b); }
     ${lantern?`wc=localLit(wc,vec3f(.057,.165,.248),skyShift,1.);
     if(F.lamp.w>0.){wc+=lampMirror(v.world,rdir,fres,.032+sig,pxAcross);}`:''}
+    wc += dynLightsMirror(v.world, rdir, fres);
     wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam + seethe * 0.8, 0.0, 1.0));
     col = mix(col, wc, wAmt * (1.0 - ice));
     `}
@@ -2132,7 +2134,13 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // a bolt lights the ground round where it strikes, blue-white, for its moment
   // (the giant's as much more as it is bigger, and further; nothing yet while a volley bolt's leader is coming down;
   // nothing under a flash inside a cloud, game/powers.js SHEET, whose top is 0)
-  for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > select(0.0, ${BOLT.lead.toFixed(3)}, F.boltx[i * 3 + 1].w > 0.5) && bt.w < 1.0 && F.boltx[i * 3].y > 0.5) { let sz = max(F.boltx[i * 3].x, 1.0); let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 * sz / (1.0 + d2 / (40.0 * sz * sz)); } }
+  for (var i = 0; i < 8; i++) {
+    let bt = select(F.bolts2[max(i - 4, 0)], F.bolts[min(i, 3)], i < 4);
+    if (bt.w > select(0.0, ${BOLT.lead.toFixed(3)}, F.boltx[i * 3 + 1].w > 0.5) && bt.w < 1.0 && F.boltx[i * 3].y > 0.5) {
+      let sz = max(F.boltx[i * 3].x, 1.0); let d2 = dot(xz - bt.xz, xz - bt.xz);
+      col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 * sz / (1.0 + d2 / (40.0 * sz * sz));
+    }
+  }
   // ball lightning lights the land under it, violet-blue, and each arc it throws flashes where it lands
   { let ob = F.orb[0]; if (ob.w > 0.0) { let d2 = dot(xz - ob.xz, xz - ob.xz) + ${(ORB.hover * ORB.hover).toFixed(2)}; col += c * vec3f(1.1, 1.3, 3.0) * ob.w * 4.0 / (1.0 + d2 / 10.0);
     let ar = F.orb[1]; if (ar.w > 0.0) { let e2 = dot(xz - ar.xz, xz - ar.xz); col += c * vec3f(2.0, 2.2, 3.2) * ar.w * 5.0 / (1.0 + e2 / 3.0); } } }

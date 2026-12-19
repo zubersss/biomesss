@@ -1026,7 +1026,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     giBuf, windBuf, pbrBuf, waterBuf, lutTex, skyProfile,
     penumbra:light.used.sort().join(', '), shoots:fg.shoots,
     colabLighting:light.colab.sort().join(', '),natural,
-    indirectSky:light.colab.includes('sky') ? skyIrradiance(skyBytes) : null,
+    indirectSky:skyBytes ? skyIrradiance(skyBytes) : null,
     pbrAlbTex: pb.pbrAlbTex, pbrNrmTex: pb.pbrNrmTex,
     artAlbTex: wa.artAlbTex, artNrmTex: wa.artNrmTex,
     folAlbTex: fg.folAlbTex, folNrmTex: fg.folNrmTex,

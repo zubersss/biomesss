@@ -1,11 +1,16 @@
 // Numbered test links retain earlier defaults after the next preview goes up.
 const q = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
-export const arcana = (q.get('arcana') ?? (!q.has('v') || Number(q.get('v')) >= 1223 ? '1' : '0')) !== '0';
+const inBrowser = typeof document !== 'undefined';
+const vNum = q.has('v') ? Number(q.get('v')) : Infinity;
+export const arcana = (q.get('arcana') ?? (!q.has('v') || vNum >= 1223 ? '1' : '0')) !== '0';
 const through = Number(q.get('phase')) || Infinity;
-export const dawn = q.get('dawn') === '1' || (q.get('bench')==='all' && !q.has('dawn'));
-// Keep existing versioned review links reproducible. The larger pool is a phone trial.
-export const wildPhysics = dawn && (q.get('fusion') ?? (!q.has('v') || Number(q.get('v')) >= 1232 ? '1' : '0')) !== '0';
-export const million = wildPhysics && q.get('million') === '1';
+export const dawn = q.get('dawn') === '1'
+  || (q.get('bench')==='all' && !q.has('dawn'))
+  || (inBrowser && !q.has('dawn') && vNum >= 1233);
+// Keep existing versioned review links reproducible. Full sandbox & 1M particles default on for v>=1233.
+export const wildPhysics = dawn && (q.get('fusion') ?? (!q.has('v') || vNum >= 1232 ? '1' : '0')) !== '0';
+export const sandboxV2 = wildPhysics && (q.get('sandbox') ?? ((inBrowser || q.has('v')) && vNum >= 1233 ? '1' : '0')) !== '0';
+export const million = wildPhysics && (q.get('million') ?? ((inBrowser || q.has('v')) && vNum >= 1233 ? '1' : '0')) !== '0';
 export const rayBake = dawn && q.get('rt') !== '0';
 export const lightPower = dawn && q.get('light') !== '0';
 export const castShadow = lightPower && q.get('castshadow') !== '0';

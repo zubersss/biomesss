@@ -793,18 +793,42 @@ export class FolkCut {
     if (!h || !h.v || !h.v.on) { q.on = false; if (h) h.cut = false; return; }
     const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp(tm.scale, 0, RUSH.sim) : 1);
     q.t += dt;
-    // (Bloom's Revive or a rewind over it: the halves are put away at once and the house stands as rubble, which the
-    // mending then builds back up: game/folk.js _house)
-    { const P = sw && sw.powers, rv = P && P.reviveAt ? P.reviveAt(q.x0, q.z0) : 0;
-      if (rv > 0) { h.cut = false; h.damage = Math.max(h.damage, 1); for (const o of this.houseHalves) if (o.on && o.h === h) o.on = false; return; } }
-    if (this._drag(sw, q.x0, q.z0, dt)) { q.x0 += this._g2[0]; q.z0 += this._g2[1]; }      // (dragged by a gather, as the body halves are)
+    // Bloom's Revive OR any Time Rewind (including partial rewind > 0.05) rejoins the cut halves
+    // into rubble immediately so _house() rebuilds the house cleanly.
+    const P = sw && sw.powers;
+    { const rv = P && P.reviveAt ? P.reviveAt(q.x0, q.z0) : 0;
+      const rw = tm ? Math.max(tm.rewind || 0, tm.back || 0) : 0;
+      if (rv > 0 || rw > 0.05) { h.cut = false; h.damage = Math.max(h.damage, 1); for (const o of this.houseHalves) if (o.on && o.h === h) o.on = false; return; } }
+    let lifted = false;
+    if (this._drag(sw, q.x0, q.z0, dt)) {
+      q.x0 += this._g2[0]; q.z0 += this._g2[1];
+      const dLen = Math.hypot(this._g2[0], this._g2[1]);
+      if (dt > 1e-4 && dLen / dt > 2.2) {
+        q.liftV = Math.min(12, (q.liftV || 0) + (dLen / dt) * 1.4 * dt);
+        lifted = true;
+      }
+    }
+    if (P?.hole?.on && P.hole.reach > 0 && dt > 1e-4) {
+      const hx = P.hole.x - q.x0, hz = P.hole.z - q.z0, hd = Math.hypot(hx, hz);
+      if (hd < P.hole.reach) {
+        const pull = (1 - hd / P.hole.reach) * P.hole.pull * dt * 14 / Math.max(2, hd);
+        q.x0 += hx * pull; q.z0 += hz * pull;
+        q.liftV = Math.min(16, (q.liftV || 0) + (P.hole.y - (q.y0 + (q.lift || 0))) * pull * 0.45);
+        lifted = true;
+      }
+    }
+    if ((q.lift || 0) > 0 || (q.liftV || 0) !== 0) {
+      if (!lifted) q.liftV = (q.liftV || 0) - G * dt;
+      q.lift = Math.max(0, (q.lift || 0) + (q.liftV || 0) * dt);
+      if (q.lift === 0 && q.liftV < 0) q.liftV = 0;
+    }
     const tau = q.t - q.delay;
-    let x = q.x0, y = q.y0, z = q.z0;
+    let x = q.x0, y = q.y0 + (q.lift || 0), z = q.z0;
     if (tau > 0) {
       if (q.mode === 0) {
         // the roof and upper walls slide 3 m off along the stroke over a second, and drop to the ground
         const e = ease(tau); x += q.dx * 3 * e; z += q.dz * 3 * e;
-        if (tau > 0.7) { const tgt = this._floor(sw, map, x, z) - q.yc; if (q.drop > tgt) { q.dropV += G * dt; q.drop = Math.max(tgt, q.drop - q.dropV * dt); } }
+        if (tau > 0.7 && !(q.lift > 0.05)) { const tgt = this._floor(sw, map, x, z) - q.yc; if (q.drop > tgt) { q.dropV += G * dt; q.drop = Math.max(tgt, q.drop - q.dropV * dt); } }
         y += q.drop;
       } else if (q.mode === 2) {
         // the halves part 0.5 m over a second and sink 1 m over 8 s
@@ -812,7 +836,7 @@ export class FolkCut {
       }
     }
     q.x = x; q.y = y; q.z = z;
-    if (tau > 8) {
+    if (tau > 8 && !(q.lift > 0.2)) {
       // rubble now: the house shows again, broken (its village keeps that)
       h.cut = false; h.damage = 1;
       for (const o of this.houseHalves) if (o.on && o.h === h) o.on = false;

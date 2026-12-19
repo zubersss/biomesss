@@ -1,4 +1,4 @@
-import { fineDust, longDrift, grainFlow, million, wildPhysics } from '../core/mobile.js';
+import { fineDust, longDrift, grainFlow, million, wildPhysics, sandboxV2, cappedDisplay } from '../core/mobile.js';
 
 // Consecutive banks preserve coalesced access. The last workgroup may
 // straddle a boundary, so the kernel masks its last lanes before the barrier.
@@ -9,10 +9,31 @@ export const BANKS=longDrift?4:1;
 export const BANK_SIZE=longDrift?(million?250000:125000):fineDust?102400:0;
 export const POWDER_COUNT=BANK_SIZE*BANKS;
 export const MOTION_BANKS=wildPhysics&&grainFlow?BANKS:0;
-export const RESIDENT=longDrift?128:0;
+export const RESIDENT=longDrift?(sandboxV2?0:128):0;
 export const DRAW_BANK=longDrift?25600:BANK_SIZE;
+// Per-bank GPU-compacted indirect draw capacity (100% live, in-frustum, zero shimmer).
+export const BANK_DRAW_CAP=sandboxV2&&longDrift?(cappedDisplay?28672:40960):0;
+export const BANK_DRAW_STRIDE=BANK_DRAW_CAP?4+BANK_DRAW_CAP:0;
 export const SAMPLE_ADVANCE=longDrift&&million?1042:521;
 export const DRIFT_TIME=longDrift?30:3.2;
+
+export function powderIndirectBuffer(device){
+  if(!BANK_DRAW_CAP)return null;
+  const buf=device.createBuffer({
+    label:'powder indirect draw',
+    size:4*BANKS*BANK_DRAW_STRIDE,
+    usage:GPUBufferUsage.STORAGE|GPUBufferUsage.INDIRECT|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC,
+  });
+  resetPowderIndirect(device,buf);
+  return buf;
+}
+
+export function resetPowderIndirect(device,buf){
+  if(!buf||!BANK_DRAW_CAP)return;
+  for(let b=0;b<BANKS;b++){
+    device.queue.writeBuffer(buf,4*b*BANK_DRAW_STRIDE,new Uint32Array([0,1,0,b]));
+  }
+}
 
 // Sum displacements, not absolute positions. A moving terrain window
 // shifts the particle storage and the power together, with no extra impulse.
@@ -81,7 +102,11 @@ export function clearCounts(enc,buf,step){
   }
 }
 
-export function drawPowder(pass,sim){
+export function drawPowder(pass,sim,powderIds=null){
+  if(BANK_DRAW_CAP && powderIds){
+    for(let b=0;b<BANKS;b++)pass.drawIndirect(powderIds,4*b*BANK_DRAW_STRIDE);
+    return;
+  }
   if(!longDrift){pass.draw(POWDER_COUNT,1,BASE_POOL);return;}
   // One point draw. The instance id carries a sample window and a
   // clock to the vertex stage without another per-frame buffer write.

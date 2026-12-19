@@ -1,5 +1,5 @@
 import {FRAME} from './common.js';
-import {lightPower,motes,lantern,firefly} from '../../core/mobile.js';
+import {lightPower,motes,lantern,firefly,sandboxV2} from '../../core/mobile.js';
 import {MOTE_FLOATS} from '../../core/motes.js';
 
 import {MAX_WAKES} from '../../core/wake.js';
@@ -198,10 +198,11 @@ struct WeatherVertex {
     let r=max(.008,distance(p,F.cam.xyz)*F.misc.w*.75);
     let streak=vec3f(${fit?.rain??.56}*air.x,-speed,${fit?.rain??.56}*air.y)${local?'+W.gust[id*2u+1u].xyz':''};
     p+=right*r*side+v*select(streak*.013,up*r*1.45,snow);
-    let fade=smoothstep(0.,.14,min(fall,1.-fall))*smoothstep(.6,2.2,length(d));
+    let groundCut=smoothstep(min(F.player.y,F.cam.y)-1.6,min(F.player.y,F.cam.y)-.1,p.y);
+    let fade=groundCut*smoothstep(0.,.14,min(fall,1.-fall))*smoothstep(.6,2.2,length(d));
     rgba=vec4f(.72,.85,1.,fade*select(.34,.79,snow)*(1.-smoothstep(6.,9.,length(d))));
   }
-  ${local?`if(F.lamp.w>0.){rgba=vec4f(rgba.rgb+lampFill(p)*.3,rgba.a);}`:''}
+  ${local?`if(F.lamp.w>0.${sandboxV2?'||F.dynPos[0].w>0.':''}){rgba=vec4f(rgba.rgb+lampFill(p)*.3,rgba.a);}`:''}
   o.pos=toClip(p);
   o.shape=vec2f(side,v);
   o.light=rgba;

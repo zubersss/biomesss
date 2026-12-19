@@ -1648,8 +1648,9 @@ fn smallReachOf(part : i32) -> f32 {
     let ring = select(exp(-at * at / 40.0), exp(-bh / select(9.0, 14.0, palmP)) * cos(bh * select(0.5, 0.33, palmP)), at < 0.0);
     shove += d / max(dl, 0.5) * ring * rg.w;
   }
-  for (var i = 0; i < 4; i++) {
-    let bo = F.bolts[i]; if (bo.w <= 0.0 || F.boltx[i * 3].y < 0.5) { continue; }
+  for (var i = 0; i < 8; i++) {
+    let bo = select(F.bolts2[max(i - 4, 0)], F.bolts[min(i, 3)], i < 4);
+    if (bo.w <= 0.0 || F.boltx[i * 3].y < 0.5) { continue; }
     let d = base - bo.xz; let dl = length(d);
     shove += d / max(dl, 0.5) * (1.0 - smoothstep(4.0, 24.0, dl)) * (1.0 - bo.w) * exp(-bo.w * 2.5) * cos(bo.w * select(19.0, 13.0, palmP)) * 0.95;
   }
@@ -1662,8 +1663,9 @@ fn smallReachOf(part : i32) -> f32 {
   var world = vec3f(base.x + p.x + sin(F.cam.w * 0.8 + own * 30.0) * 0.25 * afloat, h + p.y + hang, base.y + p.z + cos(F.cam.w * 0.7 + own * 17.0) * 0.25 * afloat);
   if (taken > 0.0) {
     let k = taken * taken;
-    world = mix(world, mix(vec3f(base.x, h, base.y), F.hole.xyz, step(0.001, F.hole.w)), k);
-    world = mix(world, vec3f(base.x, h, base.y), step(F.hole.w, 0.001) * step(0.999, taken));
+    let inHole = F.hole.w > 0.001 && distance(base, F.hole.xz) < F.hole2.y * 1.15;
+    world = mix(world, mix(vec3f(base.x, h, base.y), F.hole.xyz, select(0.0, 1.0, inHole)), k);
+    world = mix(world, vec3f(base.x, h, base.y), select(1.0, 0.0, inHole) * step(0.999, taken));
     if (taken >= 0.999) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   }
   o.pos = toClipWhole(world, vec3f(base.x, h, base.y));
@@ -3196,6 +3198,7 @@ const FALL = 1.48, FALL_T = 1.6;
 const newCutTree = () => ({ on: false, born: 0, ki: 0, i: -1, ax: 0, az: 0, y: 0, size: 1, own: 0, alive: 1, mask: 3,
   pl: new Float64Array(4), pl2: [new Float64Array(4), new Float64Array(4)], fa: new Float64Array(2), yp: new Float64Array(2),
   t: 0, delay: 0, tx: new Float64Array(2), tz: new Float64Array(2), kt: new Float64Array(2), kx: new Float64Array(2), kz: new Float64Array(2),
+  vx: new Float64Array(2), vy: new Float64Array(2), vz: new Float64Array(2),
   falls: new Uint8Array(2), drop: new Float64Array(2), rw: 0, bl: 0, still: false });
 const hypP = (a, b) => Math.sqrt(a * a + b * b);
 
@@ -3865,7 +3868,7 @@ export class Plants {
     if (sword) this._comeBack(sword, dt);
     this._regrowTick(dt);
     if (sword) this._giantTick(sword, dt);
-    this._fall(sword, dt);
+    this._fall(sword, dt, map);
     // (one writeBuffer per changed chunk)
     const D = this._data, q = this.engine.device.queue;
     for (let j = 0; j < this._nDirty; j++) {
@@ -3980,7 +3983,7 @@ export class Plants {
       if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; d = -d; }          // (the top on the side the normal points to)
       T.pl[0] = nx; T.pl[1] = ny; T.pl[2] = nz; T.pl[3] = d; T.pl2[0].fill(0); T.pl2[1].fill(0);
       T.t = 0; T.delay = 0.25 + Qu[j + 10]; T.mask = 3; T.rw = 0; T.bl = 0; T.still = false;
-      for (let p = 0; p < 2; p++) { T.tx[p] = 0; T.tz[p] = 0; T.kt[p] = -1; T.drop[p] = 0; }
+      for (let p = 0; p < 2; p++) { T.tx[p] = 0; T.tz[p] = 0; T.kt[p] = -1; T.drop[p] = 0; T.vx[p] = 0; T.vy[p] = 0; T.vz[p] = 0; }
       const r = 0.16 * size;
       if (ny <= 0.3) {
         // upright: both halves fall away from the plane, each about its own foot edge
@@ -4029,32 +4032,166 @@ export class Plants {
     const e = T.kt[p] >= 0 ? Math.min(1, T.kt[p] / 0.4) : 0, k = e * e * (3 - 2 * e);
     R[o + 16] = T.alive; R[o + 17] = T.tx[p] + T.kx[p] * k; R[o + 18] = T.tz[p] + T.kz[p] * k; R[o + 19] = 0;
   }
-  // pieces fall (by the time where they are); the drop brings a fallen top down onto the ground
-  _fall(sw, dt) {
-    // (time bent anywhere? only then is it asked for, tree by tree)
-    let bent = false; const b = sw && sw.powers && sw.powers.b;
-    if (b) for (let k = 0; k < 8; k++) if (b[k * 12 + 3] === 16 && b[k * 12 + 6] > 0) bent = true;
+  // Explosions, craters and shockwaves physically uproot and topple standing trees outward
+  // instead of silently erasing them in the ground mask.
+  uprootAt(x, z, r, force, dirX = 0, dirZ = 0, map = null) {
+    if (!this.pCut || !this._data || !(r > 0) || !(force > 0)) return 0;
+    const D = this._data, st = this._chunkStep || 128, wp = this.engine.worldPos || [0, 0];
+    const rad = Math.min(28, r * 1.12), rad2 = rad * rad;
+    let felled = 0; const MAX_PER_BLAST = 14;
+    for (let ki = 0; ki < this.kinds.length && felled < MAX_PER_BLAST; ki++) {
+      const K = this.kinds[ki]; if (K.reach <= 1000) continue;
+      const ch = K.chunks;
+      for (let cz = Math.floor((z - rad) / st); cz <= Math.floor((z + rad) / st) && felled < MAX_PER_BLAST; cz++) {
+        for (let cx = Math.floor((x - rad) / st); cx <= Math.floor((x + rad) / st) && felled < MAX_PER_BLAST; cx++) {
+          const c = this._chunkAt(ki, cx * st + 1, cz * st + 1); if (c < 0) continue;
+          const a = ch[c * 4], e = a + ch[c * 4 + 1];
+          for (let i = a; i < e && felled < MAX_PER_BLAST; i++) {
+            const size = D[i * 4 + 2]; if (size <= 0) continue;
+            const tx = D[i * 4], tz = D[i * 4 + 1];
+            const rx = tx - x, rz = tz - z, d2 = rx * rx + rz * rz;
+            if (d2 > rad2) continue;
+            const T = this._takeTree(); if (!T) { felled = MAX_PER_BLAST; break; }
+            const d = Math.sqrt(d2);
+            let fx = d > 0.2 ? rx / d : Math.cos(D[i * 4 + 3] * 6.283);
+            let fz = d > 0.2 ? rz / d : Math.sin(D[i * 4 + 3] * 6.283);
+            const dl = hypP(dirX, dirZ);
+            if (dl > 0.5) { fx = fx * 0.65 + (dirX / dl) * 0.35; fz = fz * 0.65 + (dirZ / dl) * 0.35; const fl = hypP(fx, fz) || 1; fx /= fl; fz /= fl; }
+            T.on = true; T.born = ++this._serial; T.ki = ki; T.i = i;
+            T.ax = tx + wp[0]; T.az = tz + wp[1];
+            T.y = map ? map.solidAt(tx, tz) : 0;
+            T.size = size; T.size0 = this._size0[i] || size; T.own = D[i * 4 + 3];
+            const can0 = map?.soil && map.inside(tx, tz) ? map._bilinear(map.soil, tx, tz, 4, 3) : 1;
+            T.alive = can0 >= 0.034 ? 1 : Math.min(1, Math.max(0.2, can0 * 3.5));
+            // Keep the whole tree (root to canopy) as piece 1, toppling radially outward.
+            T.pl[0] = 0; T.pl[1] = 1; T.pl[2] = 0; T.pl[3] = -0.02;
+            T.pl2[0].fill(0); T.pl2[1].fill(0);
+            T.t = 0; T.delay = Math.min(0.18, (d / Math.max(rad, 1)) * 0.14);
+            T.mask = 2; T.rw = 0; T.bl = 0; T.still = false;
+            for (let p = 0; p < 2; p++) { T.tx[p] = 0; T.tz[p] = 0; T.kt[p] = -1; T.kx[p] = 0; T.kz[p] = 0; T.drop[p] = 0; T.vx[p] = 0; T.vy[p] = 0; T.vz[p] = 0; }
+            T.fa[0] = 0; T.fa[1] = Math.atan2(-fx, fz);
+            T.yp[0] = 0; T.yp[1] = 0.12;
+            T.falls[0] = 0; T.falls[1] = 1;
+            const kick = Math.min(9, (1.8 + 4.5 * force) * (1 - 0.55 * (d / Math.max(rad, 1))));
+            T.vx[1] = fx * kick; T.vz[1] = fz * kick; T.vy[1] = Math.min(6.5, 1.8 + 3.2 * force);
+            this._setSize(ki, c, i, 0);
+            this.cutStats.hits++; felled++;
+          }
+        }
+      }
+    }
+    if (felled > 0) this._stageDirty = true;
+    return felled;
+  }
+  // pieces fall (by the time where they are), and active tornadoes, gravity gathers,
+  // shockwaves and black holes can loft, spin and hurl felled trunks through the air!
+  _fall(sw, dt, map) {
+    let bent = false, forceOn = false;
+    const pw = sw && sw.powers, b = pw && pw.b;
+    if (b) for (let k = 0; k < 8; k++) {
+      const kd = b[k * 12 + 3], s = b[k * 12 + 6];
+      if (s <= 0) continue;
+      if (kd === 16) bent = true;
+      if ((kd === 1 && s > 24) || kd === 4 || kd === 15) forceOn = true;
+    }
+    const hole = pw && pw.hole && pw.hole.on ? pw.hole : null;
+    if (hole) forceOn = true;
     const wp = this.engine.worldPos || this._wp00 || (this._wp00 = new Float64Array(2));
     for (const T of this.cutTreesList) {
-      if (!T.on || T.still) continue;
+      if (!T.on) continue;
+      if (T.still && !forceOn) continue;
       const x = T.ax - wp[0], z = T.az - wp[1];
-      // (at the land's pace at most, x12: game/powers.js RUSH.sim, as the people and their cut halves since round 3;
-      // x8 until then, and a cut tree fell at two thirds the pace of the cut halves beside it)
       const sc = bent ? Math.max(0, Math.min(12, sw.timeAt(x, z).scale)) : 1, d = dt * sc;
+      if (d <= 1e-5) continue;
       const before = T.t; T.t += d;
       let moving = false;
       for (let p = 0; p < 2; p++) {
+        if (!(T.mask & (1 << p))) continue;
         if (T.falls[p]) {
           const u = Math.min(1, Math.pow(Math.max(0, T.t - T.delay) / FALL_T, 2));
           if (u < 1 || T.t - d < T.delay + FALL_T) moving = true;
-          // (the top lies on the ground, not on its pivot's height)
-          const want = Math.max(0, T.yp[p] - 0.35 * T.size) * Math.min(1, Math.max(0, (u - 0.6) / 0.4));
-          if (T.drop[p] !== want) { T.drop[p] = want; moving = true; }
+          const cx = x + T.tx[p], cz = z + T.tz[p];
+          const baseWant = Math.max(0, T.yp[p] - 0.35 * T.size) * Math.min(1, Math.max(0, (u - 0.6) / 0.4));
+          const groundShift = map && map.inside(cx, cz) ? Math.max(-4, Math.min(20, T.y - map.solidAt(cx, cz))) : 0;
+          const restDrop = baseWant + groundShift;
+          // Active Tornadoes, Gravity Gather/Lift, Shockwaves & Black Hole loft/hurl felled trunks!
+          if (forceOn && u > 0.15) {
+            if (b) for (let k = 0; k < 8; k++) {
+              const o = k * 12, kd = b[o + 3], s = b[o + 6], rad = b[o + 2];
+              if (s <= 0 || rad <= 0) continue;
+              const rx = b[o] - cx, rz = b[o + 1] - cz, dist = hypP(rx, rz);
+              if (dist >= rad) continue;
+              const f = 1 - dist / rad;
+              if (kd === 1 && s > 24) {
+                const whirl = b[o + 7] > 0.5;
+                const inv = dist > 0.2 ? 1 / dist : 0;
+                const gain = d * f * Math.min(34, s) * 0.42;
+                if (whirl) {
+                  T.vx[p] += (rx * inv * 0.45 + rz * inv) * gain;
+                  T.vz[p] += (rz * inv * 0.45 - rx * inv) * gain;
+                  T.vy[p] += gain * 0.55;
+                  T.fa[p] += d * f * 2.4;
+                } else {
+                  T.vx[p] += b[o + 4] * gain; T.vz[p] += b[o + 5] * gain;
+                  if (s > 36) T.vy[p] += gain * 0.22;
+                }
+                moving = true;
+              } else if (kd === 4) {
+                const mode = Math.round(b[o + 7]), gain = d * f * Math.min(34, Math.abs(s));
+                if (mode === 2) {
+                  const inv = dist > 0.2 ? 1 / dist : 0;
+                  T.vx[p] += rx * inv * gain * 0.55; T.vz[p] += rz * inv * gain * 0.55;
+                  T.vy[p] += gain * 0.45; T.fa[p] += d * f * 1.4;
+                  moving = true;
+                } else if (mode === 0) {
+                  T.vy[p] += gain * 0.6; moving = true;
+                }
+              } else if (kd === 15) {
+                const band = 1 - Math.abs(dist - b[o + 7]) / Math.max(2, 0.14 * rad);
+                if (band > 0) {
+                  const inv = dist > 0.2 ? 1 / dist : 0, blast = d * band * s * 24;
+                  T.vx[p] -= rx * inv * blast; T.vz[p] -= rz * inv * blast; T.vy[p] += blast * 0.45;
+                  moving = true;
+                }
+              }
+            }
+            if (hole && hole.reach > 0) {
+              const rx = hole.x - cx, rz = hole.z - cz, dist = hypP(rx, rz);
+              if (dist < hole.reach) {
+                const inv = dist > 0.2 ? 1 / dist : 0, pull = d * hole.pull * 36 * (1 - dist / hole.reach);
+                T.vx[p] += (rx * inv + 0.35 * rz * inv) * pull;
+                T.vz[p] += (rz * inv - 0.35 * rx * inv) * pull;
+                T.vy[p] += pull * 0.4; T.fa[p] += d * 3.0;
+                moving = true;
+              }
+            }
+          }
+          const hasVel = Math.abs(T.vx[p]) + Math.abs(T.vy[p]) + Math.abs(T.vz[p]) > 0.06;
+          const airborne = T.drop[p] < restDrop - 0.05;
+          if (hasVel || airborne) {
+            T.vy[p] -= 12.5 * d;
+            T.tx[p] += T.vx[p] * d; T.tz[p] += T.vz[p] * d;
+            T.drop[p] -= T.vy[p] * d;
+            if (T.drop[p] >= restDrop) {
+              T.drop[p] = restDrop;
+              if (T.vy[p] < 0) T.vy[p] = Math.abs(T.vy[p]) > 3 ? -T.vy[p] * 0.18 : 0;
+              const drag = Math.exp(-d * 6.5);
+              T.vx[p] *= drag; T.vz[p] *= drag;
+            } else {
+              const airDrag = Math.exp(-d * 0.8);
+              T.vx[p] *= airDrag; T.vz[p] *= airDrag;
+              T.fa[p] += d * 0.7;
+            }
+            T.drop[p] = Math.max(-28, T.drop[p]);
+            moving = true;
+          } else if (Math.abs(T.drop[p] - restDrop) > 0.01) {
+            T.drop[p] = restDrop; moving = true;
+          }
         }
         if (T.kt[p] >= 0 && T.kt[p] < 0.4) { T.kt[p] += d; moving = true; }
       }
-      if (moving || before === 0) this._stageDirty = true;
-      else T.still = true;                 // (lying where it fell: looked at again only when a stroke knocks it)
+      if (moving || before === 0) { T.still = false; this._stageDirty = true; }
+      else T.still = true;
     }
   }
   // A stroke through a lying top or a stump: knocked 2 m along its normal; with its second plane free, split once more
@@ -4113,7 +4250,7 @@ export class Plants {
   _copyTree(N, T) {
     N.on = true; N.ki = T.ki; N.i = T.i; N.ax = T.ax; N.az = T.az; N.y = T.y; N.size = T.size; N.size0 = T.size0; N.own = T.own; N.alive = T.alive; N.mask = T.mask;
     N.pl.set(T.pl); N.pl2[0].set(T.pl2[0]); N.pl2[1].set(T.pl2[1]); N.fa.set(T.fa); N.yp.set(T.yp); N.t = T.t; N.delay = T.delay;
-    N.tx.set(T.tx); N.tz.set(T.tz); N.kt.set(T.kt); N.kx.set(T.kx); N.kz.set(T.kz); N.falls.set(T.falls); N.drop.set(T.drop); N.rw = 0; N.bl = 0; N.still = false;
+    N.tx.set(T.tx); N.tz.set(T.tz); N.kt.set(T.kt); N.kx.set(T.kx); N.kz.set(T.kz); N.vx.set(T.vx); N.vy.set(T.vy); N.vz.set(T.vz); N.falls.set(T.falls); N.drop.set(T.drop); N.rw = 0; N.bl = 0; N.still = false;
   }
   // Rewind (0.5 or more for a second) or bloom (two seconds) at its foot: it stands whole again
   _comeBack(sw, dt) {

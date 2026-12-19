@@ -213,7 +213,7 @@ function setPlace(meta) {
     clouds: meta.clouds || CLOUDS[meta.id] || CLOUDS.plain };
   hazeFloor.floor = null;
   const hour=params.get('hour');
-  scene.daylight=dawn?new Daylight(scene.sky,setSun,hour==='dusk'||hour==='night',twilight,hour==='night'):null;
+  scene.daylight=dawn?new Daylight(scene.sky,setSun,hour==='dusk'||hour==='night',twilight,hour==='night',meta.id):null;
   sound.setBiome(meta.id);
   world.wind = [meta.wind[0], meta.wind[1]]; world.gust = w.gust;
   world.sky.cloudiness = w.cloudiness; world.sky.humidity = w.humidity; world.shed = w.shed === undefined ? 1 : w.shed;
@@ -554,7 +554,11 @@ async function play(placeId) {
       around.collision = camera.collision = new TerrainCollision(map,around.heightAt,worker,params.has('collisionDebug') || params.has('bench'));
       around.collision.update(player.x,player.z);
     }
-    if(wildPhysics)impacts=connectImpacts(map,engine.sim,around.collision,stream,powers,engine.bossDraw?magic:null,folk,world.splashes);
+    if(wildPhysics){
+      impacts=connectImpacts(map,engine.sim,around.collision,stream,powers,engine.bossDraw?magic:null,folk,world.splashes);
+      impacts.worldTex=engine.worldTex;
+      powers.onTreeUproot=(x,z,r,f,dx,dz)=>engine.plants?.uprootAt?.(x,z,r,f,dx,dz,map);
+    }
     // the simulation is asked about the player's own spot from the first step (not the map's corner)
     engine.sim.jumpTo(player.x, player.z); engine.sim.probeHold = 0;
     // Draw a few frames behind the loading screen, so that anything the graphics driver still wants to prepare

@@ -116,7 +116,7 @@ function carrySource(fused){return /* wgsl */`
   let capture=hasBall && distance2<hold.x*hold.x && (hold.z!=2. || bound);
   if(!vortex && !capture){return;}
   let tp=timeAt(q);
-  if(tp.y>.3 || tp.x<=0. || (U.extra[0].w>0. && distance(q,U.extra[0].xy)<U.extra[0].z)){return;}
+  if(tp.y>.3 || tp.x<=0. || (U.extra[0].w>0. && length(vec3f(U.extra[0].x,U.extra[1].y,U.extra[0].y)-pt.pos)<U.extra[1].x*1.3+.4)){return;}
   let tick=min(.1,dt*tp.x);
   let kind=i32(pt.kind);let own=fract(pt.kind);
   ${surge?'let dune=kind==1 && own>=.85 && own<.9;':''}

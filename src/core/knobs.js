@@ -66,13 +66,13 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
     governor.settle();
   };
   const particles=governor.addKnob({ name: 'particles', kind: 'work', levels: 3, level: 0, loss: [3, 6], gain: 0.3,
-    apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; },
+    apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; engine.sim.powderDrawScale = [1, .65, .38][l] ?? 1; },
     context: responsive ? (ctx,k)=>{
       // The probe measures actual screen coverage. Testing a quarter
       // pool over empty air can mistake an unrelated hitch for its cost.
       // lateRecent is a fading count per 90 frames, not a fraction.
       const comfortable=poolFit ? governor.utilLong<1 && governor.lateRecent<3 :
-        governor.utilLong<.94 && governor.lateRecent<.03;
+        governor.utilLong<.94 && governor.lateRecent<3;
       if(engine.sim.seeThrough<.025 || comfortable)
         k.uselessUntil=Math.max(k.uselessUntil,governor.frame+2);
     } : null });

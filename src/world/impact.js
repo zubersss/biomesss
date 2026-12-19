@@ -3,7 +3,7 @@
 // The existing ground-state stage layers sand, ice and compression over this.
 import { Strata } from './strata.js';
 const SIDE=16, N=SIDE*SIDE;
-const blockKey=(x,z)=>z*65536+x;
+const blockKey=(x,z)=>(z+32768)*65536+(x+32768);
 const clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x));
 
 export class ImpactTerrain {
@@ -39,6 +39,41 @@ export class ImpactTerrain {
       m.ground,{offset:4*(j*m.n+i),bytesPerRow:4*m.n},[w,h,1]);
     this.sim.groundChanged?.(i,j,w,h);
     this.collision?.invalidate(i,j,w,h);
+    this.scarCoarse(i,j,w,h);
+  }
+  // Propagate excavated ground scars into map.world.coarse (and GPU worldTex if attached)
+  // so major craters, trenches and breached dam walls remain visible from 300 m+ aloft.
+  scarCoarse(i,j,w,h){
+    const W=this.map.world,cw=W?.coarse;
+    if(!cw?.data||!cw.n||!(W.size>0))return;
+    const m=this.map,cn=cw.n,cW=W.size/cn,x0=W.x0||0,z0=W.z0||0;
+    const ci0=clamp(Math.floor((x0+i*m.cell)/cW),0,cn-1);
+    const cj0=clamp(Math.floor((z0+j*m.cell)/cW),0,cn-1);
+    const ci1=clamp(Math.floor((x0+(i+w)*m.cell)/cW),0,cn-1);
+    const cj1=clamp(Math.floor((z0+(j+h)*m.cell)/cW),0,cn-1);
+    const f=cw.f||(cw.f=new Float32Array(cw.data.buffer));
+    let any=false;
+    for(let cj=cj0;cj<=cj1;cj++)for(let ci=ci0;ci<=ci1;ci++){
+      const gx0=clamp(Math.floor((ci*cW-x0)/m.cell),0,m.n-1);
+      const gz0=clamp(Math.floor((cj*cW-z0)/m.cell),0,m.n-1);
+      const gx1=clamp(Math.ceil(((ci+1)*cW-x0)/m.cell),gx0+1,m.n);
+      const gz1=clamp(Math.ceil(((cj+1)*cW-z0)/m.cell),gz0+1,m.n);
+      const ly=m.layers,ice=m.ice;
+      let nh=Infinity;
+      for(let gz=gz0;gz<gz1;gz++)for(let gx=gx0;gx<gx1;gx++){
+        const idx=gz*m.n+gx;
+        const h0=m.ground[idx]+(ly?ly[idx*4]+ly[idx*4+1]:0)+(ice?ice[idx]:0);
+        if(h0<nh)nh=h0;
+      }
+      if(!Number.isFinite(nh))continue;
+      const k=(cj*cn+ci)*4;
+      if(Math.abs(f[k]-nh)>.15){f[k]=nh;any=true;}
+    }
+    if(any&&this.worldTex&&this.sim?.device?.queue){
+      const cwW=ci1-ci0+1,cwH=cj1-cj0+1;
+      this.sim.device.queue.writeTexture({texture:this.worldTex,origin:[ci0,cj0,0]},
+        cw.data,{offset:16*(cj0*cn+ci0),bytesPerRow:16*cn},[cwW,cwH,1]);
+    }
   }
   // Alpha on the existing flora texture was unused. Only upload it where
   // an impact exposed fresh earth, keeping the biome and damp channels.
@@ -180,7 +215,7 @@ export class ImpactTerrain {
     }
   }
   update(pw,dt){
-    if(!this.blocks.size)return;
+    if(!this.blocks.size&&!this.strata.cells.size)return;
     for(let i=0;i<96;i+=12){
       if(pw.b[i+6]<=0)continue;
       if((pw.b[i+3]===16&&pw.b[i+7]===2)||(pw.b[i+3]===9&&pw.b[i+7]===4)){

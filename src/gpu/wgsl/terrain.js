@@ -15,7 +15,6 @@ ${FRAME}
 @group(1) @binding(4) var tX : texture_2d<f32>;        // char, canopy, glass, embers
 @group(1) @binding(5) var sLin : sampler;
 @group(1) @binding(6) var tK : texture_2d<f32>;        // sky map: rain, sunlight reaching the ground, cloud, smoke
-@group(1) @binding(7) var tC : texture_3d<f32>;        // the air box: vapour, cloud, smoke, sunlight
 @group(1) @binding(8) var tFi : texture_2d<f32>;       // the fine window: trodden, ripple height, ripple speed, brushed
 @group(1) @binding(9) var sRep : sampler;
 @group(1) @binding(16) var tE : texture_2d<f32>;       // marks: cracked 0..1, pressed down (m), flattened 0..1
@@ -179,7 +178,7 @@ fn timeSky(col : vec3f) -> vec3f {
 // footprint follows the pixel angle so distant pinpricks don't blink.
 ${twilight?`
 fn nightSky(rd:vec3f)->vec3f {
-  ${lantern?`let zone=localSkyAt(F.cam.xz);
+  ${lantern?`let zone=localSkyAt(F.cam.xz)*smoothstep(-0.05,0.45,rd.y)*0.72;
   let amount=mix(F.sunDir.w,select(1.,0.,zone>0.),abs(zone));
   if(amount<=0. && zone==0.){return skyColor(rd);}`:`
   let amount=F.sunDir.w;
@@ -291,7 +290,7 @@ fn nightSky(rd:vec3f)->vec3f {
   // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
   ${edgeLight ? 'cl=billows(cl,dir);' : ''}
   cl=cloudTone(cl,dir.y);
-  ${lantern?`let k=localSkyAt(F.cam.xz);
+  ${lantern?`let k=localSkyAt(F.cam.xz)*smoothstep(-0.05,0.45,dir.y)*0.72;
   if(k!=0.){cl=vec4f(localLit(cl.rgb,vec3f(.52,.57,.66)*(1.-cl.a),k,.75),cl.a);}`:''}
   ${nightAir?`// The lunar disc is occulted by the same column that
   // scatters its halo. Thin veils glow, dense banks absorb the light.

@@ -1,4 +1,4 @@
-import {phaseOn,dawn,flightTrails} from './mobile.js';
+import {phaseOn,dawn,flightTrails,sandboxV2} from './mobile.js';
 export const weatherOn=phaseOn(4,'fx');
 const q=new URLSearchParams(typeof location==='undefined'?'':location.search);
 export const tempest=weatherOn && (q.get('tempest')==='1'||(dawn&&q.get('tempest')!=='0')) && q.get('aaa')!=='0';
@@ -27,8 +27,10 @@ export class WeatherBudget{
     if(seconds<=0||seconds>.2)return;
     const paced=target>1/45 && seconds<target*1.22;
     const cost=paced?(work||1/60):Math.max(seconds,work);
+    const high=target>1/45 ? Math.min(target*.76, .0255) : 1/45;
+    const low=target>1/45 ? high*.82 : 1/52;
     this.average+=(Math.min(.10,cost)-this.average)*.14;
-    if(this.average>1/45){
+    if(this.average>high){
       this.stable=0;
       if((this.busy+=seconds)>.38){
         this.scale=Math.max(.25,this.scale-.25);
@@ -36,7 +38,7 @@ export class WeatherBudget{
       }
     }else{
       this.busy=0;
-      if(this.average<1/52 && (this.stable+=seconds)>2){
+      if(this.average<low && (this.stable+=seconds)>2){
         this.scale=Math.min(1,this.scale+.125);
         this.stable=0;
       }
@@ -48,7 +50,8 @@ export class WeatherBudget{
     const rate=Math.max(rain||0,s.world.rain||0);
     const wet=rainDemo?1:tempest?rainStrength(rate):Math.max(0,Math.min(1,rate));
     const fly=flightTrails && p.flying?Math.min(1,Math.max(0,(p.airSpeed-5)/27)):0;
-    const motes=Math.round((p.onGround?48:0)*(1-wet)*this.scale);
+    // Replace blind camera-box pollen motes with true environment-sourced 1M particles in sandboxV2.
+    const motes=sandboxV2 ? 0 : Math.round((p.onGround?48:0)*(1-wet)*this.scale);
     const streaks=Math.ceil(14*fly*this.scale);
     u[417]=motes;u[418]=streaks;u[419]=cold?-wet:wet;
     u[422]=fly;u[423]=Math.atan2(p.vy||0,Math.hypot(p.vx||0,p.vz||0));

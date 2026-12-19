@@ -1,7 +1,7 @@
 // The engine: owns every GPU resource, steps the simulation and draws the picture.
 // Resources are created during load. Only a surface resize replaces the picture targets.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
-import { powderDraw } from './wgsl/powder.js';
+import { powderDraw, POWDER_DRAW_BINDING } from './wgsl/powder.js';
 import { RESIDENT, drawPowder } from './powder-clock.js';
 import { PARTICLE_STRUCT as GRAIN_STRUCT } from './wgsl/sim.js';
 import { particleDriverError, grainPipeline } from './particle-pipeline.js';
@@ -12,14 +12,14 @@ import { Sim } from './sim.js';
 import { timeShown } from '../game/powers.js';
 import { bendParams, bendAtPoint, bendMost } from '../game/bendwarp.js';
 import { STORM_SLOTS, STORM_FLOATS } from './wgsl/sim.js';
-import { FRAME_FLOATS, GRAIN_FRAME, CLOUD_DIP } from './wgsl/common.js';
+import { FRAME_FLOATS, GRAIN_FRAME, DYN_FRAME, CLOUD_DIP } from './wgsl/common.js';
 import { WeatherBudget,weatherOn,windProfile } from '../core/weather.js';
 import { WindWake, STRIDE as WAKE_STRIDE } from '../core/wake.js';
 import { MoteField, MOTE_FLOATS } from '../core/motes.js';
 import { motes } from '../core/mobile.js';
 import { squallWeight } from '../core/valley.js';
 import { ScatterBudget } from '../core/scatter.js';
-import { scatter, lightPower, castShadow, grains, lantern, sward, dense, swarm, skyRelief, grainWork, meadowTone } from '../core/mobile.js';
+import { scatter, lightPower, castShadow, grains, lantern, sward, dense, swarm, skyRelief, grainWork, meadowTone, sandboxV2 } from '../core/mobile.js';
 import { tuftView } from './tufts.js';
 import { grainBuffer, CARD_COMMAND } from './wgsl/grain-draw.js';
 import { writeCaster } from './lamp-shadow.js';
@@ -297,7 +297,7 @@ export class Engine {
     this.sFol = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
     const terrEntries = [
       L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v', 'unfilterable-float'), L.tex(2, 'f'),
-      L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'vf'),
+      L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'vf'),
       L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'vf'), L.samp(14, 'vf'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f'), L.tex(19, 'f'), L.tex(20, 'vf', 'uint'), L.buf(21, 'f', true), L.ubo(22, 'v'),
       L.buf(23, 'v', true), L.buf(24, 'f', true), L.buf(25, 'f', true),
       ...(usePbrTex ? [L.tex(26, 'f', 'float', '2d-array'), L.tex(27, 'f', 'float', '2d-array')] : [])];
@@ -312,7 +312,7 @@ export class Engine {
     this.bgTerrain = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(device, `terrain fields ${k}.${c}`, this.lTerrain,
       [this.sim.viewAt('H', c, k), this.sim.viewAt('D', c, k), this.sim.viewAt('L', c, k), this.sim.viewAt('S', c, k), this.sim.viewAt('X', c, k), this.sLin,
-        this.sim.viewAt('K', c, k), this.sim.viewAt('C', c, k), this.sim.viewAt('Fi', c, k), this.sRep, this.sim.viewAt('V', c, k),
+        this.sim.viewAt('K', c, k), this.sim.viewAt('Fi', c, k), this.sRep, this.sim.viewAt('V', c, k),
         this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k), this.sim.viewAt('B', c, k), this.sim.tKind.view, this.sim.viewAt('Gr', c, k), this.worldTex.view, { buffer: this.farLight.buf }, this.lodCutBuf,
         this.aaa.giBuf, this.aaa.pbrBuf, this.aaa.waterBuf,
         ...(usePbrTex ? [this.aaa.pbrAlbTex.view, this.aaa.pbrNrmTex.view] : [])]));
@@ -461,8 +461,10 @@ export class Engine {
     this.partCards = device.createBuffer({ label: 'particle cards', size: this.sim.maxParticles * PART_CARD_BYTES, usage: GPUBufferUsage.STORAGE });
     this.grainIds = grains ? grainBuffer(device,dense ? this.sim.maxParticles : 0) : null;
     const grainBinding=grains ? [this.grainIds] : [];
-    this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true), L.tex(1, 'f', 'float', '2d-array'), L.samp(2, 'f'), L.buf(3, 'v', true), ...(grains ? [L.buf(4,'v',true)] : []), ...(swarm ? [L.tex(5,'f','float','2d-array')] : [])]);
-    this.bgParts = bindGroup(device, 'particles draw', this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards,...grainBinding,...(swarm?[tuftView(device)]:[])]);
+    this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true), L.tex(1, 'f', 'float', '2d-array'), L.samp(2, 'f'), L.buf(3, 'v', true), ...(grains ? [L.buf(4,'v',true)] : []), ...(swarm ? [L.tex(5,'f','float','2d-array')] : []), ...(this.sim.powderDrawBuf ? [L.buf(POWDER_DRAW_BINDING,'v',true)] : [])]);
+    const tuft = swarm ? tuftView(device) : null;
+    this.tuftTex = tuft?.texture || null;
+    this.bgParts = bindGroup(device, 'particles draw', this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards,...grainBinding,...(tuft?[tuft]:[]),...(this.sim.powderDrawBuf?[this.sim.powderDrawBuf]:[])]);
     const particleDraw = {
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } };
@@ -474,6 +476,13 @@ export class Engine {
         this.pPowder=points.pipeline;
         this.trimGrains=grainWork && points.optimized;
         this.grainFlow=this.sim.grainFlow && points.optimized;
+        // Keep compute and render shaders locked on grainFlow bit-packing.
+        if(this.sim.grainFlow && !this.grainFlow){
+          this.sim.grainFlow=false;
+          if(this.sim.powderFallbackCompile){
+            try{ this.sim.powderPipeline=await this.sim.powderFallbackCompile(); }catch(_){}
+          }
+        }
       }
       catch(error){
         if(!particleDriverError(error))throw error;
@@ -776,10 +785,11 @@ export class Engine {
     if(lightPower && scene.light?.power>0 && this.parts.lamp!==false){
       scene.light.write(u,this.frameUBO.u32,this.weatherCount);
       this.weatherCount+=10;
-    }else if(lightPower && scene.arcana?.count && this.parts.lamp!==false){
+    }else if(lightPower && (scene.arcana?.count || scene.arcana?.flash?.life>0 || scene.arcana?.burst?.life>0) && this.parts.lamp!==false){
       const spill=scene.arcana.spill(this.sim.map);
       if(spill)spill.write(u,this.frameUBO.u32,this.weatherCount);
     }
+    if(sandboxV2)this._packDynLights(u,scene);
     u.set(bp, 424);                 // (the bend: see above)
     u.set(cam.viewProj, 460);       // (picVP: the clouds' picture is read through the main eye)
     if (skyFit && phonePace) fitSky(this,w,h,this.skyBudget?.update(scene));
@@ -791,7 +801,8 @@ export class Engine {
     this._skyUniforms(u, scene, hwv, hhv, cwv, chv);
 
     const p = this.postUBO.data;
-    p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch; p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene.fx ? scene.fx.flash : 0)); p[5] = scene.hurt || 0;
+    const nightLift = sandboxV2 ? 1 + 0.24 * ss(0.45, 1.0, sky.twilight || 0) : 1;
+    p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch; p[4] = (sky.exposure || 0.72) * nightLift * (1 + 0.9 * (scene.fx ? scene.fx.flash : 0)); p[5] = scene.hurt || 0;
     this.sharpen ??= (q => q === null ? 0.07 : +q || 0)(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sharpen') : null);
     // Use the existing contrast-limited filter only on reduced pictures.
     const sharpMix = phonePace ? ss(1, .86, RES_STEPS[this.resLevel]) :
@@ -941,10 +952,10 @@ export class Engine {
       else mp.draw(4,visiblePool);
       c.draws++; c.tris += (dense ? this.sim.drawnCards : visiblePool) * 2;
       if (grains) { mp.drawIndirect(this.grainIds,0); c.draws++; c.tris+=2*this.sim.census[0]; }
-      if(this.pPowder && (RESIDENT || this.sim.powderTime>0)){
+      if(this.pPowder && (this.sim.powderDrawBuf || RESIDENT || this.sim.powderTime>0)){
         mp.setPipeline(this.pPowder);
-        drawPowder(mp,this.sim);
-        c.draws++;
+        drawPowder(mp,this.sim,this.sim.powderDrawBuf);
+        c.draws += this.sim.powderDrawBuf ? 4 : 1;
       }
     }
     if (this.weatherCount) {
@@ -1042,19 +1053,88 @@ export class Engine {
   // picture unhidden (skyColor in common.js: 34 x the sun's colour at its middle); post[20..22] the glare's colour,
   // post[23] the screen's width over its height; post[24] the reach of the nine reads over the disc, in picture texels
   // (half the disc's radius, 1.09 degrees). No allocation.
+  // Pack up to 8 colored dynamic world lights into Frame UBO [DYN_FRAME .. DYN_FRAME + 63]
+  // (0 extra texture slots; zero heap allocation).
+  _packDynLights(u, scene) {
+    let n = 0;
+    const add = (x, y, z, radius, r, g, b, power) => {
+      if (n >= 8 || !(radius > 0.5) || !(power > 0.02)) return;
+      const po = DYN_FRAME + n * 4, co = DYN_FRAME + 32 + n * 4;
+      u[po] = x; u[po + 1] = y; u[po + 2] = z; u[po + 3] = 1 / radius;
+      u[co] = r; u[co + 1] = g; u[co + 2] = b; u[co + 3] = power;
+      n++;
+    };
+    const ar = scene.arcana;
+    if (ar) {
+      const b = ar.burst;
+      if (b && b.life > 0) {
+        const k = b.life / 0.68, pw = 6.5 * b.power * k * k;
+        if (b.sky || b.wet) add(b.x, b.y + 1.5, b.z, Math.max(14, b.r * 2.8), 0.45, 0.78, 1.35, pw);
+        else add(b.x, b.y + 1.8, b.z, Math.max(16, b.r * 3.0), 1.35, 0.68, 0.22, pw);
+      }
+      const fl = ar.flash;
+      if (fl && fl.life > 0) {
+        const k = fl.life / 0.38;
+        add(fl.x, fl.y + 1.0, fl.z, Math.max(10, fl.r * 1.4), 1.25, 0.85, 0.45, fl.power * k * k * 1.4);
+      }
+      for (let i = 0; i < Math.min(ar.count || 0, 24) && n < 5; i++) {
+        const e = ar.effects[i];
+        if (!e || e.alpha < 0.08) continue;
+        // STAR=1, WALL=7, BEAM=2, BOLT=3, DOME=5, RUPTURE=10, FORK=11
+        if (e.type === 1) add(e.x, e.y, e.z, 16 + e.r * 5.5, 1.35, 0.78, 0.25, 1.8 + e.r * 0.9);
+        else if (e.type === 7) add(e.x, e.y + 1.8, e.z, 14 + e.r * 1.6, 1.30, 0.48, 0.14, 2.2 * e.alpha);
+        else if (e.type === 3 || e.type === 11) add(e.x + (e.dx || 0) * 0.5, e.y + (e.dy || 0) * 0.5, e.z + (e.dz || 0) * 0.5, 22, 0.45, 0.80, 1.45, 2.6 * e.alpha);
+        else if (e.type === 2) add(e.x + (e.dx || 0) * 0.85, e.y + (e.dy || 0) * 0.85, e.z + (e.dz || 0) * 0.85, 16, 1.35, 0.24, 0.20, 2.2 * e.alpha);
+        else if (e.type === 10) add(e.x, e.y + 1.0, e.z, Math.max(10, e.r * 4.5), 0.52, 0.65, 1.35, 1.5 * e.alpha);
+      }
+    }
+    const br = scene.world?.brushes;
+    if (br) {
+      for (let i = 0; i < 8 && n < 7; i++) {
+        const k = i * 12, kind = br[k + 3], s = br[k + 6];
+        if (s <= 0) continue;
+        const x = br[k], z = br[k + 1], r = br[k + 2], mode = br[k + 7], y = br[k + 10];
+        if (kind === 2 && mode < 2.5) {
+          // Fireballs (mode=2), active fire bursts & held flame
+          const isBall = Math.abs(mode - 2) < 0.3;
+          const rad = isBall ? Math.max(12, r * 6.5) : Math.max(10, Math.min(48, r * 2.2));
+          const pw = isBall ? 2.4 : Math.min(3.2, 0.6 + s / 2200);
+          add(x, y + (isBall ? 0.5 : 1.6), z, rad, 1.35, 0.56, 0.14, pw);
+        } else if (kind === 6) {
+          add(x, y + 2.0, z, Math.max(18, r * 4.5), 0.62, 0.84, 1.45, Math.min(4.0, 1.5 + s * 2.0));
+        }
+      }
+    }
+    const fx = scene.fx;
+    if (fx?.portals && fx.portals[3] > 0.2 && n < 8) {
+      add(fx.portals[0], fx.portals[1] + 2.2, fx.portals[2], Math.max(12, fx.portals[3] * 5.2), 0.56, 0.44, 1.35, 1.45);
+      if (fx.portals[7] > 0.2 && n < 8) {
+        add(fx.portals[4], fx.portals[5] + 2.2, fx.portals[6], Math.max(12, fx.portals[7] * 5.2), 0.48, 0.72, 1.35, 1.45);
+      }
+    }
+    if (fx?.orb && fx.orb[3] > 0.05 && n < 8) {
+      add(fx.orb[0], fx.orb[1], fx.orb[2], 18, 0.55, 0.68, 1.45, 2.2 * fx.orb[3]);
+    }
+    for (let i = n; i < 8; i++) {
+      u[DYN_FRAME + i * 4 + 3] = 0;
+      u[DYN_FRAME + 32 + i * 4 + 3] = 0;
+    }
+  }
+
   _sunGlare(sky, cam, w, h, p) {
     const M = cam.viewProj, d = sky.sunDir, sc = sky.sunColor;
     const cx = M[0] * d[0] + M[4] * d[1] + M[8] * d[2], cy = M[1] * d[0] + M[5] * d[1] + M[9] * d[2], cw = M[3] * d[0] + M[7] * d[1] + M[11] * d[2];
     p[16] = 0; p[17] = 0; p[18] = 0; p[19] = 0;
+    const dayGlare = 1 - 0.84 * ss(0.62, 0.92, sky.twilight || 0);
     if (cw > 1e-4 && d[1] > -0.02) {
       const u = cx / cw * 0.5 + 0.5, v = 0.5 - cy / cw * 0.5, m = 0.04, a = h / w;
       const inside = Math.min(u / (m * a), (1 - u) / (m * a), v / m, (1 - v) / m);
       if (inside > 0) {
-        p[16] = u; p[17] = v; p[18] = Math.min(1, inside) * Math.min(1, (d[1] + 0.02) / 0.06);
+        p[16] = u; p[17] = v; p[18] = Math.min(1, inside) * Math.min(1, (d[1] + 0.02) / 0.06) * dayGlare;
         p[19] = 34 * (0.2126 * sc[0] + 0.7152 * sc[1] + 0.0722 * sc[2]);
       }
     }
-    const k = 0.6 * (sc[3] || 1);
+    const k = 0.6 * (sc[3] || 1) * dayGlare;
     p[20] = sc[0] * k; p[21] = sc[1] * k; p[22] = sc[2] * k; p[23] = w / Math.max(h, 1);
     p[24] = Math.max(1, 0.55 * 0.019 * h / (2 * Math.tan(cam.fov * (cam.fovScale || 1) / 2)));
   }
@@ -1079,7 +1159,8 @@ export class Engine {
       if (cw > 1e-4 && d[1] >= -0.02) {
         const u = cx / cw * 0.5 + 0.5, v = 0.5 - cy / cw * 0.5, a = w / Math.max(h, 1);
         const off = Math.max(0, -u * a, (u - 1) * a, -v, v - 1);          // (how far off the screen, in screen heights)
-        k = 0.5 * (1 - ss(0.33, 0.9, off)) * Math.min(1, (d[1] + 0.02) / 0.08);
+        const dayShaft = 1 - ss(0.62, 0.88, sky.twilight || 0);
+        k = 0.5 * (1 - ss(0.33, 0.9, off)) * Math.min(1, (d[1] + 0.02) / 0.08) * dayShaft;
         if (k > 0.002) { this.shaftUBO.data[16] = u; this.shaftUBO.data[17] = v; } else k = 0;
       }
     }
@@ -1100,7 +1181,7 @@ export class Engine {
       b[0] = ew; b[1] = eh; b[2] = 1 / ew; b[3] = 1 / eh;
       b[4] = sw / this.shaftW; b[5] = sh / this.shaftH; b[6] = (sw - 0.5) / this.shaftW; b[7] = (sh - 0.5) / this.shaftH;
       this.device.queue.writeBuffer(this.blurUBO, 0, b);
-      p[28] = ew / this.glowW; p[29] = eh / this.glowH; p[30] = 0.12;
+      p[28] = ew / this.glowW; p[29] = eh / this.glowH; p[30] = sandboxV2 ? 0.16 : 0.12;
     }
   }
 
@@ -1220,7 +1301,12 @@ export class Engine {
     // steps through the far sky (by the same knob), how solid a cloud stays round the eye (CLOUD_NEAR), the floor of the
     // band the far sky's clouds stand in (its top is r[51]), whether any bolt is in flight
     r[36] = this.cloudFarTest || FAR_STEPS[this.cloudQuality] || FAR_STEPS[0]; r[37] = this.cloudNear; r[38] = this.cloudBandFar ? this.cloudBandFar[0] : this.cloudBand[0];
-    let bolt = 0; for (let i = 0; i < 4; i++) { const w = u[264 + i * 4 + 3]; if (w > 0 && w < 1) bolt = 1; }
+    let bolt = 0;
+    for (let i = 0; i < 4; i++) {
+      const w1 = u[264 + i * 4 + 3], w2 = u[476 + i * 4 + 3];
+      if ((w1 > 0 && w1 < 1) || (w2 > 0 && w2 < 1)) bolt = 1;
+    }
+    if (sandboxV2 && !bolt && u[DYN_FRAME + 3] > 0 && u[DYN_FRAME + 35] > 1.8) bolt = 1;
     r[39] = bolt;
     // the drift for each noise (the fine noise; the altocumulus' weather and shape; the cirrus' weather, and along and
     // across the wind for its streaks)

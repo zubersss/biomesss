@@ -2,7 +2,8 @@
 // Both are batched into the existing HDR pass. No scene copies or post FX.
 import { layout, bindGroup, renderPipeline, uniformBuffer, texture2D, USE, L } from './util.js';
 import { seals, QUADS } from './wgsl/arcana.js';
-import { FRAME } from './wgsl/common.js';
+import { FRAME, SKY } from './wgsl/common.js';
+import { lantern } from '../core/mobile.js';
 import { MAX_STONES } from '../game/keep.js';
 import { CHIP_TRIANGLES, CHIP_VERTICES } from '../game/quarry.js';
 // One effect record per cast, one scalar per sub-quad. All effects and
@@ -20,7 +21,7 @@ fn quadCorner(k:u32)->vec2f{
   return vec2f(select(-1.,1.,k==1u||k==4u||k==5u),select(-1.,1.,k==2u||k==3u||k==5u));
 }
 `;
-const BLOCK=COMMON+/*wgsl*/`
+const BLOCK=COMMON+SKY+/*wgsl*/`
 struct Out { @builtin(position) p:vec4f, @location(0) normal:vec3f,
   @location(1) uv:vec2f, @location(2) ink:vec3f, @location(3) world:vec3f }
 fn turn(v:vec3f,q:vec4f)->vec3f{
@@ -128,17 +129,24 @@ fn roofCorner(i:u32,root:vec4f,top:vec4f,base:vec4f)->vec3f{
     stone=mix(inside,top,smoothstep(.51,.79,layer))*(.80+.38*seed);
   }
   let key=clamp(dot(o.normal,F.sunDir.xyz),0.,1.);
-  let sky=vec3f(.115)+F.skyTop.rgb*(.48+.26*o.normal.y);
-  let light=sky+F.sunColor.rgb*(.86*F.sunColor.a*key)+lampFill(o.world);
+  let sky=vec3f(.085)+F.skyTop.rgb*(.46+.28*o.normal.y)+F.skyHorizon.rgb*.14;
+  let clSh=cloudShadowQuick(o.world);
+  let light=sky+F.sunColor.rgb*(.86*F.sunColor.a*key*clSh);
   let seam=select(0.,1.,iron&&abs(o.uv.y)<.075);
-  let col=stone*light*(.68+.34*smoothstep(.0,.088,rim)+.08*grain);
+  var col=stone*light*(.68+.34*smoothstep(.0,.088,rim)+.08*grain);
+  ${lantern?'col=localLit(col,stone,localSkyAt(o.world.xz),o.normal.y);':''}
+  col+=sunLamp(o.world,o.normal,stone,false);
   let fracture=1.-smoothstep(.004,.17,rim);
   if(o.ink.y<0.){
     let glitter=smoothstep(.58,.96,grain)*(.55+.45*cos(o.world.y*6.-F.cam.w*2.3));
     let frost=vec3f(.26,.66,.95)*(.11+.23*fracture+.19*glitter);
-    return vec4f(mix(col,col*vec3f(.59,.89,1.1)+frost,-o.ink.y),1.);
+    col=mix(col,col*vec3f(.59,.89,1.1)+frost,-o.ink.y);
+  }else{
+    col+=vec3f(1.,.42,.068)*(.58*seam+o.ink.y*(.13+2.1*fracture));
   }
-  return vec4f(col+vec3f(1.,.42,.068)*(.58*seam+o.ink.y*(.13+2.1*fracture)),1.);
+  let toEye=F.cam.xyz-o.world; let dist=max(length(toEye),.001);
+  skyShadeDone=true;
+  return vec4f(airBetween(col,o.world,toEye/dist,dist),1.);
 }
 `;
 // One compact tile supplies three moving scales of convection for the sun,

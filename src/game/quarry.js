@@ -73,8 +73,9 @@ export class Quarry {
     this.mode=this.sweeps=0;this.bed=this.cut=-1;this.probe=0;
     this.shot=this.ball=this.target=this.wall=null;
   }
-  // Reserve room for a blade to split an intact tower. Reuse sleepers
-  // before dropping a new chip, never a flying, held or load-bearing body.
+  // Reserve room for a blade to split an intact tower. Reuse sleepers first,
+  // then fall back to oldest non-bound/non-held/non-flying rock chips so heavy
+  // destruction never stalls even while a Keep is standing.
   slot(k){
     const limit=k.blocks.length-(k.bound?14:0);
     if(k.n<limit)return k.blocks[k.n++];
@@ -82,6 +83,39 @@ export class Quarry {
       const b=k.blocks[(this.serial+i)%k.n];
       if(b.state===ASLEEP)return b;
     }
+    for(let i=0;i<k.n;i++){
+      const b=k.blocks[(this.serial+i)%k.n];
+      if(b.state===FREE&&b.rock&&!b.held&&!b.flight&&!b.fresh)return b;
+    }
+  }
+  // Translucent buoyant ice shards when frozen lakes, glaciers or iced walls shatter.
+  blastIce(k,m,x,y,z,r,force,init,orient){
+    if(!(r>0&&force>0&&Number.isFinite(x+y+z+r+force)))return 0;
+    const power=Math.min(1.5,force),reach=Math.min(22,r);
+    const n=clamp(Math.ceil(5+3.5*Math.sqrt(reach)*power),5,18);
+    let made=0;
+    for(let i=0;i<n;i++){
+      const b=this.slot(k);if(!b)break;
+      const a=this.serial++*2.39996323,s=Math.sin(a),c=Math.cos(a);
+      const f=.62*Math.sqrt((i+.2)/n);
+      const px=x+f*reach*s,pz=z+f*reach*c;
+      const size=clamp(reach*(.16-.10*f)*(.45+.75*(1-(i*.618034%1))),.22,1.9);
+      b.w=size;b.d=size*(.74+.26*Math.cos(a*1.9));b.h=clamp(size*.26,.11,.55);
+      b.yaw=a;b.row=0;b.tint=Math.fround(4.5+.32*Math.cos(a*3.7));
+      b.x=px;b.z=pz;b.y=y+.15;
+      init(b);b.state=FREE;b.radius=.42*Math.cbrt(b.w*b.h*b.d);
+      shape(b);b.rock=true;b.fresh=true;b.ice=1;
+      b.delay=i===0?0:f*.12;
+      orient(b,s,c,.25*Math.cos(a*2.3));
+      const speed=(3.0+8.5*power)*(.85+.25*Math.sin(3.1*a))/(.8+b.radius*.38);
+      b.vx=s*speed*(.45+f);b.vz=c*speed*(.45+f);
+      b.vy=Math.min(9.5,speed*(.68-.3*f)+power*.7);
+      b.spin=(2.2+2.4*Math.cos(2.4*a))/(.65+b.radius);
+      made++;
+    }
+    if(made&&(!k.bound||made===k.n)){k.x=x;k.y=y;k.z=z;if(!k.age)k.age=1;}
+    k.moving+=made;
+    return made;
   }
   // Fit the intact upper face to a tangent of the pre-impact surface.
   blast(k,m,x,y,z,r,force,init,orient){
@@ -116,13 +150,14 @@ export class Quarry {
       b.pitch=Math.atan2(slope,2*size);orient(b,b.ux,b.uz,b.pitch);
       const inset=.5*b.h*Math.sin(b.pitch);
       b.x=px-inset*b.ux;b.z=pz-inset*b.uz;b.y=top-.5*b.h*Math.cos(b.pitch);
+      b.ox=b.x;b.oy=b.y;b.oz=b.z;
       const speed=(2.6+7.7*power)*(.90+.17*Math.sin(3.57*a))/(.86+.43*b.radius);
       b.vx=s*speed*(.36+f);b.vz=c*speed*(.36+f);
       b.vy=Math.min(8.4,speed*(.74-.42*f)+power*.56);
       b.spin=(1.6+1.9*Math.cos(2.84*a))/(.75+b.radius);
       made++;
     }
-    if(made===k.n&&made){k.x=x;k.y=y;k.z=z;k.age=1;}
+    if(made&&(!k.bound||made===k.n)){k.x=x;k.y=y;k.z=z;if(!k.age)k.age=1;}
     k.moving+=made;
     return made;
   }
@@ -231,7 +266,15 @@ export class Quarry {
       }else if(kind===2||kind===6){
         if(kind===2&&mode===3){b.heat=0;continue;}
         const heat=Math.min(1.9,kind===6?5*s:s/360)*k;
-        b.ice=Math.max(0,b.ice-heat*3);
+        // Thermal shock: blasting frozen stone/ice with sudden fire or lightning
+        // triggers a violent brittle fracture burst!
+        if(b.ice>.25&&heat>.05){
+          const shock=Math.min(14,(4+7*b.ice)*air);
+          b.vx+=(b.gx||.5)*shock;b.vz+=(b.gz||-.5)*shock;b.vy+=shock*.65;
+          b.spin+=5*b.gx;b.ice=0;b.glow=Math.max(b.glow,.75);wake=true;
+        }else{
+          b.ice=Math.max(0,b.ice-heat*3);
+        }
         b.heat=Math.min(1,b.heat+heat);
         if(kind===6){
           const blast=k*220*air/Math.max(1,d);
@@ -283,28 +326,32 @@ export class Quarry {
         this.splashX=b.x;this.splashZ=b.z;
       }
     }
-    // Timber displaces enough water to float. Mineral fragments and
-    // masonry slow beneath the surface and come to rest on the bed.
-    const wood=b.tint>=6,drag=1/(1+dt*wet*(wood?7:4));
-    b.vy+=FALL*wet*dt*(wood?1.82:.38);
+    // Timber and ice shards displace enough water to float. Mineral fragments
+    // and masonry slow beneath the surface and come to rest on the bed.
+    const buoyant=b.tint>=6||b.ice>.45,drag=1/(1+dt*wet*(buoyant?7:4));
+    b.vy+=FALL*wet*dt*(buoyant?1.82:.38);
     b.vx*=drag;b.vy*=drag;b.vz*=drag;b.spin*=drag;
-    // Exposed timber follows a small share of the wind at the surface.
+    // Exposed floating timber/ice follows a small share of the wind at the surface.
     // Use the same damping as the water so the terminal drift is stable.
     let drifting=false;
-    if(wood&&wet<1&&pw?.windAt){
+    if(buoyant&&wet<1&&pw?.windAt){
       const air=pw.windAt(b.x,b.z,this.air)||this.air;
-      const exposed=(1-wet)*(1-b.ice),gain=.16*exposed*(1-drag);
+      const exposed=(1-wet)*(b.tint>=6?1-b.ice:.85),gain=.16*exposed*(1-drag);
       b.vx+=clamp(air[0],-22,22)*gain;b.vz+=clamp(air[1],-22,22)*gain;
       drifting=exposed>.15&&air[0]*air[0]+air[1]*air[1]>2.25;
     }
-    b.afloat=wood&&!drifting&&Math.abs(wet-.55)<.08&&Math.abs(b.vy)<.12;
+    b.afloat=buoyant&&!drifting&&Math.abs(wet-.55)<.08&&Math.abs(b.vy)<.12;
     b.heat=Math.max(0,b.heat-4*dt*wet);
     if(wet>.5)b.flight=0;
   }
   // Only sample a tangent on a substantial bed strike. The impulse is
   // normal to the slope, leaving the downhill part of velocity intact.
-  land(b,map,unobstructed){
+  land(b,map,unobstructed,k){
     const rebound=b.depth>.08 ? .05 : b.tint>=4&&b.tint<5 ? .09 : b.tint>=6 ? .15 : .24;
+    if(b.heat>.55&&b.depth<.05&&b.vy<-2.4&&k?.onHotLand){
+      k.onHotLand(b.x,b.z,b.heat);
+      b.heat*=.55;
+    }
     if(unobstructed&&b.vy<-2.6){
       const h=Math.max(.34,b.radius);
       const x=clamp((map.solidAt(b.x-h,b.z)-map.solidAt(b.x+h,b.z))/(2*h),-1.3,1.3);

@@ -18,6 +18,9 @@ function orient(b,ux,uz,angle){
 }
 function init(b){
   b.vx=b.vy=b.vz=b.spin=b.pitch=b.rest=b.glow=0;
+  b.qvx=b.qvy=b.qvz=0;
+  b.ox=b.x;b.oy=b.y;b.oz=b.z;
+  b.pgen=0;b.ps0=NaN;b.ps1=NaN;
   b.held=b.flight=b.ice=b.heat=b.depth=b.delay=0;
   b.sliding=b.afloat=b.rock=b.fresh=false;
   b.state=FIXED;b.ux=1;b.uz=0;b.radius=Math.min(.56,Math.max(.16,.43*Math.min(b.w,b.h+b.d*.22)));
@@ -41,13 +44,36 @@ export class Keep {
     this.reset();
   }
   reset() {
-    this.n=this.bound=this.age=this.moving=this.courses=this.impact=0;
+    this.n=this.bound=this.age=this.moving=this.courses=this.impact=this.queued=0;
     this.quarry?.reset();
     this.cap=0;
     for(const g of this.sections)g.n=0;
   }
   fractureGround(map,x,y,z,r,force=1){
     return this.quarry?.blast(this,map,x,y,z,r,force,init,orient)??0;
+  }
+  fractureIce(map,x,y,z,r,force=1){
+    return this.quarry?.blastIce(this,map,x,y,z,r,force,init,orient)??0;
+  }
+  fenceSplinters(ax,az,bx,bz,y,dirX=0,dirZ=0){
+    if(!this.quarry)return 0;
+    const mx=.5*(ax+bx),mz=.5*(az+bz),yaw=Math.atan2(bz-az,bx-ax);
+    if(!this.n){this.x=mx;this.y=y;this.z=mz;this.age=1;}
+    let made=0;
+    for(let i=0;i<3;i++){
+      const b=this.quarry.slot(this);if(!b)break;
+      const t=(i+.5)/3;
+      b.x=ax+(bx-ax)*t;b.z=az+(bz-az)*t;b.y=y+.45+.2*i;
+      b.yaw=-yaw+(i-1)*.25;b.row=0;
+      b.w=.95+.35*(i%2);b.h=.13;b.d=.14;
+      b.tint=6.5+.24*Math.sin(i*4.3);
+      init(b);b.state=FREE;b.rock=false;b.glow=.12;
+      const a=i*2.1+yaw;
+      b.vx=dirX*4+Math.cos(a)*2.6;b.vz=dirZ*4+Math.sin(a)*2.6;
+      b.vy=2.2+1.4*(i%2);b.spin=3.2*(i-1||1);
+      this.moving++;made++;
+    }
+    return made;
   }
   hitStructure(x,y,z,dx,dy,dz,radius,folk){
     return this.quarry?.hitStructure(this,x,y,z,dx,dy,dz,radius,folk)??1;
@@ -78,7 +104,7 @@ export class Keep {
   shift(dx,dz) {
     if(!this.n)return;
     this.x-=dx;this.z-=dz;
-    for(let i=0;i<this.n;i++){const b=this.blocks[i];b.x-=dx;b.z-=dz;}
+    for(let i=0;i<this.n;i++){const b=this.blocks[i];b.x-=dx;b.z-=dz;if(b.ox!==undefined){b.ox-=dx;b.oz-=dz;}}
     for(const g of this.sections)if(g.n){g.x-=dx;g.z-=dz;}
   }
   // Test the original masonry cylinder, not the surrounding air.
@@ -382,24 +408,72 @@ export class Keep {
     this.next[i]=this.head[cell];this.head[cell]=i;
   }
   _tick(dt,map,loop,pw,folk){
-    this.head.fill(-1);this.moving=0;
+    this.head.fill(-1);this.moving=0;this.queued=0;
     const q=this.quarry;
-    // Calibrated at a 60 Hz solve, converted once per substep.
-    const scale=q?dt*60:1,grip=.69**scale,slip=.94**scale,spinDrag=.62**scale;
     if(q)q.captured=q.flying=q.thermal=0;
     const sw=pw?.sword;
+    let timeBent=false;
+    const pb=pw?.b;
+    if(pb&&pw?.timeAt)for(let j=0;j<96;j+=12)if(pb[j+3]===16&&pb[j+6]>0){timeBent=true;break;}
+    const portalOn=!!(pw?.portalSide&&pw.portals?.[7]>0);
     for(let i=0;i<this.sections.length;i++){
-      const g=this.sections[i];if(g.n)this._fall(g,dt,map,sw);
+      const g=this.sections[i];if(!g.n)continue;
+      let gdt=dt;
+      if(timeBent){const tm=pw.timeAt(g.x,g.z);gdt=dt*clamp(tm.scale,0,12);}
+      if(gdt>1e-4)this._fall(g,gdt,map,sw);
+      else this.moving++;
     }
     const n=this.n;
     for(let j=0;j<n;j++){
       const i=q?(j+q.cursor)%n:j,b=this.blocks[i];
-      if(b.glow>0)b.glow=Math.max(0,b.glow-dt*1.6);
+      let bdt=dt,rw=0;
+      if(timeBent){
+        const tm=pw.timeAt(b.x,b.z);
+        bdt=dt*clamp(tm.scale,0,12);
+        rw=Math.max(tm.rewind||0,tm.back||0);
+      }
+      if(b.glow>0)b.glow=Math.max(0,b.glow-bdt*1.6);
       if(!b.state)continue;
+      // Rewind lifts and guides scattered rubble smoothly back toward its origin.
+      if(rw>.05&&b.ox!==undefined){
+        const k=Math.min(1,dt*rw*3.2);
+        b.x+=(b.ox-b.x)*k;b.y+=(b.oy-b.y)*k;b.z+=(b.oz-b.z)*k;
+        b.vx*=.5;b.vy*=.5;b.vz*=.5;b.spin*=.5;b.pitch*=(1-k);
+        orient(b,b.ux,b.uz,b.pitch);
+        b.state=FREE;b.rest=0;this.moving++;
+        continue;
+      }
+      // Time Stop freezes the block in place while stacking incoming spell impulses
+      // into (qvx, qvy, qvz), unleashing all stored force simultaneously on resume.
+      if(bdt<1e-4){
+        if(b.state===FREE||b.state===ASLEEP){
+          const vx0=b.vx,vy0=b.vy,vz0=b.vz,st0=b.state;
+          if(q&&(q.active||pw?.hole?.on))q.forces(b,pw,dt);
+          else if(!q)this._field(b,dt,pb);
+          const dvx=b.vx-vx0,dvy=b.vy-vy0,dvz=b.vz-vz0;
+          if(dvx*dvx+dvy*dvy+dvz*dvz>1e-6){
+            b.qvx=clamp((b.qvx||0)+dvx,-42,42);
+            b.qvy=clamp((b.qvy||0)+dvy,-26,34);
+            b.qvz=clamp((b.qvz||0)+dvz,-42,42);
+            b.glow=Math.max(b.glow,.55);
+          }
+          b.vx=vx0;b.vy=vy0;b.vz=vz0;b.state=st0;
+        }
+        if(b.qvx||b.qvy||b.qvz)this.queued++;
+        this.moving++;
+        continue;
+      }
+      if(b.qvx||b.qvy||b.qvz){
+        b.vx=clamp(b.vx+b.qvx,-48,48);
+        b.vy=clamp(b.vy+b.qvy,-30,38);
+        b.vz=clamp(b.vz+b.qvz,-48,48);
+        b.qvx=b.qvy=b.qvz=0;
+        b.state=FREE;b.rest=0;b.glow=Math.max(b.glow,.9);
+      }
       // Leave the outer chips at their source until the fracture front
       // reaches them. A direct Gather can take them immediately.
       if(b.delay>0){
-        b.delay=q.mode?0:Math.max(0,b.delay-dt);
+        b.delay=q?.mode?0:Math.max(0,b.delay-bdt);
         if(b.delay>0)continue;
       }
       b.fresh=false;
@@ -407,28 +481,41 @@ export class Keep {
       if(loop.life>0&&Math.abs(b.y-loop.y)<1.1&&(b.x-loop.x)**2+(b.z-loop.z)**2<loop.r*loop.r&&b.vy<=0){
         b.y=loop.top;b.vy=Math.max(-26,b.vy);b.spin+=.4;b.state=FREE;b.rest=0;
       }
-      if(q&&(b.held||b.flight||q.mode))q.carry(b,dt);
+      if(q&&(b.held||b.flight||q.mode))q.carry(b,bdt);
       if(!b.held){
         if(q){
-          if(q.active||b.ice||b.heat||b.glow||pw?.hole?.on)q.forces(b,pw,dt);
+          if(q.active||b.ice||b.heat||b.glow||pw?.hole?.on)q.forces(b,pw,bdt);
           else b.sliding=false;
-        }else this._field(b,dt,pw?.b);
+        }else this._field(b,bdt,pb);
       }
       if(b.state===FREE){
         // Sample the midpoint velocity for free fall, including the
         // sweep. A thrown rock follows the same arc after drive expires.
-        const half=q&&!b.held?dt*FALL*.5:0;
-        if(!b.held)b.vy-=q?half:dt*15;
-        if(b.flight)q.strike(this,b,dt,folk);
+        const half=q&&!b.held?bdt*FALL*.5:0;
+        if(!b.held)b.vy-=q?half:bdt*15;
+        if(b.flight)q.strike(this,b,bdt,folk);
         const oldBottom=b.y-b.ey;
-        b.x+=dt*b.vx;b.y+=dt*b.vy;b.z+=dt*b.vz;
+        b.x+=bdt*b.vx;b.y+=bdt*b.vy;b.z+=bdt*b.vz;
         b.vy-=half;
-        b.pitch+=dt*b.spin;b.yaw+=dt*b.spin*.43;
+        b.pitch+=bdt*b.spin;b.yaw+=bdt*b.spin*.43;
         orient(b,b.ux,b.uz,b.pitch);
         if(b.held)continue;
+        // Space Portals: flying rubble & stones pass seamlessly through linked doorways.
+        if(portalOn){
+          if(b.pgen!==pw.portalGen){b.pgen=pw.portalGen;b.ps0=NaN;b.ps1=NaN;}
+          for(let pk=0;pk<2;pk++){
+            const s1=pw.portalSide(pk,b.x,b.z),s0=pk?b.ps1:b.ps0;
+            if(pk)b.ps1=s1;else b.ps0=s1;
+            if(!pw.portalCross(pk,s0,s1,b.x,b.y,b.z))continue;
+            const tr=pw.portalCarry(pk,b.x,b.y,b.z,b.vx,b.vz);
+            b.x=tr.x;b.y=tr.y;b.z=tr.z;b.vx=tr.vx;b.vz=tr.vz;
+            b.ps0=pw.portalSide(0,b.x,b.z);b.ps1=pw.portalSide(1,b.x,b.z);
+            break;
+          }
+        }
         const ground=map.solidAt(b.x,b.z);
         b.bed=ground;
-        if(q)q.water(b,pw,ground,dt,oldBottom);
+        if(q)q.water(b,pw,ground,bdt,oldBottom);
         b.floor=(sw?.count?sw.floorAt(b.x,b.z,ground,false):ground)+b.ey;
         if(this.bound&&(b.x-this.x)**2+(b.z-this.z)**2<8.6&&b.y>=this.cap-.22)
           b.floor=Math.max(b.floor,this.cap+b.ey);
@@ -439,18 +526,25 @@ export class Keep {
     if(q&&q.sweeps>=12)q.cursor=(q.cursor+17)%n;
     for(let i=0;i<n;i++){
       const b=this.blocks[i];if(b.state!==FREE)continue;
+      let bdt=dt;
+      if(timeBent){
+        const tm=pw.timeAt(b.x,b.z);
+        bdt=dt*clamp(tm.scale,0,12);
+        if(bdt<1e-4){this.moving++;continue;}
+      }
       if(b.delay>0){this.moving++;continue;}
       if(b.held){this.moving++;q.captured++;continue;}
       if(b.y<=b.floor){
         b.y=b.floor;b.support=true;b.flight=0;
-        if(q)q.land(b,map,Math.abs(b.floor-b.ey-b.bed)<.05);
+        if(q)q.land(b,map,Math.abs(b.floor-b.ey-b.bed)<.05,this);
         else if(b.vy<0)b.vy*=-.23;
       }
       if(b.flight)q.flying++;
       if(b.support||b.afloat){
+        const sc=q?bdt*60:1,grip=.69**sc,slip=.94**sc,spinDrag=.62**sc;
         const friction=b.sliding?slip:grip;
         b.vx*=friction;b.vz*=friction;b.spin*=spinDrag;
-        if(Math.abs(b.vy)<.84&&Math.abs(b.vx)+Math.abs(b.vz)<1.4)b.rest+=dt;
+        if(Math.abs(b.vy)<.84&&Math.abs(b.vx)+Math.abs(b.vz)<1.4)b.rest+=bdt;
       }else if(b.vy<-1)b.rest=0;
       if(b.rest>.14){
         const ground=map.solidAt(b.x,b.z);
@@ -466,7 +560,17 @@ export class Keep {
     if(!this.n)return;
     this.age+=dt;
     const dx=player.x-this.x,dz=player.z-this.z,d=Math.hypot(dx,dz);
-    if(d>280){this.reset();return;}
+    if(d>280){
+      if(!this.quarry||this.bound){this.reset();return;}
+      let near=false;
+      for(let i=0;i<this.n;i++){
+        const b=this.blocks[i];
+        if((player.x-b.x)**2+(player.z-b.z)**2<=280*280){
+          near=true;this.x=b.x;this.y=b.y;this.z=b.z;break;
+        }
+      }
+      if(!near){this.reset();return;}
+    }
     if(this.bound&&d<3.26&&player.y<this.cap&&player.y>this.y-2){
       player.x=this.x+(d?dx/d:1)*3.26;player.z=this.z+(d?dz/d:0)*3.26;
     }
@@ -474,8 +578,8 @@ export class Keep {
     if(this.bound===this.n)return;
     if(!this.moving&&!loop.life){
       const q=this.quarry;
-      let disturbed=q&&(q.mode||q.active||q.thermal||powers?.hole?.on);
-      if(!q&&powers?.b)for(let j=3;j<96;j+=12)if(powers.b[j]===4||powers.b[j]===1){disturbed=true;break;}
+      let disturbed=this.queued>0||(q&&(q.mode||q.active||q.thermal||powers?.hole?.on));
+      if(!disturbed&&powers?.b)for(let j=3;j<96;j+=12)if(powers.b[j]===4||powers.b[j]===1||powers.b[j]===16){disturbed=true;break;}
       if(!disturbed)return;
     }
     // At most two contact solves per frame even in a busy storm.

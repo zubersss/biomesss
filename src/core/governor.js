@@ -273,12 +273,13 @@ export class Governor {
     const rp = this.phonePixels;
     if (rp && rp.level < rp.levels-1 && !this.trial && this.frame-this.phoneLastDrop >= 45 &&
         late && this.interval.count >= 30 && this.js.mean(30) < this.target*.5 &&
-        (!byWork || this.utilLong > .68)) {
+        (!byWork || (this.utilLong > .68 && (rp !== this.compactPixels || this.work > this.cap * .9)))) {
       let misses=0;
       for (let i=0; i<30; i++) if (this.interval.last(i)>this.target+refresh*.5) misses++;
       if (misses >= 6) {
         const from=rp.level;
         rp.level++; rp.apply(rp.level); this.phoneLastDrop=this.frame;
+        if (rp.jumpedFrom < 0) rp.jumpedFrom = from;
         this.lastTrouble=this.frame;
         rp.blockedUntil=Math.max(rp.blockedUntil,this.frame+180);
         this._changed('down'); this.wait=SETTLE; this.changes++; this._dirty=true;
@@ -373,9 +374,11 @@ export class Governor {
     if (this.wait > 0) { this.wait--; if (!saturated) return; }
 
     // Test the next denser pool after a busy spell. Actual headroom and
-    // steady cadence can return before the long-run heat estimate moves.
+    // steady cadence can return before the long-run heat estimate moves,
+    // while guarding against re-oscillating above the thermal cap.
     const pool=this.phoneParticles;
     if(pool && pool.level>0 && this.frame>=pool.blockedUntil &&
+        this.frame - this.lastTrouble > 90 && this.work < this.cap * .88 &&
         this.lateRecent<.5 && this.util<.86 && this.utilLong<.86){
       this._begin(pool,pool.level-1,+1,'recover phone particles',this.work);
       return;
@@ -441,7 +444,7 @@ export class Governor {
     if (this.heldAt >= t.start) t.held = true;
     // A step up fits only if the phone answers it with a faster clock: still busier than 78 % of the frame at the end
     // of the trial means it had none to give.
-    let full = t.dir>0 && k===this.phoneParticles ? this.util>.96 && this.utilLong>.94 :
+    let full = t.dir>0 && k===this.phoneParticles ? this.util>.90 && this.utilLong>.88 :
       saturated || (t.dir > 0 && age >= t.settle + t.measure + t.ext && this.util > 0.78);
     const lateFail = t.lateDuring >= 2 + t.lateBefore * (age - t.settle) / 90 * 1.5;
     // The clock still well under its recent best: give the phone time to clock up (twice 30 frames at most).

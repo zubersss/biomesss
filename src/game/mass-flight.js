@@ -1,6 +1,7 @@
 // Wild's swept throw adapted to the original moving world and its two
 // moving brush slots. One sweep per packed ball, independent of grain count.
 import {clamp} from '../core/math.js';
+import {sandboxV2} from '../core/mobile.js';
 
 function intersects(pw,x,y,z,r){
   return y-r<=pw._height(x,z)+Math.max(0,pw.waterAt(x,z))||pw.strata?.block(x,y,z,r);
@@ -63,16 +64,38 @@ export class MassFlight {
     p.cy=Math.max(floor+p.radius+.22,held?b[1]:a[8]+p.radius*1.52+.62);
     p.vy=4.8+4.8*clamp(a[9],0,1);
     p.contact='';
+    p.warps=0;
+    const pb=pw.particleBall;
+    p.fireHeat=pb?.fireHeat||0;
+    p.waterMass=pb?.waterMass||0;
+    p.iceMass=pb?.iceMass||0;
   }
   advance(pw,p,t){
     if(t<=0)return;
     const a=p.args,r=p.radius,en=this.encounters,o=this.out;
+    const sx=a[0],sy=p.cy,sz=a[1];
     const dy=(p.vy-4.905*t)*t;
     const kind=sweepMass(pw,this.keep,this.folk,en?.active?en.boss:null,
-      a[0],p.cy,a[1],p.vx*t,dy,p.vz*t,r,o);
+      sx,sy,sz,p.vx*t,dy,p.vz*t,r,o);
     p.vy-=9.81*t;
     a[0]=o.x;a[1]=o.z;p.cy=o.y;
+    // Space Portals: thrown Gather boulders teleport cleanly through linked doorways!
+    if(!kind&&pw.portalSide&&pw.portals?.[7]>0&&(p.warps||0)<2){
+      for(let pk=0;pk<2;pk++){
+        const s0=pw.portalSide(pk,sx,sz),s1=pw.portalSide(pk,a[0],a[1]);
+        if(!pw.portalCross(pk,s0,s1,a[0],p.cy,a[1]))continue;
+        const tr=pw.portalCarry(pk,a[0],p.cy,a[1],p.vx,p.vz);
+        a[0]=tr.x;p.cy=Math.max(pw._height(tr.x,tr.z)+r+.2,tr.y);a[1]=tr.z;
+        p.vx=tr.vx;p.vz=tr.vz;p.warps=(p.warps||0)+1;
+        const wind=pw._tagged('throwWind');
+        if(wind){wind.args[0]=tr.x;wind.args[1]=tr.z;wind.vx=tr.vx;wind.vz=tr.vz;}
+        break;
+      }
+    }
     if(!kind&&p.t>t)return;
+    // Preserve final-step travel chord so un-stepped staggered grain banks
+    // arrive cleanly at the impact point before breaking apart.
+    pw.particleBall?.noteImpactTravel?.(o.x-sx,o.y-sy,o.z-sz);
     // A missile leaving the window or expiring over a ravine simply
     // sheds its grains. Never strike a clamped map edge or the valley below.
     p.t=0;p.contact=kind||'exit';
@@ -80,8 +103,25 @@ export class MassFlight {
     if(wind){wind.t=0;pw._clear(wind.slot);}
     if(p.contact==='exit')return;
     this.hits[kind]++;
-    const force=clamp(.24+.48*a[9]+Math.hypot(p.vx,p.vz)*.007,.3,1);
+    let force=clamp(.24+.48*a[9]+Math.hypot(p.vx,p.vz)*.007,.3,1);
     a[8]=pw._height(o.x,o.z);
+    // Elemental Gather payload: molten meteor, glacier bomb, or tidal boulder!
+    if(sandboxV2){
+      if(p.fireHeat>.35){
+        force=Math.min(1,force*1.28);
+        const rad=3+r*1.8;
+        pw._pulse?.(2.4,o.x,o.z,rad,2,0,0,5200*p.fireHeat,1,a[8],1);
+        pw._pulse?.(.6,o.x,o.z,rad*2,15,0,0,.65*p.fireHeat,0,o.y,0,undefined,undefined,28);
+        if(kind==='water')pw.steamDetonation?.(o.x,o.z,rad,force,pw.waterAt(o.x,o.z));
+      }else if(p.iceMass>.35){
+        const rad=3+r*1.7;
+        pw._pulse?.(2.2,o.x,o.z,rad,5,0,0,2.4*p.iceMass,1,a[8],2.5);
+        this.keep?.fractureIce?.(pw.map,o.x,o.y,o.z,rad,force);
+      }else if(p.waterMass>.35){
+        const rad=3.5+r*1.9;
+        pw._pulse?.(1.4,o.x,o.z,rad,3,0,0,2.2*p.waterMass,0,a[8],1);
+      }
+    }
     if(kind==='wall')this.keep.hitByMass(o.x,o.y,o.z,r+.25,force,this.folk);
     if(kind==='guardian')en.strike(o.x,o.y,o.z,r*1.45,38*force);
     if(kind==='roof')pw.groundImpact?.(o.x,o.y,o.z,2.2+r*1.5,force,'throw');

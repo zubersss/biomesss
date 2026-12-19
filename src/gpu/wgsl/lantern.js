@@ -30,9 +30,12 @@ fn lampFalloff(d2:f32,r:f32)->f32{
   return radiance/(1.+${firefly?'.32':'.137'}*radiance);
 }
 fn lampFill(world:vec3f)->vec3f{
-  if(F.lamp.w<=0.){return vec3f(0.);}
-  let d=world-F.lamp.xyz;
-  return lampTint()*lampFalloff(dot(d,d),F.lampInfo.x)*.53;
+  var acc=dynLightsFill(world);
+  if(F.lamp.w>0.){
+    let d=world-F.lamp.xyz;
+    acc+=lampTint()*lampFalloff(dot(d,d),F.lampInfo.x)*.53;
+  }
+  return acc;
 }
 // Ground and blades use the same world-space footprint and softness.
 // Fade back to unoccluded bounce beyond the small local visibility grid.
@@ -68,11 +71,12 @@ fn lampGrass(world:vec3f)->f32{
   return lampFalloff(d2,r)*(.43+.25*max(0.,dir.y))*vis;
 }
 fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
-  if(F.lamp.w<=0.){return vec3f(0.);}
+  var acc=dynLightsAt(world,normal,base);
+  if(F.lamp.w<=0.){return acc;}
   let d=F.lamp.xyz-world;
   let d2=dot(d,d);
   let r=F.lampInfo.x;
-  if(d2>=r*r){return vec3f(0.);}
+  if(d2>=r*r){return acc;}
   let dir=d*inverseSqrt(max(.001,d2));
   var vis=1.;
   if(surface && d2<lampGrid*lampGrid){
@@ -88,7 +92,7 @@ fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
   // Keep glitter off dry soil. Wet surfaces get their own reflection.
   let spec=select(.033,.003,surface)*nh4*nh4*nh4;
   let glow=(base*diffuse+spec)*lampTint()*lampFalloff(d2,r)*vis;
-  return glow/(1.+.20*max(glow.r,glow.g));
+  return acc+glow/(1.+.20*max(glow.r,glow.g));
 }
 // Project the finite orb onto the existing reflected view ray. Broaden
 // with distance, pixel footprint and roughness rather than tracing a

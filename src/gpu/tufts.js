@@ -60,5 +60,7 @@ export function tuftView(device) {
       }
     }
   }
-  return texture.createView({dimension:'2d-array'});
+  const view=texture.createView({dimension:'2d-array'});
+  if(view)view.texture=texture;
+  return view;
 }

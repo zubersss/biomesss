@@ -810,7 +810,65 @@ export class Folk {
     const hole = powers.hole;
     if (hole.on) this._ev(hole.x, hole.z, hole.reach, 'hole', 1, 1);
     this._hole = hole.on ? hole : null;
-    for (let k = 0; k < this._nEv; k++) this._react(this._evs[k], this._res2);
+    for (let k = 0; k < this._nEv; k++) {
+      const e = this._evs[k];
+      this._react(e, this._res2);
+      // Strong blasts, shocks, lightning, tornadoes, surges and black holes shatter village fences.
+      if (e.harm > 0 && (e.kind === 6 || e.kind === 15 || e.kind === 'hole' || (e.kind === 1 && e.s > 36) || (e.kind === 3 && e.s > 1.5))) {
+        this.breakFencesAt(e.x, e.z, e.r, this.keep);
+      }
+    }
+    // Time Rewind / Bloom Revive restores shattered courtyard fences.
+    for (let i = 0; i < 8; i++) {
+      const o = i * 12, kind = b[o + 3], s = b[o + 6];
+      if (s > 0 && ((kind === 16 && Math.round(b[o + 7]) === 2) || (kind === 9 && Math.round(b[o + 7]) === 4))) {
+        this._mendFencesAt(b[o], b[o + 1], b[o + 2]);
+      }
+    }
+  }
+  breakFencesAt(x, z, r, keep) {
+    if (!(r > 0) || !this.villages.length) return 0;
+    const [ox, oz] = this.origin, id = this.map.meta.id, map = this.map;
+    let broke = 0;
+    for (const v of this.villages) {
+      if (!v.on) continue;
+      const vx = v.x - ox, vz = v.z - oz, lay = layout(v, id);
+      if (!lay.fenceOk || !lay.fences.length) continue;
+      const vr = (lay.R || 60) + r + 4;
+      if (hyp(vx - x, vz - z) > vr) continue;
+      const st = this.state.get(v.id); if (!st) continue;
+      for (let fi = 0; fi < lay.fences.length; fi++) {
+        if (st.fencesBroken && st.fencesBroken[fi]) continue;
+        const e = lay.fences[fi];
+        const ax = vx + e.ax, az = vz + e.az, bx = vx + e.bx, bz = vz + e.bz;
+        const mx = 0.5 * (ax + bx), mz = 0.5 * (az + bz);
+        const dx = mx - x, dz = mz - z, dd = hyp(dx, dz);
+        if (dd > r + 2.2) continue;
+        if (!st.fencesBroken) st.fencesBroken = new Uint8Array(lay.fences.length);
+        st.fencesBroken[fi] = 1; broke++;
+        const k = keep || this.keep;
+        if (k?.fenceSplinters && dd < 120) {
+          const inv = dd > 0.1 ? 1 / dd : 0;
+          k.fenceSplinters(ax, az, bx, bz, map.solidAt(mx, mz), dx * inv, dz * inv);
+        }
+      }
+    }
+    return broke;
+  }
+  _mendFencesAt(x, z, r) {
+    if (!(r > 0)) return;
+    const [ox, oz] = this.origin, id = this.map.meta.id;
+    for (const v of this.villages) {
+      if (!v.on) continue;
+      const st = this.state.get(v.id); if (!st?.fencesBroken) continue;
+      const vx = v.x - ox, vz = v.z - oz, lay = layout(v, id);
+      if (hyp(vx - x, vz - z) > (lay.R || 60) + r + 4) continue;
+      for (let fi = 0; fi < lay.fences.length; fi++) {
+        if (!st.fencesBroken[fi]) continue;
+        const e = lay.fences[fi], mx = vx + 0.5 * (e.ax + e.bx), mz = vz + 0.5 * (e.az + e.bz);
+        if (hyp(mx - x, mz - z) <= r + 2.5) st.fencesBroken[fi] = 0;
+      }
+    }
   }
 
   // ---- the Sword (sword-things: src/game/folkcut.js): what its strokes cut this frame comes apart, then the door is told
@@ -862,7 +920,7 @@ export class Folk {
       const at = this._cut.wakeAt(L, hx, hz, g, this._sw); if (!at) continue;
       if (at.rubble) st.damage[i] = 1;
       const H = HOUSE[L.style];
-      const h = { v, i, style: L.style, x: hx, z: hz, y: at.y, yaw: L.yaw, w: L.w, d: L.d, hh: L.hh, seed: L.seed, found: g.hi - g.lo + 0.5, rad: L.rad,
+      const h = { v, i, style: L.style, x: hx, z: hz, y: at.y, y0: at.y, tVer: map.terrainVersion || 0, yaw: L.yaw, w: L.w, d: L.d, hh: L.hh, seed: L.seed, found: g.hi - g.lo + 0.5, rad: L.rad,
         smoke: L.smoke, damage: st.damage[i] || 0, burnt: st.burnt[i] || 0, char: st.burnt[i] || 0, fire: 0, lit: false, blamed: false, outT: 0, ice: 0, snowRoof: P.snow, slot: this.houseSlots.pop(), since: -1, long: !!L.long, reach: hyp(L.w, L.d) / 2 + 0.5 };
       h.since = this._seq;
       this.houses.push(h); v.houses.push(h);
@@ -1077,15 +1135,45 @@ export class Folk {
   // turned back; while it stands its people can hide in it
   _house(h, dt, ctx) {
     const a = this._answer(h, ctx.sim), d = ctx.sim.folkData, wasDamage = h.damage;
+    // Live terrain grounding: craters and dam breaches undermine foundations instead of
+    // leaving houses floating in mid-air; healed terrain lifts them back up.
+    const tVer = this.map.terrainVersion || 0;
+    if (tVer !== (h.tVer || 0)) {
+      h.tVer = tVer;
+      const map = this.map, mid = map.solidAt(h.x, h.z);
+      const cy = Math.cos(h.yaw || 0), sy = Math.sin(h.yaw || 0), hw = h.w * 0.42, hd = h.d * 0.42;
+      let lo = mid, hi = mid;
+      for (let sx = -1; sx <= 1; sx += 2) for (let sz = -1; sz <= 1; sz += 2) {
+        const g = map.solidAt(h.x + cy * sx * hw - sy * sz * hd, h.z + sy * sx * hw + cy * sz * hd);
+        if (g < lo) lo = g; if (g > hi) hi = g;
+      }
+      const drop = h.y - lo;
+      if (drop > 0.35) {
+        h.y = Math.max(lo, Math.min(h.y, mid));
+        h.found = Math.max(h.found, Math.min(6, hi - lo + 0.6));
+        if (drop > 0.65) h.damage = Math.min(1, h.damage + (drop - 0.55) * 0.42);
+      } else if (lo > h.y + 0.1 && h.y0 !== undefined) {
+        h.y = Math.min(h.y0, lo);
+      }
+    }
     if (a >= 0) {
-      const fire = d[a + 3], temp = d[a + 4], wind = hyp(d[a + 6], d[a + 7]), g = d[a + 8], chr = d[a + 12], flat = d[a + 13], shock = hyp(d[a + 16], d[a + 17]), fuel = d[a + 19];
+      const depth = d[a + 1], fire = d[a + 3], temp = d[a + 4], wind = hyp(d[a + 6], d[a + 7]), g = d[a + 8], chr = d[a + 12], flat = d[a + 13], flow = hyp(d[a + 14], d[a + 15]), shock = hyp(d[a + 16], d[a + 17]), fuel = d[a + 19];
       h.fire += (clamp(fire * 1.6, 0, 1) - h.fire) * Math.min(1, dt * 3);
+      if (depth > 0.35 && h.fire > 0) h.fire = Math.max(0, h.fire - dt * depth * 1.8);
       h.char = Math.max(h.char * 0.999, chr);
       if (h.char > 0.55 && fuel < 0.35 && HOUSE[h.style].fuel > 0) h.burnt = Math.max(h.burnt, h.char);
       // a house burning hard sags as it goes (the roof falls in after some ten seconds of it), and falls once its
       // timber is spent
       if (h.char > 0.6 && h.fire > 0.5 && HOUSE[h.style].fuel > 0) h.damage = Math.min(0.62, h.damage + h.fire * dt * 0.06);
       if (h.burnt > 0.5) h.damage = Math.max(h.damage, 0.55 + 0.45 * smoothstep(0.5, 0.9, h.burnt));
+      // Floodwaters & surges: rushing floods or deep inundation tear into walls and wash timber out.
+      if (depth > 0.75 && flow > 1.8) h.damage = Math.min(1, h.damage + clamp((flow - 1.8) * 0.08 * Math.min(2, depth), 0, 0.35) * dt);
+      else if (depth > 2.2) h.damage = Math.min(1, h.damage + (depth - 2.2) * 0.04 * dt);
+      // Thermal shock: blasting an iced-over house with sudden fire/heat cracks masonry and timber rapidly.
+      if (h.ice > 0.3 && (temp > 90 || fire > 0.35)) {
+        h.damage = Math.min(1, h.damage + h.ice * dt * 0.55);
+        h.ice = Math.max(0, h.ice - dt * 1.6);
+      }
       if (flat > 0.3 || g > 2.2) h.damage = Math.max(h.damage, clamp(Math.max(flat, (g - 2.2) / 2) * 1.3, 0, 1));
       if (wind > 42) h.damage = Math.min(1, h.damage + (wind - 42) / 30 * dt);
       // a hard sideways pull of gravity (a gather, the black hole) drags it apart: at a gather's first full strength
@@ -1121,6 +1209,9 @@ export class Folk {
       h.lit = true; h.blamed = this._villageBlames(h.v, h.x, h.z);
       if (h.blamed) for (const o of h.v.houses) if (o !== h && o.lit && !o.blamed && hyp(o.x - h.x, o.z - h.z) < o.rad + h.rad + 12) { h.blamed = false; break; }
     } else if (h.lit && h.outT > 1.5) { h.lit = false; h.blamed = false; }
+    if (h.damage >= 0.7 && wasDamage < 0.7 && !h.cut && this.keep?.splinters) {
+      this.keep.splinters(h, h.y + h.hh * 0.55);
+    }
     if (h.damage > wasDamage + 0.02 || caught) {
       h.v.fear = 30; h.v.fx = h.x; h.v.fz = h.z; h.v.shelter = false;
       // (burning on: as the fire was judged; a fresh blow to it from an aimed power this frame is judged now)
@@ -2224,9 +2315,10 @@ export class Folk {
         ground(x + f.x, z + f.z, f.yaw, f.kind, f.hl, f.hw, f.seed, fg);
       }
       if (d - R < reachG) for (const p of lay.paths) if (p.ok && (p.w >= 2 || d < 2500)) path(x + p.ax, z + p.az, x + p.bx, z + p.bz, p.w, fg);
-      // fences, near
-      if (d - R < 450 && lay.fenceOk) for (const e of lay.fences) {
-        if (ne >= MAX_FENCES) break; const o = ne++ * FENCE_FLOATS;
+      // fences, near (skip segments shattered by blasts, floods or storms)
+      if (d - R < 450 && lay.fenceOk) for (let fi = 0; fi < lay.fences.length; fi++) {
+        if (st?.fencesBroken?.[fi]) continue;
+        if (ne >= MAX_FENCES) break; const e = lay.fences[fi], o = ne++ * FENCE_FLOATS;
         Fe[o] = x + e.ax; Fe[o + 1] = z + e.az; Fe[o + 2] = x + e.bx; Fe[o + 3] = z + e.bz; Fe[o + 4] = this.place.snow ? 1.25 : 1.1; Fe[o + 5] = 0; Fe[o + 6] = 0; Fe[o + 7] = 0;
       }
       // its houses: awake, they are drawn as themselves and smoke as they stand; asleep, from the layout (and what

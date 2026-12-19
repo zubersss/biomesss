@@ -2,6 +2,7 @@
 // floor remains the simulation bed, so water can still cross the passage.
 // Heights use the same diagonal as the instanced roof faces.
 const MAX=48;
+const cellKey=(i,j)=>(j+32768)*65536+(i+32768);
 function interpolate(h,u,v){
   return u+v<=1 ? h[0]+u*(h[1]-h[0])+v*(h[2]-h[0])
     :h[3]+(1-u)*(h[2]-h[3])+(1-v)*(h[1]-h[3]);
@@ -31,7 +32,7 @@ export class Strata {
   add(i,j,top,base){
     const m=this.map,c=m.cell,x=(i+.5)*c,z=(j+.5)*c;
     const wx=x+(m.world?.x0||0),wz=z+(m.world?.z0||0);
-    const key=Math.floor(wx/c)+65536*Math.floor(wz/c);
+    const key=cellKey(Math.floor(wx/c),Math.floor(wz/c));
     if(this.cells.has(key))return;
     this.cells.set(key,{x,z,wx,wz,key,cell:c,biome:this.biome,top,base});
   }
@@ -40,7 +41,7 @@ export class Strata {
     const m=this.map,c=m.cell;
     if(x<c*.5||z<c*.5||x>=m.size-c*.5||z>=m.size-c*.5)return null;
     const i=Math.floor((x+(m.world?.x0||0))/c-.5),j=Math.floor((z+(m.world?.z0||0))/c-.5);
-    return this.cells.get(i+65536*j);
+    return this.cells.get(cellKey(i,j));
   }
   height(h,x,z,upper){
     return interpolate(upper?h.top:h.base,(x-h.x)/h.cell,(z-h.z)/h.cell);

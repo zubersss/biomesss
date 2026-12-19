@@ -1,12 +1,63 @@
 // The mobile kernel runs one bank per frame. Each grain owns its position,
 // velocity, material, light and remaining life. States above 30 seconds
 // denote a moving constraint. The first few slots can also recycle as pollen.
-import { BASE_POOL, BANKS, BANK_SIZE, RESIDENT } from '../powder-clock.js';
-import { grainMotion, grainFlow, grainContact, wildPhysics } from '../../core/mobile.js';
+import { BASE_POOL, BANKS, BANK_SIZE, RESIDENT, BANK_DRAW_CAP, BANK_DRAW_STRIDE } from '../powder-clock.js';
+import { grainMotion, grainFlow, grainContact, wildPhysics, sandboxV2, columns } from '../../core/mobile.js';
 
 // ringForce only exists in the simulation's ?impact=1 variant.
 const ringImpacts=typeof location==='undefined'||new URLSearchParams(location.search).get('impact')!=='0';
-const grainResponse=/* wgsl */`
+const ENV_SLOTS=sandboxV2 ? Math.floor(BANK_SIZE*.42) : 0;
+const grainResponse=sandboxV2 ? /* wgsl */`
+// All active elemental brushes (8-bit mask in probes[1].z), fog damping,
+// gravity fields and both circular shockwaves & directed tap fans act on 1M grains.
+let elemMask=u32(round(U.probes[1].z));
+if(elemMask!=0u){
+  for(var bi=0u; bi<8u; bi++){
+    if((elemMask&(1u<<bi))==0u){continue;}
+    let brush=U.brushes[bi];
+    let k=brush.p.w;
+    let dist=strokeDist(brush,q);
+    let height=abs(p.pos.y-brush.e.z);
+    let near=areaOf(height,max(8.,1.2*brush.p.z));
+    let fraction=areaOf(dist,brush.p.z)*select(near,1.,k==7.);
+    if(fraction<=0.){continue;}
+    let step=dt*fraction;
+    let power=brush.d.z;
+    if(k==2. && brush.d.w<2.5){
+      let draft=step*min(1.5,power*.0022)*select(18.+10.*b,4.5,heavy);
+      p.vel.y+=draft;
+    }else if(k==3. || k==7.){
+      let water=step*min(1.,power*3.5);
+      let jet=brush.d.xy*select(14.,7.5,heavy);
+      p.vel=mix(p.vel,vec3f(jet.x,-3.8,jet.y),min(.8,water*3.));
+    }else if(k==4. && (brush.d.w<1.5 || brush.d.w>2.5)){
+      let dirG=select(select(-power,power,brush.d.w>.5),power*brush.e.w,brush.d.w>2.5);
+      p.vel.y-=dirG*step*select(9.5,6.2,heavy);
+      if(brush.d.w>2.5){p.vel.x+=brush.d.x*step*1.2;p.vel.z+=brush.d.y*step*1.2;}
+    }else if(k==5.){
+      let frost=step*clamp(.35+.65*brush.d.w,0.,1.);
+      p.vel*=1.-min(.84,frost*select(3.,6.,material==2. || material==6.));
+    }else if(k==6.){
+      let away=q-brush.p.xy;
+      let side=away/max(.35,length(away));
+      p.vel+=vec3f(side.x,.52+.48*j,side.y)*(step*min(1.4,power)*select(42.,24.,heavy));
+    }else if(k==9. && (material==5. || material==8. || material==9. || material==11. || material==4.)){
+      p.vel.y+=step*min(1.,power)*(8.+6.*c);
+    }
+  }
+}
+if(U.probes[1].w>0. && !heavy){
+  let mist=U.fogs[u32(U.probes[1].w)-1u];
+  let damp=areaOf(distance(q,mist.xy),mist.z)*clamp(mist.w,0.,1.)*dt;
+  p.vel*=1.-.93*damp;
+  p.vel.y-=1.15*damp;
+}
+${ringImpacts?`if(U.world.w>0.){
+  let pulse=U.brushes[u32(U.world.w)-1u];
+  let shock=ringForce(pulse,q);
+  p.vel+=vec3f(shock.x,.58*shock.z,shock.y)*(dt*select(30.,17.,heavy));
+}`:''}
+` : /* wgsl */`
 // The CPU has already selected a brush, a fog patch and a running front.
 // Share their uniforms across the bank, with no per-grain searches or
 // extra textures. Soft debris catches a rising column faster than grit.
@@ -64,6 +115,7 @@ ${ringImpacts?`if(U.world.w>0.){
 export const CLOCK_HZ=3840;
 export const driftStep=(shared,flow=grainFlow,contact=flow && grainContact,fused=wildPhysics && flow)=>/* wgsl */`
 var<workgroup> living:atomic<u32>;
+${BANK_DRAW_CAP?'var<workgroup> emitMask:array<atomic<u32>,2>; var<workgroup> emitBase:u32;':''}
 ${grainMotion?'':'var<workgroup> boundGrains:atomic<u32>;'}
 ${shared?'var<workgroup> heightA:f32; var<workgroup> heightB:f32;':''}
 const VORTEX=36.;
@@ -71,21 +123,34 @@ const PACKED=40.;
 const MOTE=32.;
 ${contact?`// L4 release fit in tools/colab/biomesss-release.ipynb. The three
 // values are launch retention, air response and effective fall.
-// Only free grains use them. Flower types 5, 8 and 9 share a profile.
+// Only free grains use them. Flower types 5, 8, 9 and pollen 11 share airy drift.
 fn flightProfile(id:u32)->vec3f{
   switch id {
     case 1u:{ return vec3f(.7102,1.520,7.5912); } // sand
     case 2u:{ return vec3f(.7099,2.245,3.2360); } // snow
-    case 3u:{ return vec3f(.6791,1.810,3.2608); } // litter
+    case 3u:{ return vec3f(.6791,1.810,3.2608); } // litter / leaves
     case 4u:{ return vec3f(.6456,2.100,3.3269); } // grass
-    case 6u:{ return vec3f(.7319,1.665,7.3898); } // water
-    case 7u:{ return vec3f(.8040,1.085,7.7789); } // earth
+    case 6u:{ return vec3f(.7319,1.665,7.3898); } // water spray
+    case 7u:{ return vec3f(.8040,1.085,7.7789); } // earth / crater dirt
+    case 10u:{ return vec3f(.68,2.65,-.85); }     // rising fire embers
+    case 11u:{ return vec3f(.62,3.10,.55); }      // light flower pollen
+    case 12u:{ return vec3f(.76,1.35,8.20); }     // shattered glass grit
     default:{ return vec3f(.6417,2.390,2.3490); } // petals
   }
 }`:''}
 ${flow?`fn grainStamp(kind:f32,dt:f32,hit:bool)->f32{
-  let ticks=u32(round(dt*${CLOCK_HZ}.));
+  let ticks=min(1023u,u32(round(max(0.,dt)*${CLOCK_HZ}.)));
   return bitcast<f32>((bitcast<u32>(kind)&0xfffff800u) | ticks | select(0u,1024u,hit));
+}`:''}
+${BANK_DRAW_CAP?`fn shouldEmit(p:Particle,id:u32,material:f32)->bool{
+  if(p.life<=0.){return false;}
+  let clip=U.viewProj*vec4f(p.pos,1.);
+  if(clip.w<=-4. || clip.w>225. || abs(clip.x)>max(clip.w,1.)*1.48 || abs(clip.y)>max(clip.w,1.)*1.48){return false;}
+  let capRatio=clamp(U.probes[2].z/f32(${BANK_SIZE}u),.02,1.);
+  let closeBoost=mix(1.,3.6,1.-smoothstep(16.,130.,max(0.,clip.w)));
+  let prio=select(capRatio*closeBoost,min(1.,capRatio*4.2),p.life>=VORTEX || material==10.);
+  let rank=fract(f32(id)*.41421356);
+  return rank<prio;
 }`:''}
 // Each workgroup owns at most 64 grains. A byte each for live, moving
 // and constrained avoids another contended atomic on every lane.
@@ -94,27 +159,35 @@ fn countLive(locked:bool${fused?',moving:bool':''}){
     grainMotion?'atomicAdd(&living,select(1u,65537u,locked));':`atomicAdd(&living,1u);
   if(locked){atomicAdd(&boundGrains,1u);}`}
 }
-fn driftGrain(local:u32, bank:u32){
+fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP?'->bool':''}{
   let id=bank*${BANK_SIZE}u+local;
   let i=${BASE_POOL}u+id;
   let resident=local<${RESIDENT}u;
+  ${sandboxV2?`let envSlot=local<${ENV_SLOTS}u;`:''}
   let ball=U.ball;
   let mode=U.hold.z;
   let gather=ball.w>0. && mode==1.;
   let first=U.whirls[0];
   let second=U.whirls[3];
+  ${sandboxV2?`let anyDevil=max(U.whirls[1].w,U.whirls[2].w)>1.;
+  let anyForce=U.probes[0].w>.5 || anyDevil;`:''}
   let sourceOn=gather || max(first.w,second.w)>1.;
   var p=parts[i];
   var fresh=p.life<=0. || (p.life==MOTE && sourceOn);
   let tick=u32(U.b.w)/${BANKS}u;
-  if(fresh && !resident && (!sourceOn || (id+tick)%10u!=0u)){return;}
+  ${sandboxV2?`// Recycle far-behind or expired environmental grains naturally so the entire map stays alive.
+  if(!fresh && envSlot && p.life<VORTEX && distance(p.pos.xz,U.cam.xz)>225.){fresh=true;}
+  if(fresh && !envSlot && ((!sourceOn && !anyForce) || (id+tick)%8u!=0u)){return ${BANK_DRAW_CAP?'false':''};}
+  if(fresh && envSlot && !sourceOn && (id+tick)%14u!=0u){return ${BANK_DRAW_CAP?'false':''};}`:
+  `if(fresh && !resident && (!sourceOn || (id+tick)%10u!=0u)){return ${BANK_DRAW_CAP?'false':''};}`}
   // A new cast can borrow distant loose grains gradually. Local debris
   // is recaptured where it is, preserving its material and momentum.
   if(sourceOn && !fresh && (id+tick)%12u==0u){
     let nearBall=gather && distance(p.pos,ball.xyz)<U.hold.x;
     let nearFirst=first.w>1. && distance(p.pos.xz,first.xy)<1.65*first.z;
     let nearSecond=second.w>1. && distance(p.pos.xz,second.xy)<1.65*second.z;
-    fresh=!nearBall && !nearFirst && !nearSecond && (p.life<VORTEX || (mode!=3. && !gather && p.life>=PACKED));
+    let driftingBall=mode==2. && ball.w>0. && p.life>=PACKED;
+    fresh=!nearBall && !nearFirst && !nearSecond && !driftingBall && (p.life<VORTEX || (mode!=3. && !gather && p.life>=PACKED));
   }
   let seed=pcg(id+927u);
   let f=pcg(seed);
@@ -130,6 +203,103 @@ fn driftGrain(local:u32, bank:u32){
   let radius=max(.5,w.z);
   let useBall=gather && (w.w<=1. || (id&7u)!=0u);
 
+  ${sandboxV2?`// Whole-map strictly environment-sourced spawning (ZERO blind floating motes!).
+  // Every ambient grain originates from real local water, sand, snow, flowers, grass, canopy, earth or fire.
+  if(fresh && envSlot && (!sourceOn || (id&3u)==0u)){
+    let launch=pcg(f+tick*7919u+3847u);
+    let ang=6.283185*f32(launch&65535u)/65536.;
+    let rr=sqrt(f32(launch>>16u)/65536.);
+    // 65% near detail ring (2..72 m), 35% wide landscape wind-swept ring (65..210 m)
+    let rad=select(65.+145.*rr,2.+70.*rr,a<.65);
+    let q0=U.cam.xz+vec2f(cos(ang),sin(ang))*rad;
+    if(any(q0<vec2f(1.)) || any(q0>=vec2f(span-1.))){parts[i].life=0.;return ${BANK_DRAW_CAP?'false':''};}
+    let cell=vec2i(q0/U.a.z);
+    let sf=surface(q0);
+    let loose=textureLoad(tLoose,cell,0);
+    let airSample=textureSampleLevel(tWind,sLin,q0/span,0.).xy;
+    let wAir=powerWind(q0,airSample);
+    let wSpd=length(wAir.v);
+    let sVal=textureLoad(tS,cell,0);
+    let xVal=textureLoad(tX,cell,0);
+    let vVal=textureLoad(tV,cell,0);
+    let gr=textureLoad(tGr,cell,0).x;
+    let bl=textureLoad(tB,cell,0);
+    let kd=textureLoad(tKind,cell,0);
+    var mat=0.;
+    var y0=sf.x+.04;
+    var v0=vec3f(wAir.v.x*.45,.25,wAir.v.y*.45);
+    var life0=7.+15.*b;
+    let nearFoot=distance(q0,U.foot.xy)<2.8 && U.foot.z>.1;
+    // 1. Active fire / glowing embers & rising ash
+    if(sVal.w>.08 || sVal.y>260.){
+      mat=select(3.,10.,c<.72);
+      y0=sf.x+.12+.9*j;
+      v0=vec3f(wAir.v.x*.55+(c-.5)*1.4,1.8+3.6*b,wAir.v.y*.55+(j-.5)*1.4);
+      life0=2.8+5.2*b;
+    // 2. Water spindrift, rapids/shoreline spray, rain splash or blowing ice frost (calm still lake spawns nothing!)
+    }else if(sf.y>.04){
+      let wFlow=length(vVal.xy);
+      let shore=sf.y<.45 && wSpd>1.8;
+      let churn=wFlow>.50 || shore || wSpd>3.6 || U.wind.w>.00008 || (distance(q0,U.foot.xy)<3. && U.foot.w>.1);
+      if(vVal.z>.02 && wSpd>2.4){
+        mat=2.; y0=sf.x+.04+.22*j; v0=vec3f(wAir.v.x*.75,.35+.6*c,wAir.v.y*.75);
+      }else if(churn && j<clamp(.18+wFlow*.55+wSpd*.06+U.wind.w*600.,.12,.92)){
+        mat=6.; y0=sf.x+.03+.18*c;
+        v0=vec3f(wAir.v.x*.65+vVal.x*.45,.55+1.8*c+wFlow*.5,wAir.v.y*.65+vVal.y*.45);
+        life0=2.4+4.2*b;
+      }
+    // 3. Live blooming flowers -> true species-matched petals & delicate flower pollen
+    }else if(bl.x*bl.y*(1.-bl.z)>.06 && j<min(.92,bl.x*bl.y*(1.-bl.z)*(.55+.16*wSpd+select(0.,.6,nearFoot)))){
+      let fk=round(kd.x*255.);
+      if(c<.38){
+        mat=11.; // real flower pollen
+        y0=sf.x+.18+.52*j;
+        v0=vec3f(wAir.v.x*.52,.18+.55*b,wAir.v.y*.52);
+        life0=9.+14.*b;
+      }else{
+        mat=select(5.,select(8.,9.,fk>=3.),fk>0.);
+        y0=sf.x+.14+.42*j;
+        v0=vec3f(wAir.v.x*.65,.45+1.1*b,wAir.v.y*.65);
+        life0=8.+15.*b;
+      }
+    // 4. Loose sand saltation & shattered glass grit
+    }else if(loose.x>.015 && gr<.14 && (wSpd>2.0 || nearFoot)){
+      if(xVal.z<-.02 && c<.45){ mat=12.; } else { mat=1.; }
+      y0=sf.x+.02+.26*j;
+      v0=vec3f(wAir.v.x*.82,.25+min(2.2,wSpd*.14)*c+select(0.,1.5,nearFoot),wAir.v.y*.82);
+      life0=4.5+9.*b;
+    // 5. Snowpack spindrift blowing off slopes & ridges
+    }else if(loose.y>.008 && (wSpd>1.8 || nearFoot)){
+      mat=2.;
+      y0=sf.x+.03+.38*j;
+      v0=vec3f(wAir.v.x*.80,.28+min(2.0,wSpd*.15)*c,wAir.v.y*.80);
+      life0=6.+13.*b;
+    // 6. Tree canopy leaf drift (actually falls from tree canopy height!)
+    }else if(xVal.y>.15 && j<clamp((.14+.11*wSpd)*max(.35,U.extra[3].x),.10,.88)){
+      mat=3.;
+      y0=sf.x+3.2+8.5*c;
+      v0=vec3f(wAir.v.x*.55,-.15+.35*b,wAir.v.y*.55);
+      life0=9.+16.*b;
+    // 7. Live grass gusts & meadow clippings
+    }else if(gr>.12 && (wSpd>3.2 || nearFoot) && j<clamp(gr*(.18+.08*wSpd+select(0.,.7,nearFoot)),.08,.85)){
+      mat=4.;
+      y0=sf.x+.08+.36*c;
+      v0=vec3f(wAir.v.x*.72,.35+1.2*c,wAir.v.y*.72);
+      life0=6.+11.*b;
+    // 8. Crater / exposed earth / fallen litter dust in strong gusts or disturbances
+    }else if((kd.a>.05 || loose.z>.001 || nearFoot) && (wSpd>3.8 || kd.a>.15 || nearFoot)){
+      mat=select(7.,3.,loose.z>.002 && c<.5);
+      y0=sf.x+.03+.24*j;
+      v0=vec3f(wAir.v.x*.65,.4+1.4*c,wAir.v.y*.65);
+      life0=5.+9.*b;
+    }
+    if(mat<=0.){parts[i].life=0.;return ${BANK_DRAW_CAP?'false':''};}
+    p.kind=mat+.55;
+    p.pos=vec3f(q0.x,y0,q0.y);
+    p.vel=v0;
+    p.life=life0;
+    fresh=false;
+  }`:`
   // A rolling volume of scattered seeds remains near the camera, even
   // before casting. Recycle beyond the view rather than clearing the sky.
   if(resident && !sourceOn && (fresh || p.life==MOTE)){
@@ -148,18 +318,49 @@ fn driftGrain(local:u32, bank:u32){
     p.life=MOTE;
     parts[i]=p;
     ${fused?'countLive(false,dot(p.vel,p.vel)>.01);':'atomicAdd(&living,1u);'}
-    return;
-  }
+    return ${BANK_DRAW_CAP?'true':''};
+  }`}
   if(fresh){
-    let center=select(w.xy,ball.xz,useBall);
-    let reach=select(min(38.,radius),min(57.,U.hold.x),useBall);
-    if(distance(center,U.cam.xz)>155.+reach){parts[i].life=0.;return;}
+    var center=select(w.xy,ball.xz,useBall);
+    var reach=select(min(38.,radius),min(57.,U.hold.x),useBall);
+    ${sandboxV2?`var surgeMat=0.;
+    if(!sourceOn){
+      // Spawn power-surge grains directly at Black Hole, dust devils, splashes, shockwaves, or active elemental brushes!
+      if(U.extra[0].w>0.){
+        center=U.extra[0].xy; reach=min(85.,U.extra[0].z*.65);
+      }else if(anyDevil){
+        let dv=select(U.whirls[1],U.whirls[2],U.whirls[2].w>U.whirls[1].w);
+        center=dv.xy; reach=min(32.,dv.z*1.3);
+      }else if(U.splash[0].z>.05){
+        center=U.splash[0].xy; reach=max(3.,U.splash[0].w*1.6); surgeMat=6.;
+      }else if(U.world.w>0.){
+        let rb=U.brushes[u32(U.world.w)-1u];
+        center=rb.p.xy; reach=clamp(rb.d.w+4.,5.,48.);
+      }else{
+        let em=u32(round(U.probes[1].z));
+        var picked=false;
+        for(var bi=0u; bi<8u; bi++){
+          if((em&(1u<<bi))!=0u){
+            let bb=U.brushes[bi];
+            center=bb.p.xy; reach=clamp(bb.p.z,4.,52.);
+            if(bb.p.w==2. && bb.d.w<2.5){surgeMat=10.;}
+            else if(bb.p.w==3. || bb.p.w==7.){surgeMat=6.;}
+            else if(bb.p.w==5.){surgeMat=2.;}
+            else if(bb.p.w==6.){surgeMat=10.;}
+            picked=true;
+            if(fract(a*7.3+f32(bi)*.37)<.5){break;}
+          }
+        }
+        if(!picked){parts[i].life=0.;return ${BANK_DRAW_CAP?'false':''};}
+      }
+    }`:''}
+    if(distance(center,U.cam.xz)>175.+reach){parts[i].life=0.;return ${BANK_DRAW_CAP?'false':''};}
     // Source angle, surface height and final latitude use independent
     // hashes. Correlating them opens a wedge across a wide Gather.
     let launch=pcg(f+3847u);
     let angle=6.283185*f32(launch&65535u)/65536.+U.a.y*.31;
     let q=center+vec2f(cos(angle),sin(angle))*(.07+.82*sqrt(f32(launch>>16u)/65536.))*reach;
-    if(any(q<vec2f(0.)) || any(q>=vec2f(span))){parts[i].life=0.;return;}
+    if(any(q<vec2f(0.)) || any(q>=vec2f(span))){parts[i].life=0.;return ${BANK_DRAW_CAP?'false':''};}
     let cell=vec2i(q/U.a.z);
     let sf=surface(q);
     let loose=textureLoad(tLoose,cell,0).xyz+.001*textureLoad(tA,cell,0).xyz;
@@ -176,9 +377,13 @@ fn driftGrain(local:u32, bank:u32){
       let kind=round(textureLoad(tKind,cell,0).x*255.);
       mat=select(5.,select(8.,9.,kind>=3.),kind>0.);
     }
-    if(loose.x>.015 && grass<.1){mat=1.;}
+    if(loose.x>.015 && grass<.1){
+      mat=${sandboxV2?'select(1.,12.,textureLoad(tX,cell,0).z<-.02 && c<.45)':'1.'};
+    }
     if(loose.y>.002 && loose.y>loose.x){mat=2.;}
     if(sf.y>.05){mat=select(6.,2.,textureLoad(tV,cell,0).z>.01);}
+    ${sandboxV2?`if(textureLoad(tS,cell,0).w>.12 && c<.55){mat=10.;}
+    if(surgeMat>0. && c<.62){mat=surgeMat;}`:''}
     p.kind=mat+.55;
     p.pos=vec3f(q.x,sf.x+.07+.29*j,q.y);
     p.vel=vec3f(0.,1.+2.*c,0.);
@@ -188,13 +393,13 @@ fn driftGrain(local:u32, bank:u32){
   let rate=timeAt(q);
   let dt=min(.23,U.grainTravel.w*max(0.,rate.x));
   if(rate.y>.3 || dt<=0.){
-    if(fresh){parts[i].life=0.;return;}
+    if(fresh){parts[i].life=0.;return ${BANK_DRAW_CAP?'false':''};}
     ${flow?'parts[i].kind=grainStamp(p.kind,0.,false);':''}
     countLive(p.life>=VORTEX${fused?',false':''});
-    return;
+    return ${BANK_DRAW_CAP?'shouldEmit(p,id,floor(p.kind))':''};
   }
   let material=floor(p.kind);
-  let heavy=material==1. || material==6. || material==7.;
+  let heavy=material==1. || material==6. || material==7. || material==12.;
   let held=p.life>=PACKED;
   let column=p.life==VORTEX;
   let drift=mode==2.;
@@ -386,14 +591,47 @@ fn driftGrain(local:u32, bank:u32){
     p.vel+=((targetAir-p.vel)*dragStep+accel*dt)/(1.+.5*dragStep);`:
     'p.vel+=(wind-p.vel)*min(1.,dt*drag)+dt*vec3f(g.y,-fall*g.x,g.w);'}
     ${fused?grainResponse:''}
+    if(U.extra[0].w>0.){
+      let toH=vec3f(U.extra[0].x,U.extra[1].y,U.extra[0].y)-p.pos;
+      let hd=length(toH);
+      if(hd<U.extra[0].z){
+        let hk=1.-hd/max(1.,U.extra[0].z);
+        let hdir=toH/max(hd,.2);
+        let swirl=cross(vec3f(0.,1.,0.),hdir);
+        let vin=min(55.,sqrt(18000.*max(1./max(hd,1.)-1./max(1.,U.extra[0].z),0.)));
+        let vt=min(45.,250./(hd+3.))*smoothstep(0.,.3,hk);
+        let wantH=hdir*(6.+.45*vin)+swirl*vt;
+        p.vel=mix(p.vel,wantH,min(1.,dt*(3.+7.*hk)*U.extra[0].w));
+      }
+    }
+    let oldPos=p.pos;
+    ${sandboxV2?`// Natural dust devils (whirls[1..2]) + Space Portals act on free 1M grains too!
+    if(anyDevil){
+      let hag=max(0.,p.pos.y-bil(tH,q).x);
+      let fnl=funnel(q,hag);
+      if(fnl.w>0.){p.vel=mix(p.vel,fnl.xyz,min(1.,dt*3.8*fnl.w));}
+    }
+    if(U.sun.w>.5){
+      ${columns?'parcelH=max(0.,p.pos.y-bil(tH,q).x);':''}
+      let fg=fieldAt(q);
+      if(abs(fg)>.01){p.vel.y-=fg*fall*dt;}
+    }`:''}
     ${fused&&contact?'p.pos+=(oldVel+p.vel)*(.5*dt);':'p.pos+=p.vel*dt;'}
+    ${sandboxV2?`if(U.portal[0].w>.05){
+      let p0=portalPass(oldPos,p.pos,p.vel,0.);
+      if(p0.w>.5){p.pos=p0.xyz;p.vel=portalTurn(p.vel,0.);}
+      else{
+        let p1=portalPass(oldPos,p.pos,p.vel,1.);
+        if(p1.w>.5){p.pos=p1.xyz;p.vel=portalTurn(p.vel,1.);}
+      }
+    }`:''}
     p.life=max(0.,p.life-dt);
     light=.31+.55*c;
   }
   ${flow?'var bounced=false;':''}
   ${contact?'var riseCode=0u;':''}
-  if(any(p.pos.xz<vec2f(0.)) || any(p.pos.xz>=vec2f(span)) ||
-     (U.extra[0].w>0. && distance(p.pos.xz,U.extra[0].xy)<U.extra[0].z)){
+  let swallowed=U.extra[0].w>0. && length(vec3f(U.extra[0].x,U.extra[1].y,U.extra[0].y)-p.pos)<U.extra[1].x*1.3+.4;
+  if(any(p.pos.xz<vec2f(0.)) || any(p.pos.xz>=vec2f(span)) || swallowed){
     p.life=0.;
   }else if(p.life<PACKED || !held || dist2>ball.w*ball.w*2.56){
     ${contact?`let bed=bil(tH,p.pos.xz);
@@ -427,13 +665,17 @@ fn driftGrain(local:u32, bank:u32){
       }else{`:''}
       ${fused&&contact?`if(p.life<MOTE){
         // Dissipate energy instead of kicking a resting grain back into
-        // the air at every update. Wind or a new cast may lift it again.
+        // the air at every update. Record signed landing chord so presentation
+        // stays continuous without dividing by the legacy .55 bounce factor.
         let normal=normalize(vec3f(-bed.y,1.,-bed.z));
         let speed=max(0.,-dot(p.vel,normal));
         let skid=p.vel+normal*speed;
         let friction=max(0.,1.-speed*.58/max(.001,length(skid)));
         let rebound=select(0.,speed*select(.07,.19,heavy),speed>2.4);
+        let depth=floorY+.018-p.pos.y;
+        let dy=p.vel.y*dt+depth;
         p.vel=skid*friction*.77+normal*rebound;
+        riseCode=u32(31.+sign(dy)*min(31.,round(16.*sqrt(abs(dy)))));
       }else{`:''}
       let lift=select(.28+.7*j,.10+.23*j,heavy);
       p.vel=vec3f(p.vel.x*.55,max(-p.vel.y*.23,lift),p.vel.z*.55);
@@ -444,14 +686,17 @@ fn driftGrain(local:u32, bank:u32){
     }
   }
   p.kind=${flow?'grainStamp(material+light,dt,bounced)':'material+light'};
-  ${contact?`if(bounced && granular && p.life<MOTE){
+  ${contact?`if(bounced && (${fused?'true':'granular'}) && p.life<MOTE){
     p.kind=bitcast<f32>((bitcast<u32>(p.kind)&0xfffe07ffu)|(riseCode<<11u));
   }`:''}
   parts[i]=p;
   if(p.life>0.){countLive(p.life>=VORTEX${fused?',dot(p.vel,p.vel)>.01':''});}
+  ${BANK_DRAW_CAP?'return shouldEmit(p,id,material);':''}
 }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
   let bank=u32(U.b.w)%${BANKS}u;
+  ${BANK_DRAW_CAP?`if(lane==0u){atomicStore(&emitMask[0],0u);atomicStore(&emitMask[1],0u);}
+  workgroupBarrier();`:''}
   ${shared?`// All 64 grains use at most two vortex centres. The condition
   // is uniform, including the last partial group. Keep the per-grain
   // collision sample at the new position in driftGrain.
@@ -462,8 +707,30 @@ fn driftGrain(local:u32, bank:u32){
     }
     workgroupBarrier();
   }`:''}
-  if(gid.x<${BANK_SIZE}u){driftGrain(gid.x,bank);}
+  ${BANK_DRAW_CAP?`var show=false;
+  if(gid.x<${BANK_SIZE}u){show=driftGrain(gid.x,bank);}
+  if(show){atomicOr(&emitMask[lane>>5u],1u<<(lane&31u));}
   workgroupBarrier();
+  let lo=atomicLoad(&emitMask[0]);let hi=atomicLoad(&emitMask[1]);
+  let total=countOneBits(lo)+countOneBits(hi);
+  let cap=min(${BANK_DRAW_CAP}u,u32(max(1024.,U.probes[2].z)));
+  let hdr=bank*${BANK_DRAW_STRIDE}u;
+  if(lane==0u && total>0u){
+    let cur=atomicLoad(&powderDrawIds[hdr]);
+    if(cur<cap){
+      let prev=atomicAdd(&powderDrawIds[hdr],total);
+      emitBase=prev;
+      if(prev+total>cap){atomicMin(&powderDrawIds[hdr],cap);}
+    }else{emitBase=cap;}
+  }
+  workgroupBarrier();
+  if(show){
+    let mask=select(lo,hi,lane>=32u);
+    let bit=1u<<(lane&31u);
+    let off=emitBase+countOneBits(mask&(bit-1u))+select(0u,countOneBits(lo),lane>=32u);
+    if(off<cap){atomicStore(&powderDrawIds[hdr+4u+off],${BASE_POOL}u+bank*${BANK_SIZE}u+gid.x);}
+  }`:`if(gid.x<${BANK_SIZE}u){driftGrain(gid.x,bank);}
+  workgroupBarrier();`}
   if(lane==0u){
     ${grainMotion?`let both=atomicLoad(&living);
     if(both!=0u){atomicAdd(&census[32u+2u*bank],both&${fused?'255u':'65535u'});}

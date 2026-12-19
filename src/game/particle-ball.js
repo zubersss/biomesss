@@ -13,6 +13,7 @@ export class ParticleBall {
     // centre displacement this step and elapsed seconds.
     this.data = new Float32Array(12);
     this.enabled = true;
+    this._impactTravel = null;
     this.reset();
   }
   reset(){
@@ -21,9 +22,15 @@ export class ParticleBall {
     this.driftSeconds=DRIFT_SECONDS;
     this.elapsed = 0;
     this.vx = this.vz = 0;
+    this.fireHeat = 0;
+    this.waterMass = 0;
+    this.iceMass = 0;
   }
   shift(x,z){
     if(this.data[3]>0){this.data[0]-=x;this.data[2]-=z;}
+  }
+  noteImpactTravel(dx,dy,dz){
+    this._impactTravel=[dx,dy,dz];
   }
   release(){
     const a=this.data;
@@ -51,6 +58,7 @@ export class ParticleBall {
       if(!live || a[6]!==mode){
         this.elapsed=0;
         this.vx=this.vz=0;
+        if(mode===BALL_HELD){this.fireHeat=0;this.waterMass=0;this.iceMass=0;}
       }
       this.elapsed+=dt;
       const radius=clamp(r*.205,.88,6)*(.72+.28*strength);
@@ -61,6 +69,27 @@ export class ParticleBall {
         : thrown && live ? Math.max(floor+radius+.2,y+(height-y)*Math.min(1,dt*5)) : height;
       a[4]=thrown?radius*2.15:Math.min(79,r*(1.6+clamp(b[slot+11],0,1)));
       a[5]=strength;a[6]=mode;a[7]=1;
+      // Track elemental material gathered into the orb (molten meteor, glacier bomb, tidal boulder).
+      if(mode===BALL_HELD){
+        const aim=powers.aimIs;
+        if(aim&&(aim.fire>.1||aim.heat>260))this.fireHeat=Math.min(1,this.fireHeat+dt*(.6+aim.fire));
+        const depth=powers.waterAt?.(a[0],a[2])||0;
+        if(depth>.12)this.waterMass=Math.min(1,this.waterMass+dt*.75);
+        const m=powers.map;
+        const iceH=m?.ice&&m.inside(a[0],a[2])?m._bilinear(m.ice,a[0],a[2],1,0):0;
+        if(iceH>.03)this.iceMass=Math.min(1,this.iceMass+dt*.85);
+        // Also absorb overlapping active elemental brushes (Fire, Water, Ice).
+        for(let j=0;j<96;j+=12){
+          const k=b[j+3],s=b[j+6]; if(!k||s<=0)continue;
+          const d=Math.hypot(b[j]-a[0],b[j+1]-a[2]);
+          if(d>b[j+2]+a[4])continue;
+          if(k===2&&b[j+7]<2.5)this.fireHeat=Math.min(1,this.fireHeat+dt*.9);
+          else if(k===5)this.iceMass=Math.min(1,this.iceMass+dt*.95);
+          else if(k===3)this.waterMass=Math.min(1,this.waterMass+dt*.85);
+        }
+        // Fire and ice cancel thermally inside the orb.
+        if(this.fireHeat>0&&this.iceMass>0){const q=Math.min(this.fireHeat,this.iceMass);this.fireHeat-=q;this.iceMass-=q;this.waterMass=Math.min(1,this.waterMass+q*.6);}
+      }
     }else if(a[6]===BALL_DRIFT && !powers.hole.on){
       const t=dt*clamp(powers.timeAt(x,z).scale,0,3);
       this.elapsed+=t;
@@ -74,9 +103,16 @@ export class ParticleBall {
       a[7]=clamp((this.driftSeconds-this.elapsed)/1.35,0,1);
       a[1]=Math.max(powers._height(a[0],a[2])+a[3],y+t*(.38-.24*this.elapsed));
     }else{
-      if(live)this.reset();
+      if(live){
+        this.reset();
+        if(this._impactTravel){
+          a[8]=this._impactTravel[0];a[9]=this._impactTravel[1];a[10]=this._impactTravel[2];
+          this._impactTravel=null;
+        }
+      }else if(a[8]||a[9]||a[10]){a[8]=a[9]=a[10]=0;}
       return;
     }
+    this._impactTravel=null;
     // Follow the centre through flight and terrain shifts. A jump in aim
     // over a hill starts a new capture instead of teleporting the old one.
     const dx=a[0]-x,dy=a[1]-y,dz=a[2]-z;

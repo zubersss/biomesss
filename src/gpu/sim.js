@@ -21,10 +21,10 @@ import { particlePipelines, particleDriverError, grainPipeline } from './particl
 import { carryFusion, legacyCarry } from './wgsl/carry.js';
 import { columnCover, columnBytes } from '../core/columns.js';
 import { SIM_LIVE, SIM_CARRY, SIM_SWEEP, SIM_POWDER, PARTICLE_CARRY, POWDER, directBankShader } from './wgsl/sim.js';
-import { BASE_POOL, POWDER_COUNT, BANK_SIZE, BANKS, RESIDENT, DRIFT_TIME, PowderClock, clearCounts } from './powder-clock.js';
+import { BASE_POOL, POWDER_COUNT, BANK_SIZE, BANKS, RESIDENT, DRIFT_TIME, BANK_DRAW_CAP, BANK_DRAW_STRIDE, powderIndirectBuffer, resetPowderIndirect, PowderClock, clearCounts } from './powder-clock.js';
 import { swarm } from '../core/mobile.js';
 import { whirlMotion } from '../core/whirl-motion.js';
-import { grainMotion, grainWork, grainFlow, wildPhysics } from '../core/mobile.js';
+import { grainMotion, grainWork, grainFlow, wildPhysics, sandboxV2 } from '../core/mobile.js';
 import { powerReach } from '../core/power-reach.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
@@ -194,6 +194,7 @@ export class Sim {
                     this.powderPipeline=grains.pipeline;
                     this.sharedWhirl=grainWork && grains.optimized;
                     this.grainFlow=grainFlow && grains.optimized;
+                    this.powderFallbackCompile=trial && grains.optimized ? ()=>compile(' independent grains fallback',directBankShader(false)) : null;
                   }
                   catch(error){
                     if(!particleDriverError(error))throw error;
@@ -337,9 +338,11 @@ export class Sim {
     const fresh = f => ({ f, fresh: true });
 
     this.maxParticles = BASE_POOL; this.particleCount = this.maxParticles;
+    this.powderDrawScale = 1;
     this.particleSlots=BASE_POOL+POWDER_COUNT;
     if(BANKS>1)this.powderClock=new PowderClock();
     this.particleBuf = device.createBuffer({ label: 'particles', size: this.particleSlots * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    this.powderDrawBuf = powderIndirectBuffer(device);
     // the particles' own count of themselves: per kind, how many are in view and how much of the picture they cover
     this.censusBuf = device.createBuffer({ label: 'particle census', size: CENSUS_SLOTS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     this.census = new Uint32Array(CENSUS_SLOTS+(dense?4:0));
@@ -391,7 +394,7 @@ export class Sim {
     this.declare('giants near', GIANTS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.giantBuf] });
     this.declare('grass near', GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr), fresh(Fi)], [], { samplers: 1, buffers: [this.grassBuf, this.villageRows] });
     for (let k = 0; k < GRASS_FAR.length; k++) this.declare('grass ring ' + k, GRASS_RING[k], [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.farBuf[k], this.villageRows] });
-    this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind, fresh(Gr), ...(dense?[fresh(Lf)]:[])], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
+    this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind, fresh(Gr), ...(dense?[fresh(Lf)]:[])], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf, ...(this.powderDrawBuf ? [this.powderDrawBuf] : [])] });
     this.declare('probe', PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     this.declare('folk probe', FOLK_PROBE, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(Lf)], [], { samplers: 1, buffers: [this.folkIn, this.folkOut] });
     // (the far map, made from the seed map as it is finished, so the two are current together; it wraps as the seed map)
@@ -592,6 +595,7 @@ export class Sim {
       reset.clearBuffer(this.particleBuf);
       reset.clearBuffer(this.censusBuf);
       this.device.queue.submit([reset.finish()]);
+      if(this.powderDrawBuf)resetPowderIndirect(this.device,this.powderDrawBuf);
     }
     // Prime the point pipeline on the empty buffer during startup.
     this.powderClock?.reset();
@@ -743,6 +747,12 @@ export class Sim {
     }
     // the particles, the fine window, and what was read back about the ground, moved likewise
     this._shiftParticles(dx, dz);
+    // Keep stored whirl centres in the shifted window frame so whirlMotion() does not
+    // mistake a streaming shift for a teleport and clear accumulated PowderClock sweeps.
+    const wu = this.ubo?.data;
+    if (wu) for (let i = 0; i < 4; i++) if (wu[SIM_WHIRLS + i * 4 + 3] > 0) {
+      wu[SIM_WHIRLS + i * 4] -= dx; wu[SIM_WHIRLS + i * 4 + 1] -= dz;
+    }
     const fc = dx / FINE_CELL, fz = dz / FINE_CELL;
     this.fineOrigin[0] -= fc; this.fineOrigin[1] -= fz; this.finePrev[0] -= fc; this.finePrev[1] -= fz;
     const mv = (a, ch) => { shiftArray(a, nw, ch, ci, cj); };
@@ -1043,24 +1053,30 @@ export class Sim {
     }
     // flags, so that the stages need not look for what is not there: time bent anywhere, a strike or a ring, bloom
     let mTime = 0, mStrike = 0, mBloom = 0, ring = 0, strongest = 0;
-    let element=0,fog=0,density=0;
+    let element=0,elementMask=0,fog=0,density=0;
     for (let i = 0; i < MAX_BRUSHES; i++) {
       const k = i * 12, kind = b[k + 3], strength = b[k + 6];
       if(wildPhysics){
-        // Reuse two unused probe lanes. Select once per frame, so no
-        // grain has to loop over all eight casts and eight fog banks.
+        // Reuse unused probe lanes. In sandboxV2 pack an 8-bit bitmask of ALL
+        // active elemental brushes so concurrent combo casts all drive 1M grains.
         const weight=u[SIM_FOGS+4*i+3];
         if(weight>density){density=weight;fog=i+1;}
-        if(!element&&strength>0&&(kind===2||kind===3||kind===5||kind===6||kind===7||kind===9))element=i+1;
+        const elemHit=strength>0&&(kind===2||kind===3||kind===5||kind===6||kind===7||kind===9||(sandboxV2&&kind===4));
+        if(elemHit){
+          if(!element)element=i+1;
+          elementMask|=(1<<i);
+        }
       }
       if (strength <= 0) continue;
       if (kind === 16) mTime = 1; else if (kind === 6 || kind === 15) mStrike = 1; else if (kind === 9) mBloom = 1;
       // Mark only Gravity's circular fronts. Negative fan values still
       // give the full circle in all world shaders. Keep this push out
-      // of the persistent wind grid sampled by the caster after landing.
+      // of the persistent wind grid sampled by the caster after landing,
+      // while still passing the ring to the independent grain pool.
       if (casterSafe && kind===15 && world.castPulses?.[i-1]?.tag==='gravityRing') {
         u[SIM_HEAD+k+11]=-1;
-      } else if (IMPACTS && kind === 15 && strength > strongest && b[k + 7] < b[k + 2] * 1.1 + 3.2) {
+      }
+      if (IMPACTS && kind === 15 && strength > strongest && b[k + 7] < b[k + 2] * 1.1 + 3.2) {
         ring = i + 1; strongest = strength;
       }
     }
@@ -1082,9 +1098,15 @@ export class Sim {
     if (world.hole) u.set(world.hole, SIM_EXTRA);
     const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
     for (let i = 0; i < PROBES; i++) { u[po + i * 4] = this.probePoints[i * 2]; u[po + i * 4 + 1] = this.probePoints[i * 2 + 1]; }
-    // Probe positions use xy only. Reuse the spare zw lanes for wind inputs.
+    // Probe positions use xy only. Reuse the spare zw lanes for wind/grain inputs.
     u[po+2]=squallWeight(world);
-    if(wildPhysics){u[po+6]=element;u[po+7]=fog;}
+    const anyForce=!!(elementMask||ring||(world.hole&&world.hole[3]>0)||(world.splashes?.a?.[2]>0.05));
+    if(sandboxV2){
+      u[po+3]=anyForce?1:0;
+      u[po+6]=elementMask;
+      u[po+7]=fog;
+      u[po+10]=Math.max(1024,Math.round(BANK_DRAW_CAP*(this.powderDrawScale??1)));
+    }else if(wildPhysics){u[po+6]=element;u[po+7]=fog;}
     u[po+11]=pl.flying?Math.max(0,1-(pl.altitude||0)/14)*Math.min(1,.16+(pl.airSpeed||0)/30):0;
     u[po+14]=pl.vx||0;u[po+15]=pl.vz||0;
     // tiles at rest (see REST in wgsl/sim.js): may the water stages skip dry tiles this step, may the ground state
@@ -1161,6 +1183,9 @@ export class Sim {
       else if (st.name === 'ground state') { tl.groundRuns++; if (u[SIM_REST + 2] === 1) tl.marksRested++; this.marksQuiet = this._marksNow ? 0 : Math.min(this.marksQuiet + 1, 1000); }
       if (st.name === 'particles') {
         clearCounts(enc,this.censusBuf,s);
+        if(this.powderDrawBuf && this.powderPipeline){
+          enc.clearBuffer(this.powderDrawBuf, 4*(s%BANKS)*BANK_DRAW_STRIDE, 4);
+        }
         if (!st.pipeline) continue;
       }
       if (st.name === 'folk probe') { this.folkPoints[0] = this.folkN; this.device.queue.writeBuffer(this.folkIn, 0, this.folkPoints, 0, (this.folkN + 1) * 4); }
@@ -1186,12 +1211,19 @@ export class Sim {
         pass.dispatchWorkgroups(groups);
         if (st.spawn) { pass.setPipeline(st.spawn); pass.dispatchWorkgroups(groups); }
         if(this.powderPipeline){
-          const wasActive=this.powderTime>0;
-          this.powderTime=this.carryOn?DRIFT_TIME:Math.max(0,this.powderTime-world.dt);
-          this.clearPowder=wasActive && this.powderTime===0;
-          if(RESIDENT || this.powderTime>0){
+          if(sandboxV2 && this.powderDrawBuf){
+            this.powderTime=DRIFT_TIME;
+            this.clearPowder=false;
             pass.setPipeline(this.powderPipeline);
-            pass.dispatchWorkgroups(Math.ceil((this.powderTime>0?BANK_SIZE:RESIDENT)/64));
+            pass.dispatchWorkgroups(Math.ceil(BANK_SIZE/64));
+          }else{
+            const wasActive=this.powderTime>0;
+            this.powderTime=this.carryOn?DRIFT_TIME:Math.max(0,this.powderTime-world.dt);
+            this.clearPowder=wasActive && this.powderTime===0;
+            if(RESIDENT || this.powderTime>0){
+              pass.setPipeline(this.powderPipeline);
+              pass.dispatchWorkgroups(Math.ceil((this.powderTime>0?BANK_SIZE:RESIDENT)/64));
+            }
           }
         }
       }

@@ -166,6 +166,35 @@ export class Arcana {
     this._sound('bolt',.4*power);
     q.x=tx;q.y=ty;q.z=tz;q.wait=.16;
   }
+  // Lightning + Water synergy: branching surface electric arc chains skip across
+  // connected wet lakes, flooded craters, wet houses and debris.
+  chainWater(x,y,z,power,pw,m,folk){
+    const reach=14+10*power;
+    let cx=x,cy=y,cz=z,hops=0;
+    const baseAng=(x*.17+z*.23)%(TAU);
+    for(let h=0;h<3;h++){
+      let bx=0,by=0,bz=0,found=false;
+      for(let i=0;i<8;i++){
+        const a=baseAng+h*1.9+i*.785398,dist=reach*(.55+.35*((i+h)%2));
+        const px=cx+Math.cos(a)*dist,pz=cz+Math.sin(a)*dist;
+        if(px<4||pz<4||px>m.size-4||pz>m.size-4)continue;
+        const depth=pw.waterAt(px,pz);
+        if(depth>.2){bx=px;by=m.solidAt(px,pz)+depth+.25;bz=pz;found=true;break;}
+      }
+      if(!found)break;
+      const p=power*(.72-h*.16);
+      this._stroke(FORK,.34,cx,cy,cz,.28+.18*p,BLUE,bx-cx,by-cy,bz-cz,.05*h);
+      this._stroke(SPRAY,.52,bx,by,bz,2.4+2*p,BLUE,0,0,0,.05*h);
+      if(folk?.houses)for(const hs of folk.houses){
+        if(!hs.cut&&hs.damage<1&&Math.hypot(hs.x-bx,hs.z-bz)<hs.rad+5){
+          hs.damage=Math.min(1,hs.damage+.22*p);
+        }
+      }
+      if(pw.pulses.some(slot=>slot.t<=0))pw._pulse(.16,bx,bz,2.6,6,0,0,p*.45,0,by,1);
+      cx=bx;cy=by;cz=bz;hops++;
+    }
+    return hops;
+  }
   // Use the sight ray for masonry. A bounded cone around the reticle
   // accommodates the difference between the chase camera and the hand.
   _target(key,p,c,m,pw,folk,plants,area) {
@@ -325,7 +354,7 @@ export class Arcana {
       this._impact(p,pw,m,folk,x,y,z,2.8+(8+3*area)*q,q,true,a.tree);
     }else if(key==='wave'){
       Object.assign(this.wave,{life:1.8,x:p.x,y:p.y,z:p.z,ux:a.ux,uz:a.uz,
-        hit:false,area,breached:false,step:0,scorched:false});
+        hit:false,area,breached:false,step:0,scorched:false,steamed:false});
     }else if(key==='shear'){
       const r=5+area*8,seam=Math.max(m.solidAt(x,z)+.95,y);
       this._stroke(SLASH,.41,x-a.uz*r,seam,z+a.ux*r,1.2,WARM,2*a.uz*r,0,-2*a.ux*r);
@@ -375,6 +404,11 @@ export class Arcana {
       w.scorched=true;
       this.groundImpact?.(w.x,w.y,w.z,half*.72,.45,'wave');
       this._stroke(SPRAY,.72,w.x,w.y+.35,w.z,half*.69,WARM);
+    }
+    // Firebreak sweeping across water/lakes triggers explosive steam detonation!
+    if(wildPhysics&&!w.steamed){
+      const wd=pw.waterAt(w.x,w.z);
+      if(wd>.25){w.steamed=true;pw.steamDetonation?.(w.x,w.z,half*.85,.75,wd);}
     }
     this._show(WALL,w.x,w.y+.3,w.z,half,WARM,Math.min(1,w.life*5),false,u,w.ux,0,w.uz);
     // Sweep a strip between the old and new edges. Use the nearest point

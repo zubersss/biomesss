@@ -1,10 +1,11 @@
 // WGSL shared by the drawing shaders.
 import { BENDW } from '../../game/bendwarp.js';
-import { lightPower, castShadow, wideLight, classicClouds, smoothClouds, twilight, nightAir, lantern, grainFlow } from '../../core/mobile.js';
+import { lightPower, castShadow, wideLight, classicClouds, smoothClouds, twilight, nightAir, lantern, grainFlow, sandboxV2 } from '../../core/mobile.js';
 import { LANTERN } from './lantern.js';
 import { CASTER, SHADOW_FLOATS } from '../lamp-shadow.js';
 export const GRAIN_FRAME = lantern ? 868 : lightPower ? 864 : 608;
-export const FRAME_FLOATS = GRAIN_FRAME + (grainFlow ? 16 : 0) + (castShadow ? SHADOW_FLOATS : 0);
+export const DYN_FRAME = GRAIN_FRAME + (grainFlow ? 16 : 0);
+export const FRAME_FLOATS = DYN_FRAME + (sandboxV2 ? 64 : 0) + (castShadow ? SHADOW_FLOATS : 0);
 // How much crisper the near clouds' outlines are drawn (cloudCrisp, below): 1 in the game; a test may set it from the
 // page's address, ?cl_crisp=, to compare (as the cloud body's own figures, cloudbody.js knob).
 const QS = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
@@ -115,9 +116,75 @@ struct Frame {
   ${lightPower?'lampMask : array<vec4u,64>,':''}
   ${lantern?'zone : vec4f,':''}
   ${grainFlow?'grainStep : array<vec4f,4>,':''}
+  ${sandboxV2?'dynPos : array<vec4f,8>, dynCol : array<vec4f,8>,':''}
   ${castShadow?'caster : array<vec4f,9>,':''}
 }
 @group(0) @binding(0) var<uniform> F : Frame;
+${sandboxV2?`// Unified 8-slot colored dynamic world lights (fireballs, firenados, arcana, lightning, rifts, molten craters).
+// Zero extra texture slots; fast early-out when slot 0 is inactive.
+fn dynLightsAt(world:vec3f, normal:vec3f, base:vec3f)->vec3f{
+  if(F.dynPos[0].w<=0.){return vec3f(0.);}
+  var acc=vec3f(0.);
+  let vdir=normalize(F.cam.xyz-world+vec3f(0.,1e-4,0.));
+  for(var i=0;i<8;i++){
+    let lp=F.dynPos[i];
+    if(lp.w<=0.){break;}
+    let d=lp.xyz-world;
+    let d2=dot(d,d);
+    let u=d2*lp.w*lp.w;
+    if(u>=1.){continue;}
+    let edge=1.-u;
+    let lc=F.dynCol[i];
+    let att=lc.w*edge*edge/(1.+d2*lp.w*lp.w*5.5+d2*0.035);
+    let dir=d*inverseSqrt(max(d2,.04));
+    let ndl=clamp(dot(dir,normal)*.78+.22,0.,1.);
+    let hv=normalize(dir+vdir);
+    let nh=max(0.,dot(normal,hv));
+    let nh4=nh*nh*nh*nh;
+    acc+=(base*(.28+.72*ndl)+vec3f(.045*nh4*nh4))*lc.rgb*att;
+  }
+  return acc/(1.+.22*max(acc.r,max(acc.g,acc.b)));
+}
+fn dynLightsFill(world:vec3f)->vec3f{
+  if(F.dynPos[0].w<=0.){return vec3f(0.);}
+  var acc=vec3f(0.);
+  for(var i=0;i<8;i++){
+    let lp=F.dynPos[i];
+    if(lp.w<=0.){break;}
+    let d=lp.xyz-world;
+    let d2=dot(d,d);
+    let u=d2*lp.w*lp.w;
+    if(u>=1.){continue;}
+    let edge=1.-u;
+    let lc=F.dynCol[i];
+    acc+=lc.rgb*(lc.w*edge*edge/(1.+d2*lp.w*lp.w*4.5+d2*0.03));
+  }
+  return acc/(1.+.28*max(acc.r,max(acc.g,acc.b)));
+}
+fn dynLightsMirror(world:vec3f, ray:vec3f, fres:f32)->vec3f{
+  if(F.dynPos[0].w<=0.){return vec3f(0.);}
+  var acc=vec3f(0.);
+  for(var i=0;i<8;i++){
+    let lp=F.dynPos[i];
+    if(lp.w<=0.){break;}
+    let d=lp.xyz-world;
+    let d2=dot(d,d);
+    let u=d2*lp.w*lp.w;
+    if(u>=1.||d.y<=0.){continue;}
+    let t=max(0.,dot(d,ray));
+    let miss=d-ray*t;
+    let w=0.8+0.12*t;
+    let sp=1./(1.+dot(miss,miss)/(w*w));
+    let edge=1.-u;
+    let lc=F.dynCol[i];
+    acc+=lc.rgb*(lc.w*edge*edge*sp*sp*(.18+.82*fres)*1.4);
+  }
+  return acc/(1.+.25*max(acc.r,max(acc.g,acc.b)));
+}`:`
+fn dynLightsAt(world:vec3f, normal:vec3f, base:vec3f)->vec3f{return vec3f(0.);}
+fn dynLightsFill(world:vec3f)->vec3f{return vec3f(0.);}
+fn dynLightsMirror(world:vec3f, ray:vec3f, fres:f32)->vec3f{return vec3f(0.);}
+`}
 ${castShadow?CASTER:''}
 ${lantern?LANTERN:`
 // The size control sets the lit radius. Widen the soft centre as the
@@ -128,20 +195,22 @@ fn lampFalloff(d2:f32,r:f32)->f32{
   return 5.6*F.lamp.w*edge*edge/(1.+d2/(core*core));
 }
 fn lampFill(world:vec3f)->vec3f{
+  var acc = dynLightsFill(world);
   ${wideLight?`if(F.lamp.w>0.){
     let d=world-F.lamp.xyz;
-    return vec3f(1.,.57,.225)*lampFalloff(dot(d,d),F.lampInfo.x)*.61;
+    acc += vec3f(1.,.57,.225)*lampFalloff(dot(d,d),F.lampInfo.x)*.61;
   }`:''}
-  return vec3f(0.);
+  return acc;
 }
 // Keep shadow lookup off pixels outside the local light. A finite area
 // source avoids an infinite hot spot at contact. The last metre fades out.
 fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
+  var out = dynLightsAt(world, normal, base);
   ${lightPower?`
   let d=F.lamp.xyz-world;
   let d2=dot(d,d);
   let r=F.lampInfo.x;
-  if(F.lamp.w<=0. || d2>=r*r){return vec3f(0.);}
+  if(F.lamp.w>0. && d2<r*r){
   let dir=d*inverseSqrt(max(d2,.001));
   var vis=1.;
   if(surface){
@@ -163,8 +232,9 @@ fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
   let tint=mix(vec3f(1.,.39,.09),vec3f(1.,.63,.245),F.lampInfo.y);
   let glow=(base*diffuse+spec)*tint*${wideLight?'lampFalloff(d2,r)':'(F.lamp.w*edge*edge*(23.+r*.76)/(d2+3.))'};
   // Keep shape on white fabric and ice under a fully charged lamp.
-  return glow${wideLight?'/(1.+.28*max(glow.r,glow.g))':''};
-  `:'return vec3f(0.);'}
+  out += glow${wideLight?'/(1.+.28*max(glow.r,glow.g))':''};
+  }`:''}
+  return out;
 }
 `}
 // The Space power's bend (game/bendwarp.js, where the shape is told; this is the same sum): how far a point of the
@@ -369,7 +439,19 @@ fn hazeThrough(t : vec3f) -> vec3f { return exp(-(vec3f(t.x + t.z) + t.y * vec3f
 fn hazeOver(col : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   let t = airTau(world.y, dist);
   let T = hazeThrough(t);
-  return col * T + airTint(view, 1.0 - exp(-(t.x + t.y + t.z))) * (1.0 - T);
+  var out = col * T + airTint(view, 1.0 - exp(-(t.x + t.y + t.z))) * (1.0 - T);
+  ${sandboxV2 ? `// World-space cloud-shadow aerial shafts along mid-range sunlit views (0 extra texture slots).
+  if (dist > 55.0 && F.sunDir.w < 0.85) {
+    let fwd = pow(max(dot(-view, F.sunDir.xyz), 0.0), 4.0);
+    let sunAmt = (1.0 - smoothstep(0.55, 0.85, F.sunDir.w)) * smoothstep(0.02, 0.25, F.sunDir.y);
+    if (fwd * sunAmt > 0.015) {
+      let s1 = cloudShadowQuick(mix(F.cam.xyz, world, 0.36));
+      let s2 = cloudShadowQuick(mix(F.cam.xyz, world, 0.72));
+      let shaft = (0.5 * (s1 + s2)) * smoothstep(55.0, 260.0, dist) * (1.0 - smoothstep(1400.0, 4200.0, dist));
+      out += F.sunColor.rgb * (F.sunColor.a * shaft * fwd * sunAmt * 0.11 * (1.0 - 0.6 * F.skyTop.w));
+    }
+  }` : ''}
+  return out;
 }
 fn airAmt(y : f32, dist : f32) -> f32 {
   let t = airTau(y, dist);
@@ -677,10 +759,11 @@ fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
     }
     tau += max(wide, 0.0);
   }
-  let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15;
+  let dynFog = dynLightsFill(ro + rd * min(dist * 0.5, 45.0)) * 0.65;
+  let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15 + dynFog;
   // (steam is white as a cloud is, a touch cool, as bright as the mist would be: in the mist's colour, which takes the
   // horizon's, it stood tan over a desert pond (round 2, team B's notes))
-  let steamC = vec3f(dot(fogC, vec3f(0.30, 0.59, 0.11))) * vec3f(1.04, 1.06, 1.10);
+  let steamC = vec3f(dot(fogC, vec3f(0.30, 0.59, 0.11))) * vec3f(1.04, 1.06, 1.10) + dynFog * 0.5;
   return mix(mix(fogC, steamC, tauS / max(tau, 1e-5)), col, exp(-tau));
 }
 `;

@@ -1,10 +1,11 @@
 // A second range in the existing position / life / velocity / kind
 // buffer. The ordinary pool, its governor and its material cards are
 // independent. These are one-pixel grains with persistent world state.
-import {longDrift,lantern,grainMotion,grainWork,grainFlow,grainContact,wildPhysics} from '../../core/mobile.js';
-import {FRAME} from './common.js';
+import {longDrift,lantern,grainMotion,grainWork,grainFlow,grainContact,wildPhysics,sandboxV2,grains,swarm} from '../../core/mobile.js';
+import {FRAME,SKY} from './common.js';
 import {driftStep,CLOCK_HZ} from './drift.js';
-import {BASE_POOL,BANKS,BANK_SIZE,RESIDENT,DRAW_BANK,SAMPLE_ADVANCE} from '../powder-clock.js';
+import {BASE_POOL,BANKS,BANK_SIZE,RESIDENT,DRAW_BANK,SAMPLE_ADVANCE,BANK_DRAW_CAP,BANK_DRAW_STRIDE} from '../powder-clock.js';
+export const POWDER_DRAW_BINDING=(grains?5:4)+(swarm?1:0);
 
 // Uses the particle stage's existing terrain and power bindings. Life
 // encodes three states: tucked in the ball (8), in a column (4), or
@@ -153,7 +154,7 @@ fn powder(id:u32){
     light=.3+.56*c;
   }
   if(any(pt.pos.xz<vec2f(0.)) || any(pt.pos.xz>=vec2f(worldSize)) ||
-     distance(pt.pos.xz,U.cam.xz)>200. || (U.extra[0].w>0. && distance(pt.pos.xz,U.extra[0].xy)<U.extra[0].z)){
+     distance(pt.pos.xz,U.cam.xz)>200. || (U.extra[0].w>0. && length(vec3f(U.extra[0].x,U.extra[1].y,U.extra[0].y)-pt.pos)<U.extra[1].x*1.3+.4)){
     pt.life=0.;
   }else if(pt.life<4. || !held || distance2>ball.w*ball.w*2.56){
     let floorY=bil(tH,pt.pos.xz).x;
@@ -185,7 +186,7 @@ fn grainPosition(p:Particle,step:vec4f,age:f32)->vec3f{
   if(p.life==32.){return p.pos+p.vel*age;}
   let bits=bitcast<u32>(p.kind);
   let dt=f32(bits&1023u)*(1./${CLOCK_HZ}.);
-  ${grainContact?`if(p.life<32. && p.kind<3. && (bits&1024u)!=0u){
+  ${grainContact?`if(p.life<32. && ${wildPhysics?'true':'p.kind<3.'} && (bits&1024u)!=0u){
     // Compare drift.js. Keep the landing chord through the bank interval.
     let rise=f32((bits>>11u)&63u)-31.;
     return p.pos+vec3f(p.vel.x*dt,rise*abs(rise)/256.,p.vel.z*dt)*step.w;
@@ -199,13 +200,20 @@ export function powderDraw(struct,trim=grainWork,flow=grainFlow){
   // Outside the existing fade, the premultiplied colour and alpha are
   // both zero and the point pass never writes depth. Cull before shading.
   const clipDepth=trim?'o.clip.w<=.6 || o.clip.w>=220.':'o.clip.w<=.35';
+  const indirect=BANK_DRAW_CAP>0;
   return /* wgsl */`
 ${FRAME}
+${sandboxV2?SKY:''}
 ${struct}
 ${flow?grainPosition:''}
 @group(1) @binding(0) var<storage,read> parts:array<Particle>;
+${indirect?`@group(1) @binding(${POWDER_DRAW_BINDING}) var<storage,read> powderDrawIds:array<u32>;`:''}
 struct GrainVertex { @builtin(position) clip:vec4f, @location(0) rgba:vec4f }
-${longDrift?`@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) tick:u32)->GrainVertex{
+${indirect?`@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) bank:u32)->GrainVertex{
+  let i=powderDrawIds[bank*${BANK_DRAW_STRIDE}u+4u+vertex];
+  let windowFade=1.;
+  let age=${flow?'(1.+F.grainStep[bank].w)*clamp(F.misc.y,0.,.045)*f32('+BANKS+'u)':`f32((u32(F.misc.x)+${BANKS}u-bank)%${BANKS}u)*clamp(F.misc.y,0.,.045)`};
+`:longDrift?`@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) tick:u32)->GrainVertex{
   let bank=vertex%${BANKS}u;
   let slot=vertex/${BANKS}u;
   // Preserve the resident layer. Move the sampling window through all
@@ -228,20 +236,26 @@ ${longDrift?`@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_i
   let along=select(age,age-${BANKS-1}.*clamp(F.misc.y,0.,.045),p.life==36. || p.life==40.);
   let pos=p.pos+p.vel*along;`:'let pos=p.pos+p.vel*age;'}
   o.clip=toClip(pos);
-  if(${clipDepth} || any(abs(o.clip.xy)>vec2f(o.clip.w))){o.clip=vec4f(2.,2.,2.,1.);return o;}`:'o.clip=toClip(p.pos);'}
+  if(${clipDepth} || any(abs(o.clip.xy)>vec2f(o.clip.w))){o.clip=vec4f(2.,2.,2.,1.);return o;}`:'let pos=p.pos; o.clip=toClip(pos);'}
   let mat=i32(p.kind);
   let variation=fract(f32(i)*.618034);
   var tint=F.pal[11].rgb*vec3f(.94,.77,.61);
-  if(mat==2){tint=vec3f(.85,.92,1.);}
-  if(mat==3){tint=vec3f(.54,.34,.10);}
+  if(mat==2){tint=vec3f(.86,.93,1.);}
+  if(mat==3){tint=${sandboxV2?'mix(F.leaf.rgb,mix(vec3f(.72,.30,.08),vec3f(.52,.33,.11),variation),F.leaf.a*.65)':'vec3f(.54,.34,.10)'};}
   if(mat==4){tint=mix(vec3f(.08,.19,.025),vec3f(.49,.55,.12),variation);}
   if(mat==5){tint=mix(vec3f(.98,.11,.025),vec3f(1.,.71,.16),variation);}
-  if(mat==6){tint=vec3f(.40,.68,.86);}
-  ${longDrift?`if(mat==7){tint=mix(vec3f(.18,.09,.045),vec3f(.50,.31,.155),variation);}
+  if(mat==6){tint=${sandboxV2?'vec3f(.74,.88,.96)':'vec3f(.40,.68,.86)'};}
+  ${longDrift?`if(mat==7){tint=${sandboxV2?'mix(F.pal[3].rgb,F.pal[4].rgb,variation)':'mix(vec3f(.18,.09,.045),vec3f(.50,.31,.155),variation)'};}
   if(mat==5){tint=F.flora[min(2,i32(variation*3.))].rgb;}
-  if(mat==8){tint=vec3f(.96,.94,.80);}
-  if(mat==9){tint=mix(vec3f(.42,.16,.026),vec3f(1.,.71,.09),variation);}
+  if(mat==8){tint=vec3f(.96,.95,.86);}
+  if(mat==9){tint=mix(vec3f(.48,.18,.03),vec3f(1.,.74,.10),variation);}
   if(mat==4){tint=mix(F.grass[0].rgb,F.grass[1].rgb,variation)*vec3f(.93,.99,.87);}
+  if(mat==10){tint=mix(vec3f(1.6,.22,.02),vec3f(3.2,1.35,.28),clamp(p.life/4.5,0.,1.));}
+  if(mat==11){tint=mix(vec3f(.96,.88,.54),vec3f(1.,.96,.72),variation);}
+  if(mat==12){
+    let tw=pow(max(sin(F.cam.w*(8.+variation*36.)+variation*280.),0.),10.);
+    tint=mix(vec3f(.36,.80,.72),vec3f(.70,.98,.93),variation)*(1.+2.8*tw)+vec3f(1.4)*tw;
+  }
   if(p.life==32.){tint=vec3f(.97,.79,.43);}`:''}
   ${wildPhysics&&flow?`if(p.life>=40.){
     if(mat==4){tint=mix(tint,vec3f(.105,.119,.028),.46);}
@@ -250,14 +264,37 @@ ${longDrift?`@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_i
   }`:''}
   let light=F.sunColor.rgb*F.sunColor.a*.75+F.skyTop.rgb*.55+F.skyHorizon.rgb*.23;
   let shade=(.28+1.26*fract(p.kind))*(.71+.58*variation);
-  var rgb=tint*light*shade;
-  ${lantern?'if(F.lamp.w>0.){rgb+=tint*lampFill(p.pos);}':''}
+  ${sandboxV2?`let emissive=mat==10;
+  let cs=select(cloudShadowQuick(pos),1.,emissive);
+  let cloudShade=mix(mix(.38,.18,1.-smoothstep(.08,.34,cs)),1.,cs);
+  var rgb=select(tint*light*shade*cloudShade,tint,emissive);
+  // Subtle sunlit forward scattering on delicate flower pollen & water spray
+  let toEye=F.cam.xyz-pos; let de=max(length(toEye),.01); let viewDir=toEye/de;
+  if(mat==11 || mat==6){
+    let back=pow(max(dot(-viewDir,F.sunDir.xyz),0.),4.);
+    rgb+=tint*F.sunColor.rgb*F.sunColor.a*select(.25,.55,mat==11)*back*cs;
+  }
+  ${lantern?'rgb+=tint*lampFill(pos);':''}
+  for(var bi=0;bi<4;bi++){
+    let bo=F.bolts[bi]; if(bo.w>0.){let d2=dot(pos-bo.xyz,pos-bo.xyz); rgb+=tint*vec3f(.8,.9,1.35)*(bo.w*240./(d2+32.));}
+    let bo2=F.bolts2[bi]; if(bo2.w>0.){let d2=dot(pos-bo2.xyz,pos-bo2.xyz); rgb+=tint*vec3f(.8,.9,1.35)*(bo2.w*240./(d2+32.));}
+  }
+  if(F.fx.w>0.){rgb=timeTint(rgb,pos.xz);}
+  if(de>35.){rgb=select(hazeOver(rgb,pos,viewDir,de),rgb*hazeThrough(airTau(pos.y,de)),emissive);}
+  if(F.fx.z>0.){
+    let fogged=fogBanks(rgb,viewDir,de);
+    rgb=select(fogged,rgb*.55+fogged*.45,emissive);
+  }
+  let cb=cloudsBetween(pos,de);`:`var rgb=tint*light*shade;
+  ${lantern?'rgb+=tint*lampFill(pos);':''}`}
   ${longDrift?`// Match integrated opacity as the point sample shrinks.
   let density=select(${wildPhysics&&flow?'.76':'.535'},.28,p.life==36.);
-  let tail=select(.30,.44,(mat>=2 && mat<=5) || mat>=8);
-  let alpha=windowFade*smoothstep(.6,3.5,o.clip.w)*(1.-smoothstep(112.,220.,o.clip.w))*
-    smoothstep(0.,3.4,p.life)*select(tail,density,p.life>=36.);`:`let density=select(.16,.095,p.life==4.);
-  let alpha=smoothstep(.45,3.,o.clip.w)*smoothstep(0.,.55,p.life)*select(.26,density,p.life>=4.);`}
+  let tail=select(.34,.52,(mat>=2 && mat<=5) || mat>=8);
+  var alpha=windowFade*smoothstep(.55,3.2,o.clip.w)*(1.-smoothstep(125.,220.,o.clip.w))*
+    smoothstep(0.,2.6,p.life)*select(tail,density,p.life>=36.);`:`let density=select(.16,.095,p.life==4.);
+  var alpha=smoothstep(.45,3.,o.clip.w)*smoothstep(0.,.55,p.life)*select(.26,density,p.life>=4.);`}
+  ${sandboxV2?`if(cb.a>0.){alpha*=(1.-cb.a);}
+  if(mat==10){o.rgba=vec4f(rgb*alpha,0.);return o;}`:''}
   o.rgba=vec4f(rgb*alpha,alpha);
   return o;
 }

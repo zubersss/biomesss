@@ -116,9 +116,32 @@ export class WaterBalls {
       }
       // flying: steered while the thumb stays down, falling in an arc
       if (b.steer) { const k = Math.min(1, dt * WATER_BALL.steer); b.vx += (b.steer.dx * b.steer.v - b.vx) * k; b.vz += (b.steer.dz * b.steer.v - b.vz) * k; }
+      // Black Hole spirals flying water/ice balls inward toward its accretion ring!
+      const hole = bends?.hole;
+      if (hole?.on && hole.reach > 0) {
+        const hx = hole.x - b.x, hz = hole.z - b.z, hd = Math.hypot(hx, hz);
+        if (hd < hole.reach) {
+          const pull = dt * 65 * hole.pull * (1 - hd / hole.reach) / Math.max(2, hd);
+          b.vx += (hx + 0.35 * hz) * pull; b.vz += (hz - 0.35 * hx) * pull;
+          b.vy += (hole.y - b.y) * pull * 0.4;
+          if (hd < hole.eventR + b.r * 0.6) { this._drop(b); continue; }
+        }
+      }
       b.vy -= WATER_BALL.fall * dt;
+      const sx = b.x, sz = b.z;
       if (bends) { bends.bendMove(b.x, b.z, b.vx * dt, b.vz * dt, WBM); b.x += WBM[0]; b.z += WBM[1]; } else { b.x += b.vx * dt; b.z += b.vz * dt; }
       b.y += b.vy * dt;
+      // Space Portals: flying water/ice balls pass cleanly through linked doorways!
+      if (bends?.portalSide && bends.portals?.[7] > 0 && (b.warps || 0) < 2) {
+        for (let pk = 0; pk < 2; pk++) {
+          const s0 = bends.portalSide(pk, sx, sz), s1 = bends.portalSide(pk, b.x, b.z);
+          if (!bends.portalCross(pk, s0, s1, b.x, b.y, b.z)) continue;
+          const tr = bends.portalCarry(pk, b.x, b.y, b.z, b.vx, b.vz);
+          b.x = tr.x; b.y = Math.max(ground(tr.x, tr.z) + b.r, tr.y); b.z = tr.z;
+          b.vx = tr.vx; b.vz = tr.vz; b.warps = (b.warps || 0) + 1;
+          break;
+        }
+      }
       const g = ground(b.x, b.z), out = size > 0 && (b.x < 0 || b.z < 0 || b.x > size || b.z > size);
       if (b.y - 0.5 * b.r <= g || out || b.age > WATER_BALL.life) {
         const bu = { x: clamp(b.x, 1, size > 0 ? size - 1 : 1e9), z: clamp(b.z, 1, size > 0 ? size - 1 : 1e9), y: g, r: b.r, n: b.n, ice: b.ice };

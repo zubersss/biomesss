@@ -725,8 +725,8 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   // is not whited out. The bolt's own stroke (streaks.js) carries the flash.)
   if (R.slab.w > 0.5) {
     var Lb = vec3f(0.0);
-    for (var i = 0; i < 4; i++) {
-      let bo = F.bolts[i];
+    for (var i = 0; i < 8; i++) {
+      let bo = select(F.bolts2[max(i - 4, 0)], F.bolts[min(i, 3)], i < 4);
       if (bo.w <= 0.0 || bo.w >= 1.0) { continue; }
       let fl = 1.0 - bo.w;
       let flick = fl * fl * (0.75 + 0.25 * sin(bo.w * 40.0));
@@ -735,6 +735,9 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
       // high; with the base 100 m up (70 until build 950) a storm's belly, 65 to 180 m over the strike, would get little of the flash)
       Lb += vec3f(0.75, 0.80, 1.0) * ${knob('boltgain', 4)} * flick * exp(-dxz / 160.0) * smoothstep(bo.y, max(R.vol2.z - 40.0, bo.y + 30.0), p.y) * exp(-max(p.y - bo.y - 900.0, 0.0) / 500.0);
     }
+    // Under-cloud illumination from intense ground fires, sunfall, and arcana bursts.
+    let underGlow = dynLightsFill(vec3f(p.x, min(p.y, R.vol2.z + 20.0), p.z)) * (1.0 - smoothstep(0.0, 0.45, up)) * 0.75;
+    Lb += underGlow;
     Lb *= mix(1.0, 0.45, heavyK * (1.0 - up));
     Lc += Lb;
     (*r).dyn += (*r).T * (1.0 - exp(-sig * ds)) * clamp(lum3(Lb) / max(lum3(Lc), 1e-4), 0.0, 1.0) * sigC / sig;
@@ -1518,7 +1521,7 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
     let aoW = smoothstep(-0.48, 0.18, N.y) * (1.0 - smoothstep(2600.0, 6800.0, tR) * ${knob('aofar', 0.45)});
     let cav = smoothstep(0.14, 0.84, aoBaked * 0.70 + b0 * 0.20 + detR * 0.10);
     let ao = 1.0 - aoW * (1.0 - mix(${knob('aolo', 0.64)}, 1.0, smoothstep(0.0, ${knob('aotop', 0.82)}, hf)) * mix(${knob('cavlo', 0.66)}, 1.0, cav));
-    let lowSun = 1.0 - smoothstep(0.12, 0.44, F.sunDir.y);
+    let lowSun = (1.0 - smoothstep(0.12, 0.44, F.sunDir.y)) * (1.0 - smoothstep(0.55, 0.90, F.sunDir.w));
     let litWarm = mix(vec3f(1.06, 1.02, 0.94), vec3f(1.20, 0.98, 0.78), lowSun);
     let shdCool = mix(vec3f(0.84, 0.91, 1.10), vec3f(0.78, 0.86, 1.14), lowSun);
     let dirTint = mix(shdCool, litWarm, litK);
