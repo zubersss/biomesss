@@ -2,7 +2,7 @@
 import { Shell, screenMode } from './ui/shell.js';
 import { TouchControls } from './ui/touch.js';
 import { TerrainCollision } from './world/terrainCollision.js';
-import { Pacer } from './core/pacer.js';
+import { Pacer, lateThreshold } from './core/pacer.js';
 import { Ring, EventLog } from './core/stats.js';
 import { Governor } from './core/governor.js';
 import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
@@ -10,7 +10,7 @@ import { phonePace, mobileLand, dawn, lightPower, castShadow, twilight, wideLigh
 import { LIGHT } from './game/powers.js';
 import { sward, shoots, breeze, classicClouds, smoothClouds, dense, casterSafe, swarm } from './core/mobile.js';
 import { FLECKS, SAND_FLECKS } from './gpu/tufts.js';
-import { surge, fastCast, flightTrails, sprigs } from './core/mobile.js';
+import { surge, fastCast, flightTrails, sprigs, performanceMode } from './core/mobile.js';
 import { lightModes } from './game/light.js';
 import { Daylight } from './game/daylight.js';
 import { tempest, windProfile } from './core/weather.js';
@@ -61,6 +61,15 @@ function traceMark(name) {
 const movement = params.get('physics') !== '0';
 const canvas = document.getElementById('view');
 const shell = new Shell();
+if (performanceMode) {
+  document.getElementById('start').classList.add('performance');
+  document.getElementById('profile').textContent='Max performance · 30 FPS target';
+  const check = document.getElementById('phoneCheck');
+  const url = new URL(check.href);
+  url.searchParams.set('performance','1');
+  if (params.has('million')) url.searchParams.set('million',params.get('million'));
+  check.href = url.href;
+}
 const touch = new TouchControls(document.getElementById('touch'));
 const pacer = new Pacer();
 const events = new EventLog();
@@ -352,6 +361,21 @@ async function explore(placeId) {
   playing = true; paused = false;
   pacer.start((t,ms)=>{if(!paused && !document.hidden)compatibility.draw(t,ms);});
 }
+// A return to the picker can last minutes. Give back the world's GPU
+// buffers and collision worker as soon as play ends. Keep the device and
+// download cache for the next choice.
+function releasePlace() {
+  playing = false;
+  pacer.stop();
+  governor?.saveLevels();
+  stream?.destroy(); stream = null;
+  around.collision?.destroy(); around.collision = camera.collision = null;
+  engine?.destroy();
+  engine = null; map = null; folk = null; governor = null; powers.setMap(null);
+  impacts=powers.massFlight=powers.groundImpact=powers.strata=null;
+  if(magic)magic.groundImpact=magic.bore=magic.strata=null;
+}
+
 async function play(placeId) {
   try {
     arcanaUI?.enter(null); magic?.reset();
@@ -360,16 +384,7 @@ async function play(placeId) {
     shell.loading('Loading', 0.02, 'Starting the graphics');
     if (!phoneSuite || !phoneSuite.index) await shell.enterPlay();
     if (glMode) return await explore(placeId);
-    // Tear down the old place synchronously so two worlds are never in memory together,
-    // then overlap GPU init, screen refresh calibration, map generation, and ALL asset fetches!
-    playing = false;
-    if (governor) governor.saveLevels();
-    if (stream) { stream.destroy(); stream = null; }
-    around.collision?.destroy(); around.collision = camera.collision = null;
-    if (engine) engine.destroy();
-    engine = null; map = null; folk = null; governor = null; powers.setMap(null);
-    impacts=powers.massFlight=powers.groundImpact=powers.strata=null;
-    if(magic)magic.groundImpact=magic.bore=magic.strata=null;
+    releasePlace();
 
     // Kick off all network fetches & gzip decompression IMMEDIATELY while GPU initializes and workers build the map!
     preloadCloudPack();
@@ -464,7 +479,7 @@ async function play(placeId) {
     const cTag = engine.cloudPackBaked ? (engine.cloudNoise?.packVer >= 4 ? 'v4' : engine.cloudNoise?.packVer >= 3 ? 'v3.5' : engine.cloudNoise?.packVer >= 2 ? 'v2' : 'v1') : '';
     const aTag = (engine.aaa?.hasWater && engine.aaa?.hasFluidFx) ? 'phys+forest' : engine.aaa?.hasWater ? 'water+forest' : (engine.aaa?.hasImpostors && engine.aaa?.folVer >= 3) ? 'forest-v3' : engine.aaa?.folVer >= 3 ? 'fol-v3' : engine.aaa?.hasFoliage ? 'forest-eco' : engine.aaa?.pbrVer >= 3 ? 'gnd-v3' : engine.aaa?.hasArt ? 'aaa-fnd' : engine.aaa?.hasPbr ? 'ai-pbr' : engine.aaaPacksLoaded ? 'part2' : '';
     const packTag = cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : '';
-    shell.setVersionTag([packTag, !engine.aaa?.hasPbr && 'basic ground', engine.aaa?.pine && (engine.aaa.pine.canopy ? 'snow canopy' : 'pine trial'),
+    shell.setVersionTag([performanceMode && 'Max performance · 30 FPS target', packTag, !engine.aaa?.hasPbr && 'basic ground', engine.aaa?.pine && (engine.aaa.pine.canopy ? 'snow canopy' : 'pine trial'),
       tempest && (engine.aaa?.fluidV2 ? 'Tempest' : 'fluid fallback'),
       engine.aaa?.radiance && 'Dawn'].filter(Boolean).join(' · '));
     folk = params.has('nofolk') ? null : new Folk(map, far);
@@ -880,9 +895,10 @@ function closeGrain(){
   if(grainView){camera.near=grainView.near;grainView=null;}
 }
 function frame(t, interval) {
-  if (!playing || paused || (phoneSuite && document.hidden)) return;
-  // In the software test browser a frame takes far longer than a thirtieth of a second: wait for the last one.
-  if (gpu.readback && gpu.readback.busy) return;
+  if (!playing || paused || document.hidden) return;
+  // Retry on the next refresh. Keep elapsed time so late frames still
+  // count toward the governor, the phone benchmark and movement.
+  if (gpu.readback?.busy || engine.queueFull) return false;
   const t0 = clock(), real0 = performance.now();
   const dt = Math.min(0.1, Math.max(0.001, interval / 1000));
   stat.frames++;
@@ -1006,6 +1022,7 @@ function frame(t, interval) {
   // actual work for particle and sky budgets when timestamps are available.
   scene.workSeconds = (swarm && stat.busy.count ? stat.busy.last() : stat.lastTotal) * .001;
   scene.frameTarget = pacer.target * .001;
+  scene.lateAt = lateThreshold(pacer.target,pacer.refresh) * .001;
   cloudPush.update(dt, powers, world, engine, camera, MIST, player);     // (what the clouds are pushed by this frame: right after the powers)
   world.skyMist = !!powers._sky && powers.active === 6;      // (the Mist aimed at the sky: its sky brush is a gather's, and breeds cloud; engine._cloudEdits)
   // (the aim in the air, marked: a ring of the Sword's light lying level at the point, as wide as the power's area; the
@@ -1161,7 +1178,7 @@ function frame(t, interval) {
   const js = performance.now() - real0;
   if (traceFrames) traceMark('Biomesss submitted');
   stat.interval.push(interval); stat.js.push(js);
-  if (interval > pacer.target + pacer.refresh * 0.5 && stat.frames > 10) stat.late++;
+  if (interval > lateThreshold(pacer.target,pacer.refresh) && stat.frames > 10) stat.late++;
   const tGov = performance.now(); governor.update(interval, js, Math.max(stat.lastTotal, js), pacer.refresh); pageW[7] = performance.now() - tGov;
   if (bench && bench.running) {
     benchIdx[engine.frameNo & 63] = bench.record(interval, js, engine.megapixels(), events, t0, engine.sim.seeThrough, pageW);
@@ -1279,7 +1296,7 @@ async function runBenchmark(kind, suite=null) {
     governor,
     ref: () => governor.ref ?? calibration.ref,
     freezeQuality,
-    pictureInfo: () => `scene ${engine.renderW}x${engine.renderH}, canvas ${canvas.width}x${canvas.height}, CSS ${canvas.clientWidth}x${canvas.clientHeight}, ${engine.renderW === canvas.width && engine.renderH === canvas.height ? '1 to 1' : 'scaled'}, cloud rays ${engine.marchW}x${engine.marchH}, pace=${+phonePace} fastland=${+mobileLand}` +
+    pictureInfo: () => `scene ${engine.renderW}x${engine.renderH}, canvas ${canvas.width}x${canvas.height}, CSS ${canvas.clientWidth}x${canvas.clientHeight}, ${engine.renderW === canvas.width && engine.renderH === canvas.height ? '1 to 1' : 'scaled'}, cloud rays ${engine.marchW}x${engine.marchH}, pace=${+phonePace} fastland=${+mobileLand} performance=${+performanceMode}` +
       (testLight && powers.light.power > 0 ? `, Light ${Math.round(100*powers.light.charge)}%, ${Math.hypot(powers.light.x-player.x,powers.light.z-player.z).toFixed(1)} m away, castshadow=${+(castShadow && !!engine.traveller)} spread=${+wideLight}` : ''),
     pictureSlot: engine.timer ? engine._tMain : -1,
     // the Costs run: a part's switch, whether a flight has got to where it holds, the steps of sharpness
@@ -1427,7 +1444,12 @@ shell.onMenu = act => {
     engine.plants?.clearCuts?.(); engine.resetSky(); paused = false; pacer.lastFrame = 0; sound.swordQuiet();
     sound.pause(false); shell.toast('The world is as it was.');
   }
-  else if (act === 'quit') { arcanaUI?.enter(null); magic?.reset(); playing = false; pacer.stop(); sound.pause(true); if (stream) { stream.destroy(); stream = null; } shell.leavePlay(); shell.showStart(AVAILABLE); }
+  else if (act === 'quit') {
+    arcanaUI?.enter(null); magic?.reset(); sound.pause(true);
+    bench = pilot = null;
+    releasePlace();
+    shell.leavePlay(); shell.showStart(AVAILABLE);
+  }
 };
 // (the iPhone lets only a tap start a page's sound again after it stopped it: sound.nudge)
 // Direct game links bypass the place picker. Unlock the sound graph on the

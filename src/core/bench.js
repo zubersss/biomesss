@@ -15,6 +15,7 @@
 // The driver stands in for the thumbs: it offers the same fields as the touch controls, so the game cannot tell
 // the difference. Frame records are fixed arrays made before the run starts.
 import { summarize } from './stats.js';
+import { lateThreshold } from './pacer.js';
 import { wrapAngle } from './math.js';
 
 const MAXF = 24000;                 // room for more than 13 minutes at 30 a second
@@ -34,7 +35,7 @@ export const CLOUD_GAP = 8;
 // once when formatting Costs. Exclude transitions, warmup and the MP sweep.
 export function costPacing(bench,leg){
   const intervals=[];
-  const lateAt=bench._target+bench._refresh*.5;
+  const lateAt=lateThreshold(bench._target,bench._refresh);
   let elapsed=0,late=0;
   for(let i=1;i<bench.n;i++){
     const tag=bench.costTag[i],ms=bench.interval[i];
@@ -506,7 +507,8 @@ export class Benchmark {
     const iv = summarize(pick(this.interval, play)), js = summarize(pick(this.js, play));
     const tot = summarize(pick(this.total, i => play(i) && this.total[i] > 0));
     const target = info.target, refresh = info.refresh, ref = (this.h.ref && this.h.ref()) || info.ref, unitRef = info.unitRef;
-    const isLate = v => v > target + refresh * 0.5;
+    const lateAt = lateThreshold(target,refresh);
+    const isLate = v => v > lateAt;
     const lateIv = pick(this.interval, play).filter(isLate).length;
     const lateGpu = pick(this.total, i => play(i) && this.total[i] > target).length;
     const f1 = v => v.toFixed(1), f2 = v => v.toFixed(2), pc = v => Math.round(100 * v) + '%';

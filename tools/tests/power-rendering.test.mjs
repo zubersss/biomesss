@@ -80,3 +80,40 @@ test('the same source IDs survive regardless of workgroup order at the cap',()=>
     assert.ok(ranks.every(v=>v===1));
   }
 });
+
+test('only provably empty power slots sleep, independently in each bank',()=>{
+  const {PowderClock,BANKS,BANK_SIZE,ENV_SLOTS}=clock;
+  const c=new PowderClock(), idle=Math.ceil(ENV_SLOTS/64), full=Math.ceil(BANK_SIZE/64);
+  assert.equal(ENV_SLOTS,105000);
+  assert.equal(idle,1641);
+  assert.equal(full,3907);
+  for(let bank=0;bank<BANKS;bank++)assert.equal(c.dispatchGroups(bank,false,false,.13),idle);
+  assert.equal(c.dispatchGroups(0,true,false,.13),full);
+  for(let k=1;k<1500;k++){
+    const bank=k%BANKS;
+    assert.equal(c.dispatchGroups(k,false,true,.23),bank===0?full:idle,'Time can suspend live grains indefinitely');
+  }
+  let life=30;
+  for(let k=0;k<340;k++){
+    const dt=[0,.000001,1/30,.133333,.38,.42][k%6];
+    const groups=c.dispatchGroups(k*BANKS,false,false,dt);
+    if(life>0)assert.equal(groups,full,'no still-live grain may be retired');
+    life=Math.fround(life-Math.min(.23,dt));
+  }
+  assert.ok(life<0);
+  assert.equal(c.dispatchGroups(0,false,false,.13),idle);
+  for(let bank=0;bank<BANKS;bank++)assert.equal(c.dispatchGroups(bank,true,false,.13),full);
+  c.reset();
+  for(let bank=0;bank<BANKS;bank++)assert.equal(c.dispatchGroups(bank,false,false,.13),idle);
+});
+
+test('invisible ranks are skipped before memory fetch, all flow variants preserve the same draw cutoffs',()=>{
+  for(const flow of [false,true]){
+    const code=powderDraw(PARTICLE_STRUCT,false,flow);
+    const check=code.indexOf('if(windowFade<=0.)');
+    assert.ok(check>0 && check<code.indexOf('let p=parts[i]'));
+    assert.match(code,/o\.clip\.w<=\.55 \|\| o\.clip\.w>=220\./);
+    assert.match(code,/cloudSheet\(cloudUV,de,/);
+    assert.match(code,/smoothstep\(125\.,220\.,o\.clip\.w\)/);
+  }
+});

@@ -49,6 +49,7 @@
 // saved nothing.
 
 import { Ring } from './stats.js';
+import { lateThreshold } from './pacer.js';
 
 const SETTLE = 8;      // frames to ignore after a change
 const MEASURE = 24;    // frames to measure a trial over (a multiple of 4: slow fields run every 4th frame)
@@ -85,6 +86,7 @@ export class Governor {
     this.cap = this.capCool;
     this.compactPixels = null;
     this.phonePixels = null;
+    this.performancePixels = false;
     this.phoneLastDrop = -1000;
     this.fill = opt.fill ?? 0.8;              // share of the ceiling to use
     this.satUtil = opt.satUtil ?? 0.80;       // GPU busy for more than this share of the frame, for half a second: no faster clock left
@@ -262,28 +264,33 @@ export class Governor {
     this.interval.push(interval); this.js.push(js); this.total.push(total);
     if (this.frame % 30 === 0) { this._clkWins.push(this._clkWin); this._clkWin = 0; this.clockMax = this._clkWins.max(); }
     if (this._ctxFn) this._context();
-    const late = interval > this.target + refresh * 0.5;
+    const lateAt = lateThreshold(this.target, refresh);
+    const late = interval > lateAt;
     this.lateRecent = this.lateRecent * (1 - 1 / 90) + (late ? 1 : 0);
     const byWork = this._work();
     if (this._dirty && !this.trial && this.frame - this._savedAt > 300) this.saveLevels();
     if (!this.enabled || this.frame < 45) return;     // (the first second and a half after loading settles by itself)
     // A normalized timing trial can be rejected while GPU clocks are
     // changing. On a phone, real sustained misses take priority over a
-    // failed estimate. Use a fresh 30-frame window after each change.
+    // failed estimate. Performance mode needs a shorter window when a
+    // sustained effect pushes the GPU close to the end of its frame.
     const rp = this.phonePixels;
-    if (rp && rp.level < rp.levels-1 && !this.trial && this.frame-this.phoneLastDrop >= 45 &&
-        late && this.interval.count >= 30 && this.js.mean(30) < this.target*.5 &&
-        (!byWork || (this.utilLong > .68 && (rp !== this.compactPixels || this.work > this.cap * .9)))) {
+    const fast = this.performancePixels;
+    const windowSize = fast ? 15 : 30;
+    const pressure = fast && byWork && this.util > .90 && this.utilLong > .80;
+    if (rp && rp.level < rp.levels-1 && !this.trial && this.frame-this.phoneLastDrop >= (fast ? 24 : 45) &&
+        (late || pressure) && this.interval.count >= windowSize && this.js.mean(windowSize) < this.target*.5 &&
+        (!byWork || (this.utilLong > .68 && (fast || rp !== this.compactPixels || this.work > this.cap * .9)))) {
       let misses=0;
-      for (let i=0; i<30; i++) if (this.interval.last(i)>this.target+refresh*.5) misses++;
-      if (misses >= 6) {
+      for (let i=0; i<windowSize; i++) if (this.interval.last(i)>lateAt) misses++;
+      if (pressure || misses >= (fast ? 3 : 6)) {
         const from=rp.level;
         rp.level++; rp.apply(rp.level); this.phoneLastDrop=this.frame;
         if (rp.jumpedFrom < 0) rp.jumpedFrom = from;
         this.lastTrouble=this.frame;
         rp.blockedUntil=Math.max(rp.blockedUntil,this.frame+180);
         this._changed('down'); this.wait=SETTLE; this.changes++; this._dirty=true;
-        this.onChange(rp,from,rp.level,'sustained phone misses',null);
+        this.onChange(rp,from,rp.level,pressure ? 'GPU close to frame budget' : 'sustained phone misses',null);
         return;
       }
     }

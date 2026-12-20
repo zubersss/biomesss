@@ -69,6 +69,50 @@
   .pill.gold { background: var(--gold); color: #1b1407; }
   .pill:active { background: #ffffff33; }
   #startVer { margin-left: auto; color: #8c9098; font-size: 12px; }
+  #profile:empty { display: none; }
+  #profile { color: #9cdbc3; font-size: 12px; font-weight: 600; }
+  .start-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  /* Static silhouettes on the picker. No asset requests or animated layers. */
+  #start.performance { background: radial-gradient(110% 130% at 50% 0%,#1e3338,#0e141c 80%); }
+  .performance .card { isolation: isolate; background: radial-gradient(circle at 66% 24%,var(--sun) 0 6%,transparent 6.5%),
+    linear-gradient(175deg,var(--zenith),var(--horizon) 49%,var(--near) 70%); }
+  .performance .card::before, .performance .card::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+  .performance .card::before { background: var(--far); clip-path: var(--ridge); }
+  .performance .card::after { background: linear-gradient(180deg,var(--near) 46%,#0b151b 100%); clip-path: var(--hill); }
+  .performance .card b { line-height: 1.17; margin-bottom: 5px; }
+  .performance .card span { min-height: 3.9em; line-height: 1.3; }
+  .performance .card:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .performance .c-desert {
+    --sun: #ffedb9; --zenith: #a45750; --horizon: #ffc673; --far: #c26437; --near: #773f30;
+    --ridge: polygon(0 44%,15% 42%,48% 34%,62% 33%,86% 38%,100% 40%,100% 100%,0 100%);
+    --hill: polygon(0 44%,26% 47%,44% 48%,72% 46%,100% 40%,100% 100%,0 100%);
+  }
+  .performance .c-snow {
+    --sun: #f6f8fa; --zenith: #45679a; --horizon: #d5e9f5; --far: #c3dce9; --near: #385774;
+    --ridge: polygon(0 44%,15% 35%,20% 37%,39% 20%,56% 34%,62% 32%,74% 39%,86% 29%,100% 40%,100% 100%,0 100%);
+    --hill: polygon(0 44%,16% 38%,21% 44%,39% 20%,37% 32%,46% 39%,52% 37%,64% 46%,86% 29%,83% 40%,100% 44%,100% 100%,0 100%);
+  }
+  .performance .c-prairie {
+    --sun: #fff3b8; --zenith: #3a888d; --horizon: #ffe490; --far: #ac983d; --near: #425835;
+    --ridge: polygon(0 46%,27% 41%,49% 40%,74% 42%,100% 38%,100% 100%,0 100%);
+    --hill: polygon(0 43%,20% 46%,40% 47%,53% 48%,54% 39%,42% 39%,36% 37%,38% 34%,46% 33%,50% 30%,62% 31%,68% 34%,73% 35%,70% 38%,57% 39%,58% 48%,73% 47%,100% 44%,100% 100%,0 100%);
+  }
+  .performance .c-jungle {
+    --sun: #def2ce; --zenith: #234965; --horizon: #88c3a1; --far: #34897b; --near: #164b46;
+    --ridge: polygon(0 27%,9% 26%,17% 28%,24% 34%,34% 33%,42% 39%,53% 41%,69% 34%,78% 35%,84% 29%,100% 26%,100% 100%,0 100%);
+    --hill: polygon(0 24%,9% 23%,18% 18%,28% 18%,35% 22%,42% 23%,46% 29%,38% 32%,28% 32%,24% 42%,33% 41%,46% 46%,58% 48%,70% 44%,79% 44%,82% 35%,68% 35%,65% 32%,75% 30%,83% 26%,95% 26%,100% 22%,100% 100%,0 100%);
+  }
+  .performance .c-test {
+    --sun: #dbdeec; --zenith: #4f5771; --horizon: #c4c7cf; --far: #738097; --near: #424f67;
+    --ridge: polygon(0 40%,22% 40%,22% 31%,38% 31%,38% 40%,73% 40%,73% 37%,88% 37%,88% 40%,100% 40%,100% 100%,0 100%);
+    --hill: polygon(0 48%,45% 48%,45% 38%,68% 38%,68% 48%,100% 48%,100% 100%,0 100%);
+  }
+  @media (max-height: 355px), (max-width: 700px) {
+    .performance .card { padding: 9px; }
+    .performance .card b { font-size: 14px; }
+    .performance .card span { display: none; }
+    .performance .pill { font-size: 12px; padding: 9px 11px; }
+  }
   #fsTip, #menuTip { display: none; flex-basis: 100%; text-align: center; color: #ffe9b8; font-size: 14px; font-weight: 600; padding: 4px 0; }
 
   /* ---- loading, messages, errors */
@@ -228,11 +272,11 @@
 </div>
 
 <div id="start" class="layer">
-  <h1>Biomes</h1>
-  <p class="sub">Five small places. Wind, fire, water, gravity and ice are yours to play with.</p>
+  <div class="start-title"><h1>Biomes</h1><span id="profile"></span></div>
+  <p class="sub">Choose a biome or try your powers on the test ground.</p>
   <div id="cards"></div>
   <div id="startRow">
-    <a class="pill gold" href="?bench=all&amp;dawn=1&amp;v=%BUILD%" style="text-decoration:none">Phone check (3½ min)</a>
+    <a class="pill gold" id="phoneCheck" href="?bench=all&amp;dawn=1&amp;v=%BUILD%" style="text-decoration:none">Phone check (3½ min)</a>
     <button class="pill" id="checkBtn">Quick check (4 min)</button>
     <button class="pill" id="costsBtn">Costs (6 min)</button>
     <button class="pill" id="benchBtn">Full benchmark (10 min)</button>

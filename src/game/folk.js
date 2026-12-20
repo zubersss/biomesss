@@ -69,6 +69,10 @@ import { planErrand, ALT, REACH } from './errands.js';
 import { FIRE, WATER, GRAVITY, ICE, BANK, ORB, REVIVE, RUSH, gatherReach } from './powers.js';
 import { MAX_FAR, FAR_FLOATS, MAX_GROUND, GROUND_FLOATS, MAX_FENCES, FENCE_FLOATS, MAX_SMOKE, SMOKE_FLOATS } from '../gpu/folk.js';
 import { FolkCut } from './folkcut.js';
+// The unscaled nose-to-tail length depends only on species. Computing it
+// builds the rest pose of the head, including the neck and muzzle.
+const lengths = [];
+function bodyLength(kind) { return lengths[kind] ??= folkBody(kind).length; }
 const BM = [0, 0];                    // (a move through the Space power's bends: one array, rewritten)
 import { CLIMB, makeFor, towardTree, climbStep, climbPose } from './monkeys.js';
 import { CITIES, planCity, CityLife } from './city.js';
@@ -272,6 +276,7 @@ export class Folk {
     this._evs = []; for (let i = 0; i < 32; i++) this._evs.push(newEvent()); this._nEv = 0; this._evId = 0;
     this._door = newEvent(); this._res = { seen: 0, learned: 0, blamed: 0 }; this._res2 = { seen: 0, learned: 0, blamed: 0 };
     this._wordT = 0; this._hole = null;
+    this._want = [0, 0]; this._sa = [0, 0];
     this._cut = new FolkCut(this); this._sw = null;      // the Sword's cuts through them (folkcut.js), and the Sword
     this.enabled = !!this.place;
     if (this.enabled) this._plan();
@@ -1042,8 +1047,13 @@ export class Folk {
   }
   _herd(g, dt, player) {
     // the herd's middle wanders slowly; its members graze round it and keep together
-    const alive = g.members.filter(c => !c.gone); if (!alive.length) return;
-    let mx = 0, mz = 0; for (const c of alive) { mx += c.x; mz += c.z; } g.x = mx / alive.length; g.z = mz / alive.length;
+    let mx = 0, mz = 0, alive = 0;
+    for (const c of g.members) {
+      if (c.gone) continue;
+      mx += c.x; mz += c.z; alive++;
+    }
+    if (!alive) return;
+    g.x = mx / alive; g.z = mz / alive;
     if (g.kind === BIRD) {
       // a flock comes down now and then to a dry spot under it, and goes up again together (at once if frightened)
       g.perchT = (g.perchT ?? 15 + rnd() * 25) - dt;
@@ -1057,8 +1067,8 @@ export class Folk {
       }
     }
     // how far apart its members keep, and how widely the herd spreads
-    const len = folkBody(g.kind).length;
-    g.alive = alive.length; g.gap = len * 1.4; g.spread = Math.max(5, Math.sqrt(alive.length) * len * 1.7);
+    const len = bodyLength(g.kind);
+    g.alive = alive; g.gap = len * 1.4; g.spread = Math.max(5, Math.sqrt(alive) * len * 1.7);
     g.t -= dt; g.alertT = Math.max(0, (g.alertT || 0) - dt);
     if (g.kind !== BIRD && !g.mode) { g.mode = 'graze'; g.t = 15 + rnd() * 30; }
     if (g.mode === 'travel') {
@@ -1097,6 +1107,12 @@ export class Folk {
       hp: K.hp, heat: 0, char: 0, frozen: 0, wet: 0, depth: 0, swim: false, hurt: 0, zap: 0, tilt: 0, tumble: 0, spin: 0, air: false, skid: false, hidden: false, inside: null,
       threatX: x, threatZ: z, cool: 1 + rnd() * 2, slot: this.freeSlots.pop(), since: this._seq, fix: 0, gone: false, out: 0, lastHp: K.hp,
       qx: x, qz: z, slow: 1, rise: 0, limp: 0, alert: 0, startle: 0, actDur: 10, fo: [(rnd() - 0.5) * 2, (rnd() - 0.5) * 2], chore: 0, choreT: 0, greeted: false, cowered: false,
+      // Initialize the optional movement and behaviour fields here so villagers,
+      // animals and birds keep the same layout as they move between activities.
+      home: null, mother: null, plan: null, planI: 0, stepT: -1, stuckT: 0, talking: false,
+      ax: undefined, az: undefined, hid: false, startleOf: 0, throwNow: false, dAct: undefined, dAt: undefined,
+      climb: null, climbSp: 0, treeT: 0, pgen: undefined, ps0: NaN, ps1: NaN,
+      orbit: 0, orbitR: 0, soar: undefined, bmode: undefined, peck: 0, hop: 0, glide: 0, flare: 0,
       // awareness, proof and blame: how it perceives the player now (0 not, 1 hears, 2 sees) and how long since it
       // did; how long it has watched them do the impossible; whether it knows what they are, and how long it has
       // been told; how long it still holds the player its foe (an animal); the happening that last hurt it
@@ -1117,6 +1133,14 @@ export class Folk {
     if (sim.folkGot <= e.since || e.slot === undefined) return -1;
     return e.slot * FOLK_OUT * 4;
   }
+  _clearFreeProbes(p, slots, top) {
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i];
+      if (slot >= top) continue;
+      const k = (slot + 1) * 4;
+      p[k] = 1; p[k + 1] = 1; p[k + 2] = 0;
+    }
+  }
   // asks the simulation about everyone's spot for next time
   _ask(sim) {
     const p = sim.folkPoints; let top = 0;
@@ -1124,9 +1148,9 @@ export class Folk {
     for (const h of this.houses) { const k = (h.slot + 1) * 4; p[k] = h.x; p[k + 1] = h.z; p[k + 2] = Math.max(2, h.rad); if (h.slot + 1 > top) top = h.slot + 1; }
     for (const s of this.shots) { const k = (s.slot + 1) * 4; p[k] = s.x; p[k + 1] = s.z; p[k + 2] = 0.3; if (s.slot + 1 > top) top = s.slot + 1; }
     // (slots no one holds now are asked about a harmless far corner)
-    for (const sl of this.freeSlots) if (sl < top) { const k = (sl + 1) * 4; p[k] = 1; p[k + 1] = 1; p[k + 2] = 0; }
-    for (const sl of this.houseSlots) if (sl < top) { const k = (sl + 1) * 4; p[k] = 1; p[k + 1] = 1; p[k + 2] = 0; }
-    for (const sl of this.shotSlots) if (sl < top) { const k = (sl + 1) * 4; p[k] = 1; p[k + 1] = 1; p[k + 2] = 0; }
+    this._clearFreeProbes(p, this.freeSlots, top);
+    this._clearFreeProbes(p, this.houseSlots, top);
+    this._clearFreeProbes(p, this.shotSlots, top);
     sim.folkN = Math.min(top, FOLK_POINTS);
     this._seq = sim.folkSeq;
   }
@@ -1327,7 +1351,7 @@ export class Folk {
     if (c.air) this._fly(c, dt, { ground, surface, wx, wz, g, px, py, pz, sx, sz, depth });
     else if (c.climb && c.climb.mode !== 'to') { if (!frozenHard) climbStep(c, dt, this.map.solidAt(c.climb.x, c.climb.z), rnd); else c.climbSp = 0; }
     else {
-      const want = frozenHard ? [0, 0] : this._think(c, dt, player, ground);
+      const want = frozenHard ? this._velocity(0, 0) : this._think(c, dt, player, ground);
       // ground under its feet: grip, less on ice; snow slows
       const grip = ice > 0.04 ? 1.5 : K.person ? 8 : BEAST[c.kind].accel, slow = 1 / (1 + snow * 1.5 + (depth > 0.3 ? depth * 1.5 : 0));
       // (just come down hard: it skids on, friction its only brake, LAND; then lies still as before)
@@ -1687,25 +1711,34 @@ export class Folk {
     if (c.heat > 0 || c.hp <= 0) { c.gone = c.hp <= 0; if (c.gone) this._lose(c); }
   }
 
+  // Read by _creature immediately. Keep these separate from the spacing
+  // vector, which may contribute to the same movement decision.
+  _velocity(x, z) {
+    const v = this._want;
+    v[0] = x; v[1] = z; return v;
+  }
+  _toward(c, x, z, speed) {
+    const dx = x - c.x, dz = z - c.z, d = hyp(dx, dz);
+    return d < 0.3 ? this._velocity(0, 0) : this._velocity(dx / d * speed, dz / d * speed);
+  }
   // What it wants to do now, as a velocity along the ground (m/s)
   _think(c, dt, player, ground) {
     const K = c.K; c.t -= dt; c.cool -= dt;
     if (c.plan && c.state !== 'calm') { c.plan = null; c.talking = false; }       // (anything that frightens them drops what they were about)
     const run = K.run * (c.heat > 0 ? 1.1 : 1) * (c.hp < 0.3 ? 0.6 : 1), walk = K.walk;
-    const toward = (x, z, v) => { const dx = x - c.x, dz = z - c.z, d = hyp(dx, dz); return d < 0.3 ? [0, 0] : [dx / d * v, dz / d * v]; };
     if (c.state === 'down' || c.state === 'frozen') return this._still(c, dt);
-    if (c.rise > 0) { c.rise = Math.max(0, c.rise - dt / 1.6); c.action = 0; return [0, 0]; }
+    if (c.rise > 0) { c.rise = Math.max(0, c.rise - dt / 1.6); c.action = 0; return this._velocity(0, 0); }
     // on fire: runs about wildly, arms flailing
     if (c.heat > 0.3 && !K.bird) {
       c.action = K.person ? 1 : 0; c.actionT = (c.actionT + dt * 3) % 1;
       if (c.t <= 0) { c.t = 0.6 + rnd() * 0.8; c.gx = c.x + (rnd() - 0.5) * 30; c.gz = c.z + (rnd() - 0.5) * 30; }
-      return toward(c.gx, c.gz, run);
+      return this._toward(c, c.gx, c.gz, run);
     }
-    if (!K.person && (c.state === 'calm' || c.state === 'flee')) return this._beast(c, dt, player, run, walk, toward);
+    if (!K.person && (c.state === 'calm' || c.state === 'flee')) return this._beast(c, dt, player, run, walk);
     switch (c.state) {
       case 'flee': {
         c.action = K.person ? (c.markT > 0 ? 1 : 0) : 0; c.actionT = (c.actionT + dt * 3) % 1;
-        if (c.t <= 0) { c.state = 'calm'; c.t = 2 + rnd() * 3; c.action = 0; c.cowered = false; c.chore = 0; return [0, 0]; }
+        if (c.t <= 0) { c.state = 'calm'; c.t = 2 + rnd() * 3; c.action = 0; c.cowered = false; c.chore = 0; return this._velocity(0, 0); }
         // people make for a house of theirs that stands away from the danger, and hide in it
         // (the danger all about them, a storm over the whole land: the nearest house, whichever way it lies)
         const onMe = c.village && (c.village.shelter || hyp(c.x - c.threatX, c.z - c.threatZ) < 2);
@@ -1717,8 +1750,8 @@ export class Folk {
             if (dh < bd && (onMe || away > -0.2 * dh * hyp(c.x - c.threatX, c.z - c.threatZ) || dh < 12)) { best = h; bd = dh; }
           }
           if (best) {
-            if (bd < best.rad + 1.2) { c.hidden = true; c.inside = best; c.t = 14 + rnd() * 14; c.vx = c.vz = 0; return [0, 0]; }
-            return toward(best.x, best.z, run);
+            if (bd < best.rad + 1.2) { c.hidden = true; c.inside = best; c.t = 14 + rnd() * 14; c.vx = c.vz = 0; return this._velocity(0, 0); }
+            return this._toward(c, best.x, best.z, run);
           }
           c.hid = true;           // (none to hide in: run)
           // (nowhere to run from what is all about them: they crouch where they are)
@@ -1726,7 +1759,7 @@ export class Folk {
         }
         // the timid (and children), caught close with nowhere to hide, crouch where they are and cover their heads
         if (K.person && !K.armed && c.hid && !c.cowered && c.heat < 0.3 && (c.kind === CHILD || c.seed < 0.3) && hyp(c.x - c.threatX, c.z - c.threatZ) < 16) { c.cowered = true; c.choreT = 2.5 + rnd() * 2.5; }
-        if (c.choreT > 0 && c.cowered) { c.choreT -= dt; c.action = c.choreT > 0 ? 3 : 1; if (c.choreT > 0) return [0, 0]; }
+        if (c.choreT > 0 && c.cowered) { c.choreT -= dt; c.action = c.choreT > 0 ? 3 : 1; if (c.choreT > 0) return this._velocity(0, 0); }
         // away from the danger, turning aside from water and the map's rim
         let ax = c.x - c.threatX, az = c.z - c.threatZ, al = hyp(ax, az) || 1; ax /= al; az /= al;
         for (let k = 0; k < 6; k++) {
@@ -1734,15 +1767,15 @@ export class Folk {
           if (this.map.inside(tx, tz, 60) && this._water(tx, tz) < 0.3) break;
           const a = (k % 2 ? 1 : -1) * (k + 1) * 0.5, ca = Math.cos(a), sa = Math.sin(a); [ax, az] = [ax * ca - az * sa, ax * sa + az * ca];
         }
-        return [ax * run, az * run];
+        return this._velocity(ax * run, az * run);
       }
       case 'confused': {
         c.action = K.person ? 4 : 4; c.actionT = (c.actionT + dt * 0.5) % 1;
         c.look = Math.sin(c.t * 2.3 + c.seed * 6) * 0.9;
-        if (c.t <= 0) { c.state = 'calm'; c.action = 0; c.look = 0; c.t = 1 + rnd() * 3; return [0, 0]; }
+        if (c.t <= 0) { c.state = 'calm'; c.action = 0; c.look = 0; c.t = 1 + rnd() * 3; return this._velocity(0, 0); }
         // a few uncertain steps, now and then
-        if (Math.sin(c.t * 1.3 + c.seed * 10) > 0.6) { const a = c.yaw + Math.sin(c.t * 0.7) * 2; return [Math.sin(a) * walk * 0.5, -Math.cos(a) * walk * 0.5]; }
-        return [0, 0];
+        if (Math.sin(c.t * 1.3 + c.seed * 10) > 0.6) { const a = c.yaw + Math.sin(c.t * 0.7) * 2; return this._velocity(Math.sin(a) * walk * 0.5, -Math.cos(a) * walk * 0.5); }
+        return this._velocity(0, 0);
       }
       case 'hostile': return this._fight(c, dt, player, ground);
       default: break;
@@ -1760,22 +1793,22 @@ export class Folk {
           c.action = 0;
           if (!K.armed && (c.kind === CHILD || c.seed < 0.5)) {
             if (pd2 < 25) c.wary = true; else if (pd2 > 64) c.wary = false;
-            if (c.wary) { const pd = Math.sqrt(pd2) || 1; return [-pdx / pd * walk, -pdz / pd * walk]; }
+            if (c.wary) { const pd = Math.sqrt(pd2) || 1; return this._velocity(-pdx / pd * walk, -pdz / pd * walk); }
           }
           c.yaw = lerpA(c.yaw, yawTo(pdx, pdz), Math.min(1, dt * 3));
-          return [0, 0];
+          return this._velocity(0, 0);
         }
         c.yaw = lerpA(c.yaw, yawTo(pdx, pdz), Math.min(1, dt * 3));
         if (!c.greeted) { c.greeted = true; c.choreT = rnd() < 0.6 ? 1.8 + rnd() * 1.5 : 0; }
         c.choreT -= dt;
         if (c.choreT > 0) { c.action = 6; c.chore = WAVE; } else { c.action = 0; if (c.chore === WAVE || c.chore === HOE || c.chore === CHOP || c.chore === GATHER || c.chore === HOP) c.chore = 0; }
-        return [0, 0];
+        return this._velocity(0, 0);
       }
       if (pd2 > 900) c.greeted = false;
     }
-    if (c.village && c.village.fear > 0 && K.person) { const v = c.village; this._alarm(c, v.shelter ? c.x : v.fx || c.threatX, v.shelter ? c.z : v.fz || c.threatZ, 0.5); return [0, 0]; }
+    if (c.village && c.village.fear > 0 && K.person) { const v = c.village; this._alarm(c, v.shelter ? c.x : v.fx || c.threatX, v.shelter ? c.z : v.fz || c.threatZ, 0.5); return this._velocity(0, 0); }
     // (a villager going about its day: one errand after another, game/errands.js)
-    if (!c.walk && c.village && !c.stock && K.person && c.village.on) return this._day(c, dt, walk, run, toward);
+    if (!c.walk && c.village && !c.stock && K.person && c.village.on) return this._day(c, dt, walk, run);
     // (one of the city's people, awake: it goes on along its street instead of pottering about a village's middle)
     if (c.walk) {
       if (c.walk.pause > 0) c.walk.pause -= dt; else if (c.t <= 0 || hyp(c.gx - c.x, c.gz - c.z) < 2) this.city.goal(c);
@@ -1796,22 +1829,22 @@ export class Folk {
       if (this._water(c.gx, c.gz) > 0.1) { c.gx = c.x; c.gz = c.z; }
     }
     const dd = hyp(c.gx - c.x, c.gz - c.z);
-    if (dd < 1) { if (!K.person && c.action === 0 && rnd() < dt * 0.3) c.action = 1; return [0, 0]; }
-    return toward(c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
+    if (dd < 1) { if (!K.person && c.action === 0 && rnd() < dt * 0.3) c.action = 1; return this._velocity(0, 0); }
+    return this._toward(c, c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
   }
 
   // ---- an animal's own ways, calm or fleeing: it grazes, lies down to rest, stops and stares at someone coming,
   // starts when frightened, keeps its place in its herd as the herd moves on, and bolts with it
-  _beast(c, dt, player, run, walk, toward) {
+  _beast(c, dt, player, run, walk) {
     const K = c.K, B = BEAST[c.kind], g = c.herd && c.herd.alive > 1 ? c.herd : null;
     if (K.climber) { const w = this._monkey(c, dt, run, walk); if (w) return w; }
     if (c.state === 'flee') {
       if (c.startle > 0) {
         c.startle -= dt; c.action = 3; c.actionT = clamp(1 - c.startle / (c.startleOf || 1), 0, 1);
         if (c.startle <= 0) { c.action = 0; c.actionT = 0; }
-        else if (B.startle === 'rear') return [0, 0];         // (up on its hind legs where it stood)
+        else if (B.startle === 'rear') return this._velocity(0, 0);         // (up on its hind legs where it stood)
       } else { c.action = 0; c.actionT = (c.actionT + dt * 3) % 1; }
-      if (c.t <= 0) { c.state = 'calm'; c.t = 2 + rnd() * 3; c.action = 0; c.alert = 1.5 + rnd() * 2; c.ax = c.threatX; c.az = c.threatZ; return [0, 0]; }
+      if (c.t <= 0) { c.state = 'calm'; c.t = 2 + rnd() * 3; c.action = 0; c.alert = 1.5 + rnd() * 2; c.ax = c.threatX; c.az = c.threatZ; return this._velocity(0, 0); }
       // (a young one runs at its mother's side)
       { const w = this._young(c, run, true); if (w) return w; }
       // away from the danger; a herd runs one way together, each keeping near the others
@@ -1834,7 +1867,7 @@ export class Folk {
         const a = (k % 2 ? 1 : -1) * (k + 1) * 0.5, ca = Math.cos(a), sa = Math.sin(a); [ax, az] = [ax * ca - az * sa, ax * sa + az * ca];
       }
       const [px, pz] = this._apart(c);
-      return [ax * sp + px, az * sp + pz];
+      return this._velocity(ax * sp + px, az * sp + pz);
     }
     // a young one that has strayed from its mother goes back to her side
     { const w = this._young(c, run, false); if (w) return w; }
@@ -1850,7 +1883,7 @@ export class Folk {
       if (Math.abs(dy) > 1.0) c.yaw = lerpA(c.yaw, c.yaw + dy, Math.min(1, dt * 1.5));
       c.look += (clamp(dy, -1, 1) - c.look) * Math.min(1, dt * 4);
       if (c.alert <= 0) { c.action = 0; c.actionT = 0; c.t = Math.min(c.t, 1); }
-      return [0, 0];
+      return this._velocity(0, 0);
     }
     if (g && g.mode === 'travel') {
       // the herd on the move: each keeps its own place in it, following the way it goes
@@ -1859,12 +1892,12 @@ export class Folk {
       let vx = hx * g.pace + (sx - c.x) * 0.35, vz = hz * g.pace + (sz - c.z) * 0.35;
       const v = hyp(vx, vz), most = g.pace * 1.5; if (v > most) { vx *= most / v; vz *= most / v; }
       const [px, pz] = this._apart(c);
-      return [vx + px, vz + pz];
+      return this._velocity(vx + px, vz + pz);
     }
     // grazing or resting, for a while
     if (c.action === 1 || c.action === 5) {
       c.actionT += dt / c.actDur;
-      if (c.actionT < 1) { const [px, pz] = c.herd ? this._apart(c) : this._stockApart(c); return [px * 0.3, pz * 0.3]; }
+      if (c.actionT < 1) { const [px, pz] = c.herd ? this._apart(c) : this._stockApart(c); return this._velocity(px * 0.3, pz * 0.3); }
       c.action = 0; c.actionT = 0; c.t = 0;
     }
     if (c.t <= 0) {
@@ -1885,9 +1918,9 @@ export class Folk {
       if (this._water(c.gx, c.gz) > 0.1) { c.gx = c.x; c.gz = c.z; }
     }
     const dd = hyp(c.gx - c.x, c.gz - c.z), [px, pz] = c.herd ? this._apart(c) : this._stockApart(c);
-    if (dd < 1) return [px * 0.3, pz * 0.3];
-    const v = toward(c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
-    return [v[0] + px, v[1] + pz];
+    if (dd < 1) return this._velocity(px * 0.3, pz * 0.3);
+    const v = this._toward(c, c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
+    return this._velocity(v[0] + px, v[1] + pz);
   }
   // A young animal (c.mother): at its mother's side, a little behind her shoulder. Fleeing, it runs with her; calm,
   // it comes back when it has strayed more than 3.5 m. The way it wants to go, or null.
@@ -1897,9 +1930,9 @@ export class Folk {
     const tx = mo.x - fz * side * 1.1 - fx * 0.3, tz = mo.z + fx * side * 1.1 - fz * 0.3, d = hyp(tx - c.x, tz - c.z);
     if (!fleeing && hyp(mo.x - c.x, mo.z - c.z) < 3.5) return null;
     c.action = 0; c.alert = 0;
-    if (d < 0.3) return [mo.vx || 0, mo.vz || 0];
+    if (d < 0.3) return this._velocity(mo.vx || 0, mo.vz || 0);
     const sp = Math.min(run * 1.1, hyp(mo.vx || 0, mo.vz || 0) + d * 0.9 + 0.4);
-    return [(tx - c.x) / d * sp, (tz - c.z) / d * sp];
+    return this._velocity((tx - c.x) / d * sp, (tz - c.z) / d * sp);
   }
   // A monkey (monkeys.js): on its way to a tree it goes on to it; frightened, it makes for a tree near if there is
   // one (once it has reared up to look); calm, now and then it goes up one. The way it wants to go, or null for an
@@ -1938,23 +1971,28 @@ export class Folk {
   }
   // a step aside from those of its herd that stand too close
   _apart(c) {
-    const g = c.herd; if (!g || !g.gap) return [0, 0];
+    const out = this._sa;
+    const g = c.herd;
+    if (!g || !g.gap) { out[0] = out[1] = 0; return out; }
     const R = g.gap; let sx = 0, sz = 0;
-    for (const o of g.members) {
+    for (let i = 0; i < g.members.length; i++) {
+      const o = g.members[i];
       if (o === c || o.gone) continue;
       const dx = c.x - o.x, dz = c.z - o.z, d2 = dx * dx + dz * dz;
       if (d2 < R * R && d2 > 1e-6) { const d = Math.sqrt(d2), k = (R - d) / R; sx += dx / d * k; sz += dz / d * k; }
     }
-    return [sx * 1.5, sz * 1.5];
+    out[0] = sx * 1.5; out[1] = sz * 1.5; return out;
   }
 
   // a step aside from the other livestock of its village that stand too close (3-7 of them; [0, 0] for any other
   // creature without a herd). Returns a shared pair, read at once.
   _stockApart(c) {
-    const out = this._sa || (this._sa = [0, 0]); out[0] = 0; out[1] = 0;
+    const out = this._sa; out[0] = 0; out[1] = 0;
     if (!c.stock || !c.village) return out;
-    const R = folkBody(c.kind).length * 1.4;
-    for (const o of c.village.people) {
+    const R = bodyLength(c.kind) * 1.4;
+    const people = c.village.people;
+    for (let i = 0; i < people.length; i++) {
+      const o = people[i];
       if (o === c || o.gone || !o.stock) continue;
       const dx = c.x - o.x, dz = c.z - o.z, d2 = dx * dx + dz * dz;
       if (d2 < R * R && d2 > 1e-6) { const d = Math.sqrt(d2), k = (R - d) / R; out[0] += dx / d * k * 1.5; out[1] += dz / d * k * 1.5; }
@@ -1964,31 +2002,31 @@ export class Folk {
 
   // ---- a villager's day (game/errands.js): to each step's place, carrying what it carries on the way, and there at
   // the step's work for its time, facing what it works at; a step it cannot reach in good time is given up
-  _day(c, dt, walk, run, toward) {
+  _advanceErrand(c) { c.planI++; c.stepT = -1; c.stuckT = 0; }
+  _day(c, dt, walk, run) {
     // (between errands it stands a little while at whatever it was doing: c.t, as before)
     if (c.plan && c.planI >= c.plan.steps.length) { c.plan = null; c.talking = false; c.t = 1 + rnd() * 4; }
-    if (!c.plan && c.t > 0) return [0, 0];
+    if (!c.plan && c.t > 0) return this._velocity(0, 0);
     if (!c.plan) { c.plan = planErrand(c, this._dayOf(c), rnd); c.planI = 0; c.stepT = -1; c.stuckT = 0; }
     const s = c.plan.steps[c.planI];
     c.talking = !!s.talk;
-    const next = () => { c.planI++; c.stepT = -1; c.stuckT = 0; };
     if (s.follow) {
       const m = s.follow;
-      if (m.gone || m.state !== 'calm' || !this.creatures.includes(m)) { next(); return [0, 0]; }
+      if (m.gone || m.state !== 'calm' || !this.creatures.includes(m)) { this._advanceErrand(c); return this._velocity(0, 0); }
       if (c.stepT < 0) c.stepT = s.dur;
-      c.stepT -= dt; if (c.stepT <= 0) next();
+      c.stepT -= dt; if (c.stepT <= 0) this._advanceErrand(c);
       const x = m.x + s.ox, z = m.z + s.oz, d = hyp(x - c.x, z - c.z);
       c.chore = 0; c.action = 0;
-      if (d > 1.2) return toward(x, z, d > 6 ? run * 0.55 : walk);
+      if (d > 1.2) return this._toward(c, x, z, d > 6 ? run * 0.55 : walk);
       c.yaw = lerpA(c.yaw, yawTo(m.x - c.x, m.z - c.z), Math.min(1, dt * 3));
-      return [0, 0];
+      return this._velocity(0, 0);
     }
     const d = hyp(s.x - c.x, s.z - c.z);
     if (c.stepT < 0) {
       if (d > (s.near || 0.8)) {
         c.chore = s.carry || 0; c.action = 0; c.gx = s.x; c.gz = s.z;
-        c.stuckT += dt; if (c.stuckT > 20 + d / Math.max(walk, 0.5)) { next(); return [0, 0]; }
-        return toward(s.x, s.z, s.run ? run * 0.6 : walk * (d > 25 ? 1.4 : 1));
+        c.stuckT += dt; if (c.stuckT > 20 + d / Math.max(walk, 0.5)) { this._advanceErrand(c); return this._velocity(0, 0); }
+        return this._toward(c, s.x, s.z, s.run ? run * 0.6 : walk * (d > 25 ? 1.4 : 1));
       }
       c.stepT = s.dur; c.stuckT = 0;
     }
@@ -1996,8 +2034,8 @@ export class Folk {
     const work = s.alt ? s.alt[Math.floor((s.dur - Math.max(c.stepT, 0)) / ALT) % s.alt.length] : s.work;
     c.chore = work || 0; c.action = work ? 6 : 0;
     if (s.fx !== undefined) c.yaw = lerpA(c.yaw, yawTo(s.fx - c.x, s.fz - c.z), Math.min(1, dt * 3));
-    if (c.stepT <= 0) next();
-    return [0, 0];
+    if (c.stepT <= 0) this._advanceErrand(c);
+    return this._velocity(0, 0);
   }
   // what a villager knows of its village, for planning an errand (game/errands.js planErrand)
   _dayOf(c) {
@@ -2172,15 +2210,21 @@ export class Folk {
 
   // keeps creatures out of the houses (unless hiding in one) and inside the window
   _keepOut(c) {
-    for (const h of this.houses) {
+    const houses = this.houses;
+    let x = c.x, z = c.z;
+    for (let i = 0; i < houses.length; i++) {
+      const h = houses[i];
       // (first the cheap test, which nearly every house fails: with a city awake this runs for a hundred people
       // against a hundred and thirty houses a frame)
-      const dx = c.x - h.x, dz = c.z - h.z, R = h.reach;
-      if (dx > R || dx < -R || dz > R || dz < -R || h.damage > 0.7) continue;
-      if (h.long) { if (boxOut(h, c.x, c.z, 0.4)) { c.x += BOX[0]; c.z += BOX[1]; } continue; }
+      const dx = x - h.x, R = h.reach;
+      if (dx > R || dx < -R) continue;
+      const dz = z - h.z;
+      if (dz > R || dz < -R || h.damage > 0.7) continue;
+      if (h.long) { if (boxOut(h, x, z, 0.4)) { x += BOX[0]; z += BOX[1]; } continue; }
       const d = hyp(dx, dz), r = h.rad + 0.4;
-      if (d < r && d > 0.01) { c.x = h.x + dx / d * r; c.z = h.z + dz / d * r; }
+      if (d < r && d > 0.01) { x = h.x + dx / d * r; z = h.z + dz / d * r; }
     }
+    c.x = x; c.z = z;
     const m = 30, s = this.map.size;
     if (c.x < m || c.z < m || c.x > s - m || c.z > s - m) { if (!c.village) c.gone = true; c.x = clamp(c.x, m, s - m); c.z = clamp(c.z, m, s - m); }
   }

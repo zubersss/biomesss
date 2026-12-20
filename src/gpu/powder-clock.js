@@ -8,6 +8,7 @@ export const BANKS=longDrift?4:1;
 // The opt-in route doubles storage and compute, keeping the same four-bank
 // presentation clock, coverage budget and number of indirect draws.
 export const BANK_SIZE=longDrift?(million?250000:125000):fineDust?102400:0;
+export const ENV_SLOTS=sandboxV2 ? Math.floor(BANK_SIZE*.42) : 0;
 export const POWDER_COUNT=BANK_SIZE*BANKS;
 export const MOTION_BANKS=wildPhysics&&grainFlow?BANKS:0;
 export const RESIDENT=longDrift?(sandboxV2?0:128):0;
@@ -51,6 +52,7 @@ export function resetPowderIndirect(device,buf){
 export class PowderClock {
   constructor(){
     this.sums=new Float32Array(BANKS*8);this.last=0;
+    if(BANK_DRAW_CAP)this.reserveLife=new Float64Array(BANKS);
     if(grainFlow){
       this.travel=new Float32Array(BANKS*3);
       this.whirlTravel=new Float32Array(BANKS*4);
@@ -59,6 +61,18 @@ export class PowderClock {
   }
   reset(){
     this.sums.fill(0);this.travel?.fill(0);this.whirlTravel?.fill(0);this.last=0;
+    this.reserveLife?.fill(0);
+  }
+  // Only a source can populate the part of a bank after ENV_SLOTS.
+  // Once every possible grain has expired, skip those empty workgroups.
+  // Use the bank's actual shader step, discounting roundoff and giving
+  // no credit while a local time field might have suspended a grain.
+  dispatchGroups(tick,source,timeField,dt){
+    const bank=tick%BANKS;
+    if(source)this.reserveLife[bank]=DRIFT_TIME+1;
+    if(this.reserveLife[bank]<=0)return Math.ceil(ENV_SLOTS/64);
+    if(!source && !timeField)this.reserveLife[bank]-=Math.max(0,Math.min(.23,dt)-.00001);
+    return Math.ceil(BANK_SIZE/64);
   }
   // Reuse the same old-centre match as the main particle pool. A
   // travelling Whirl can change slots between two visits to a bank.

@@ -1,16 +1,15 @@
 // The mobile kernel runs one bank per frame. Each grain owns its position,
 // velocity, material, light and remaining life. States above 30 seconds
 // denote a moving constraint. The first few slots can also recycle as pollen.
-import { BASE_POOL, BANKS, BANK_SIZE, RESIDENT, BANK_DRAW_CAP, BANK_DRAW_STRIDE, pointRank } from '../powder-clock.js';
-import { grainMotion, grainFlow, grainContact, wildPhysics, sandboxV2, columns } from '../../core/mobile.js';
+import { BASE_POOL, BANKS, BANK_SIZE, ENV_SLOTS, RESIDENT, BANK_DRAW_CAP, BANK_DRAW_STRIDE, pointRank } from '../powder-clock.js';
+import { grainMotion, grainFlow, grainContact, wildPhysics, sandboxV2 } from '../../core/mobile.js';
 
 // ringForce only exists in the simulation's ?impact=1 variant.
 const ringImpacts=typeof location==='undefined'||new URLSearchParams(location.search).get('impact')!=='0';
-const ENV_SLOTS=sandboxV2 ? Math.floor(BANK_SIZE*.42) : 0;
 const grainResponse=sandboxV2 ? /* wgsl */`
 // All active elemental brushes (8-bit mask in probes[1].z), fog damping,
 // gravity fields and both circular shockwaves & directed tap fans act on 1M grains.
-let elemMask=u32(round(U.probes[1].z));
+let elemMask=u32(U.probes[1].z)&255u;
 if(elemMask!=0u){
   for(var bi=0u; bi<8u; bi++){
     if((elemMask&(1u<<bi))==0u){continue;}
@@ -218,14 +217,16 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP?'->bool':''}{
     let q0=U.cam.xz+vec2f(cos(ang),sin(ang))*rad;
     if(any(q0<vec2f(1.)) || any(q0>=vec2f(span-1.))){parts[i].life=0.;return ${BANK_DRAW_CAP?'false':''};}
     let cell=vec2i(q0/U.a.z);
-    let sf=surface(q0);
+    // Only height and depth are needed. Read flow at the source cell
+    // below for water instead of also filtering a velocity for every birth.
+    let depth=bil(tD,q0).x;
+    let sf=vec2f(bil(tH,q0).x+depth,depth);
     let loose=textureLoad(tLoose,cell,0);
     let airSample=textureSampleLevel(tWind,sLin,q0/span,0.).xy;
     let wAir=powerWind(q0,airSample);
     let wSpd=length(wAir.v);
     let sVal=textureLoad(tS,cell,0);
     let xVal=textureLoad(tX,cell,0);
-    let vVal=textureLoad(tV,cell,0);
     let gr=textureLoad(tGr,cell,0).x;
     let bl=textureLoad(tB,cell,0);
     let kd=textureLoad(tKind,cell,0);
@@ -242,6 +243,7 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP?'->bool':''}{
       life0=2.8+5.2*b;
     // 2. Water spindrift, rapids/shoreline spray, rain splash or blowing ice frost (calm still lake spawns nothing!)
     }else if(sf.y>.04){
+      let vVal=textureLoad(tV,cell,0);
       let wFlow=length(vVal.xy);
       let shore=sf.y<.45 && wSpd>1.8;
       let churn=wFlow>.50 || shore || wSpd>3.6 || U.wind.w>.00008 || (distance(q0,U.foot.xy)<3. && U.foot.w>.1);
@@ -366,7 +368,8 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP?'->bool':''}{
     let q=center+vec2f(cos(angle),sin(angle))*(.07+.82*sqrt(f32(launch>>16u)/65536.))*reach;
     if(any(q<vec2f(0.)) || any(q>=vec2f(span))){parts[i].life=0.;return ${BANK_DRAW_CAP?'false':''};}
     let cell=vec2i(q/U.a.z);
-    let sf=surface(q);
+    let depth=bil(tD,q).x;
+    let sf=vec2f(bil(tH,q).x+depth,depth);
     let loose=textureLoad(tLoose,cell,0).xyz+.001*textureLoad(tA,cell,0).xyz;
     let grass=textureLoad(tGr,cell,0).x;
     let bloom=textureLoad(tB,cell,0);
@@ -420,14 +423,17 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP?'->bool':''}{
   let touched=granular && p.life<MOTE && (bitcast<u32>(p.kind)&1024u)!=0u;
   // Loose grit sheets off the outside first. Snow keeps a compact core
   // and separates in bands as the centre loses its grip.
-  var shed=(.28+3.12*c+.18*a)*select(1.,.78,heavy);
-  if(sand){shed*=1.-.43*b;}
-  if(snow){shed=1.45+.28*floor(6.*(1.-b))+.48*c;}
-  ${fused?`// The outside of the mass has less support. Grit drains out
-  // of the lower hemisphere first. A compact core of snow hangs on.
-  if(heavy){shed=max(.21,shed*(1.08-.27*b)+.31*(a-.5));}
-  if(snow){shed=min(3.49,shed+.15*(.5-b));}`:''}
-  let peel=drift && U.travel.w>shed;`:
+  var peel=false;
+  if(drift && caught){
+    var shed=(.28+3.12*c+.18*a)*select(1.,.78,heavy);
+    if(sand){shed*=1.-.43*b;}
+    if(snow){shed=1.45+.28*floor(6.*(1.-b))+.48*c;}
+    ${fused?`// The outside of the mass has less support. Grit drains out
+    // of the lower hemisphere first. A compact core of snow hangs on.
+    if(heavy){shed=max(.21,shed*(1.08-.27*b)+.31*(a-.5));}
+    if(snow){shed=min(3.49,shed+.15*(.5-b));}`:''}
+    peel=U.travel.w>shed;
+  }`:
     'let peel=drift && U.travel.w>(.28+3.12*c+.18*a)*select(1.,.78,heavy);'}
   var light=.58;
   if(caught && !peel){
@@ -447,7 +453,8 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP?'->bool':''}{
     let ripple=(axis.x*axis.y+.33*lat)*.071;
     let shell=radius3*pow(max(.0001,b),.333333)*
       (.79+.215*b+b*ripple+.041*(j-.5)+cling*spread*(.16+.27*j));
-    let goal=shell*sqrt(max(0.,1.-lat*lat));
+    let width=sqrt(max(0.,1.-lat*lat));
+    let goal=shell*width;
     let k=1.-exp(-dt*(6.4+6.*U.hold.y));
     let radial=d+clamp((goal-d)*k,-dt*(27.+20.*c),dt*21.);
     let vertical=clamp((lat*shell-offset.y)*k,-dt*23.,dt*23.);
@@ -456,7 +463,7 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP?'->bool':''}{
     p.pos+=chord;
     p.vel=chord/dt;
     p.life=select(PACKED,44.,mode==3.);
-    let n=vec3f(axis.x*sqrt(max(0.,1.-lat*lat)),lat,axis.y*sqrt(max(0.,1.-lat*lat)));
+    let n=vec3f(axis.x*width,lat,axis.y*width);
     light=clamp(.31+.21*lat+.29*dot(n,U.sun.xyz)+.13*j+.058*b,.055,.95);`:`
     let lat=2.*a-1.;
     let r=max(.1,ball.w);
@@ -573,7 +580,10 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP?'->bool':''}{
     }
     let uv=q/span;
     let air=powerWind(q,textureSampleLevel(tWind,sLin,uv,0.).xy);
-    let g=gravityAt(q,textureSampleLevel(tGrav,sLin,uv,0.));
+    // While any gravity power acts, gravityAt replaces the field entirely.
+    var g:vec4f;
+    if(U.sun.w>.5){g=gravityWant(q);}
+    else{g=textureSampleLevel(tGrav,sLin,uv,0.);}
     let drag=${contact?'flight.y':'select(2.2,1.35,heavy)'}*(.64+.81*b);
     let fall=${contact?'flight.z*(.65+.70*c)':'select(1.5+2.2*c,5.+4.81*c,heavy)'};
     let flutter=sin(U.a.y*(1.7+1.1*b)+j*22.);
@@ -617,7 +627,8 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP?'->bool':''}{
       if(fnl.w>0.){p.vel=mix(p.vel,fnl.xyz,min(1.,dt*3.8*fnl.w));}
     }
     if(U.sun.w>.5){
-      ${columns?'parcelH=max(0.,p.pos.y-bil(tH,q).x);':''}
+      // Only the scalar acceleration is used here. The height-dependent
+      // column wake written by fieldAt is only read in the card solver.
       let fg=fieldAt(q);
       if(abs(fg)>.01){p.vel.y-=fg*fall*dt;}
     }`:''}
@@ -721,12 +732,10 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP?'->bool':''}{
   let cap=${BANK_DRAW_CAP}u;
   let hdr=bank*${BANK_DRAW_STRIDE}u;
   if(lane==0u && total>0u){
-    let cur=atomicLoad(&powderDrawIds[hdr]);
-    if(cur<cap){
-      let prev=atomicAdd(&powderDrawIds[hdr],total);
-      emitBase=prev;
-      if(prev+total>cap){atomicMin(&powderDrawIds[hdr],cap);}
-    }else{emitBase=cap;}
+    // Stable ranks normally guarantee the bound. Also guard the indirect
+    // count and storage offset at the GPU boundary.
+    emitBase=atomicAdd(&powderDrawIds[hdr],total);
+    if(emitBase+total>cap){atomicMin(&powderDrawIds[hdr],cap);}
   }
   workgroupBarrier();
   if(show){

@@ -11,7 +11,7 @@ export class ScatterBudget {
   update(sim,scene) {
     const dt = Math.min(.1, Math.max(0,scene.playerDt || 0));
     const target = scene.frameTarget || 1/30;
-    const late = dt > target*1.22 || scene.workSeconds > target*.84;
+    const late = dt > (scene.lateAt || target*1.22) || scene.workSeconds > target*.84;
     let seen=0;
     for(let i=1;i<=15;i++) seen+=sim.census[i];
     this.lastCount=seen;

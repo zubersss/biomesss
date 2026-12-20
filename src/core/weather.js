@@ -23,9 +23,9 @@ export class WeatherBudget{
   busy=0;
   stable=0;
   average=1/60;
-  update(seconds,work=0,target=1/30){
+  update(seconds,work=0,target=1/30,lateAt=target*1.22){
     if(seconds<=0||seconds>.2)return;
-    const paced=target>1/45 && seconds<target*1.22;
+    const paced=target>1/45 && seconds<lateAt;
     const cost=paced?(work||1/60):Math.max(seconds,work);
     const high=target>1/45 ? Math.min(target*.76, .0255) : 1/45;
     const low=target>1/45 ? high*.82 : 1/52;
@@ -46,7 +46,7 @@ export class WeatherBudget{
   }
   prepare(u,s,rain,cold){
     const p=s.player;
-    this.update(s.playerDt,s.workSeconds,s.frameTarget);
+    this.update(s.playerDt,s.workSeconds,s.frameTarget,s.lateAt);
     const rate=Math.max(rain||0,s.world.rain||0);
     const wet=rainDemo?1:tempest?rainStrength(rate):Math.max(0,Math.min(1,rate));
     const fly=flightTrails && p.flying?Math.min(1,Math.max(0,(p.airSpeed-5)/27)):0;

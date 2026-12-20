@@ -1,12 +1,23 @@
-// Frame pacing. The phone refreshes 60 times a second; the game draws on every second refresh so that every
-// frame is shown for exactly two. A frame is drawn when at least (target - half a refresh) has passed since the
-// last one, so after a slow frame the next one starts on the very next refresh instead of waiting for "its turn".
+// Draw at the refresh nearest each 30 Hz deadline. Carry fractional
+// refreshes on displays where 30 doesn't divide evenly into the rate.
+export function lateThreshold(target, refresh) {
+  // A 72 Hz display needs a mix of two- and three-refresh intervals.
+  // Allow the longer one and a little timestamp rounding. Ignore small
+  // calibration errors close to a whole multiple (60, 90, 120 Hz).
+  const ticks = target / refresh;
+  const nearest = Math.round(ticks);
+  if (Math.abs(ticks-nearest) <= .08 || !(refresh > 0)) return target + refresh*.5;
+  return Math.max(target + refresh*.5, Math.ceil(ticks)*refresh + 1);
+}
+
 export class Pacer {
   constructor() {
     this.refresh = 1000 / 60;      // measured at start
     this.target = 1000 / 30;
     this.running = false;
-    this.onFrame = null;           // (t, interval) => void
+    this.onFrame = null;           // return false to defer a frame without consuming time
+    this._raf = null;
+    this._deadline = 0;
     this.lastFrame = 0;
     this.frames = 0;
     this.calibrated = false;
@@ -32,23 +43,29 @@ export class Pacer {
       for (const hz of [30, 48, 60, 72, 80, 90, 120, 144]) if (Math.abs(m - 1000 / hz) < (1000 / hz) * 0.03) { m = 1000 / hz; break; }
     }
     if (m > 3 && m < 40) this.refresh = m;
-    // Draw on a whole number of refreshes, as close to 30 a second as the screen allows.
-    this.target = Math.max(1, Math.round((1000 / 30) / this.refresh)) * this.refresh;
+    this.target = 1000 / 30;
     this.calibrated = true;
     return this.refresh;
   }
   start(onFrame) {
     this.onFrame = onFrame; this.lastFrame = 0;
-    if (!this.running) { this.running = true; requestAnimationFrame(this._tick); }
+    if (!this.running) { this.running = true; this._raf = requestAnimationFrame(this._tick); }
   }
-  stop() { this.running = false; }
+  stop() {
+    this.running = false;
+    if (this._raf !== null) cancelAnimationFrame(this._raf);
+    this._raf = null;
+  }
   _tick(t) {
     if (!this.running) return;
-    requestAnimationFrame(this._tick);
-    if (this.lastFrame === 0) { this.lastFrame = t - this.target; }
+    this._raf = requestAnimationFrame(this._tick);
+    if (this.lastFrame === 0) { this.lastFrame = t - this.target; this._deadline = t; }
+    const half = this.refresh * .5;
+    if (t < this._deadline - half) return;
     const interval = t - this.lastFrame;
-    if (interval < this.target - this.refresh * 0.5) return;       // the in-between refresh: draw nothing
+    if (this.onFrame(t, interval) === false) return;
+    // Never rush a second frame to pay back time lost to a stall.
+    this._deadline = (t > this._deadline + half ? t : this._deadline) + this.target;
     this.lastFrame = t; this.frames++;
-    this.onFrame(t, interval);
   }
 }

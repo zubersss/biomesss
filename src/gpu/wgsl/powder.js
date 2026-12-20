@@ -199,7 +199,7 @@ fn grainPosition(p:Particle,step:vec4f,age:f32)->vec3f{
 export function powderDraw(struct,trim=grainWork,flow=grainFlow){
   // Outside the existing fade, the premultiplied colour and alpha are
   // both zero and the point pass never writes depth. Cull before shading.
-  const clipDepth=trim?'o.clip.w<=.6 || o.clip.w>=220.':'o.clip.w<=.35';
+  const clipDepth=trim?'o.clip.w<=.6 || o.clip.w>=220.':'o.clip.w<=.55 || o.clip.w>=220.';
   const indirect=BANK_DRAW_CAP>0;
   return /* wgsl */`
 ${FRAME}
@@ -229,8 +229,11 @@ ${indirect?`@vertex fn vs(@builtin(vertex_index) vertex:u32)->GrainVertex{
   let windowFade=select(smoothstep(0.,2350.,edge),1.,keep);
   let age=f32((tick+${BANKS}u-bank)%${BANKS}u)*clamp(F.misc.y,0.,.045);
 `:`@vertex fn vs(@builtin(vertex_index) i:u32)->GrainVertex{`}
-  let p=parts[i];
   var o:GrainVertex;
+  ${longDrift?`// The indirect list includes headroom for the next three
+  // frames. Skip currently transparent IDs before fetching their state.
+  if(windowFade<=0.){o.clip=vec4f(2.,2.,2.,1.);return o;}`:''}
+  let p=parts[i];
   if(p.life<=0.){o.clip=vec4f(2.,2.,2.,1.);return o;}
   ${longDrift?`${flow?`var pos=grainPosition(p,F.grainStep[bank],age);
   if(p.life==36.){
@@ -251,8 +254,8 @@ ${indirect?`@vertex fn vs(@builtin(vertex_index) vertex:u32)->GrainVertex{
   var tint=F.pal[11].rgb*vec3f(.94,.77,.61);
   if(mat==2){tint=vec3f(.86,.93,1.);}
   if(mat==3){tint=${sandboxV2?'mix(F.leaf.rgb,mix(vec3f(.72,.30,.08),vec3f(.52,.33,.11),variation),F.leaf.a*.65)':'vec3f(.54,.34,.10)'};}
-  if(mat==4){tint=mix(vec3f(.08,.19,.025),vec3f(.49,.55,.12),variation);}
-  if(mat==5){tint=mix(vec3f(.98,.11,.025),vec3f(1.,.71,.16),variation);}
+  ${longDrift?'':`if(mat==4){tint=mix(vec3f(.08,.19,.025),vec3f(.49,.55,.12),variation);}
+  if(mat==5){tint=mix(vec3f(.98,.11,.025),vec3f(1.,.71,.16),variation);}`}
   if(mat==6){tint=${sandboxV2?'vec3f(.74,.88,.96)':'vec3f(.40,.68,.86)'};}
   ${longDrift?`if(mat==7){tint=${sandboxV2?'mix(F.pal[3].rgb,F.pal[4].rgb,variation)':'mix(vec3f(.18,.09,.045),vec3f(.50,.31,.155),variation)'};}
   if(mat==5){tint=F.flora[min(2,i32(variation*3.))].rgb;}
@@ -274,9 +277,13 @@ ${indirect?`@vertex fn vs(@builtin(vertex_index) vertex:u32)->GrainVertex{
   let light=F.sunColor.rgb*F.sunColor.a*.75+F.skyTop.rgb*.55+F.skyHorizon.rgb*.23;
   let shade=(.28+1.26*fract(p.kind))*(.71+.58*variation);
   ${sandboxV2?`let emissive=mat==10;
-  let cs=select(cloudShadowQuick(pos),1.,emissive);
-  let cloudShade=mix(mix(.38,.18,1.-smoothstep(.08,.34,cs)),1.,cs);
-  var rgb=select(tint*light*shade*cloudShade,tint,emissive);
+  var rgb=tint;
+  var cs=1.;
+  if(!emissive){
+    cs=cloudShadowQuick(pos);
+    let cloudShade=mix(mix(.38,.18,1.-smoothstep(.08,.34,cs)),1.,cs);
+    rgb=tint*light*shade*cloudShade;
+  }
   // Subtle sunlit forward scattering on delicate flower pollen & water spray
   let toEye=F.cam.xyz-pos; let de=max(length(toEye),.01); let viewDir=toEye/de;
   if(mat==11 || mat==6){
@@ -289,12 +296,18 @@ ${indirect?`@vertex fn vs(@builtin(vertex_index) vertex:u32)->GrainVertex{
     let bo2=F.bolts2[bi]; if(bo2.w>0.){let d2=dot(pos-bo2.xyz,pos-bo2.xyz); rgb+=tint*vec3f(.8,.9,1.35)*(bo2.w*240./(d2+32.));}
   }
   if(F.fx.w>0.){rgb=timeTint(rgb,pos.xz);}
-  if(de>35.){rgb=select(hazeOver(rgb,pos,viewDir,de),rgb*hazeThrough(airTau(pos.y,de)),emissive);}
+  if(de>35.){
+    if(emissive){rgb*=hazeThrough(airTau(pos.y,de));}
+    else{rgb=hazeOver(rgb,pos,viewDir,de);}
+  }
   if(F.fx.z>0.){
     let fogged=fogBanks(rgb,viewDir,de);
     rgb=select(fogged,rgb*.55+fogged*.45,emissive);
   }
-  let cb=cloudsBetween(pos,de);`:`var rgb=tint*light*shade;
+  ${longDrift?`// Points are drawn only in the main view. picVP and viewProj
+  // are identical here and we have already clipped the warped position.
+  let cloudUV=clamp((o.clip.xy/o.clip.w*vec2f(.5,-.5)+.5)*F.sky[0].xy,vec2f(0.),F.sky[0].zw);
+  let cb=cloudSheet(cloudUV,de,(pos.y-F.cam.y)/de,false);`:'let cb=cloudsBetween(pos,de);'}`:`var rgb=tint*light*shade;
   ${lantern?'rgb+=tint*lampFill(pos);':''}`}
   ${longDrift?`// Match integrated opacity as the point sample shrinks.
   let density=select(${wildPhysics&&flow?'.76':'.535'},.28,p.life==36.);

@@ -1,4 +1,5 @@
 import { summarize } from './stats.js';
+import { lateThreshold } from './pacer.js';
 
 // Run once before disposing each world. Retain plain numbers and a few
 // diagnostic lines so the next map can reuse the frame and GPU buffers.
@@ -22,7 +23,8 @@ export function summarizeLeg(bench,label,extra=''){
   function metrics(ids){
     const iv=summarize(ids.map(i=>bench.interval[i]));
     const gpu=summarize(ids.map(i=>bench.busy[i]).filter(ms=>ms>0));
-    const late=ids.filter(i=>bench.interval[i]>target+refresh*.5).length;
+    const lateAt=lateThreshold(target,refresh);
+    const late=ids.filter(i=>bench.interval[i]>lateAt).length;
     return {
       frames:iv.n,seconds:iv.n*iv.mean/1000,fps:iv.n?1000/iv.mean:null,
       p95:iv.n?iv.p95:null,max:iv.n?iv.max:null,late,
@@ -70,7 +72,7 @@ export function suiteReport(legs,issue=''){
   if(issue)lines.push(clean(issue,360));
   if(!first)return [...lines,'=== end ==='].join('\n');
   if(first)lines.push(...first.device);
-  lines.push('First 10 frames per run excluded from cadence. Late = target + half a refresh interval. Hitches >50 ms.',
+  lines.push('First 10 frames per run excluded from cadence. Late = beyond the expected display cadence. Hitches >50 ms.',
     'Stage | s | fps | p95 ms | late % | hitches | MP | GPU ms | particles / sand+snow / clouds / picture ms',
     'GPU stages average all timed frames, including skipped steps. A dash means unavailable.');
   for(const l of legs){

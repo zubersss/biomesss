@@ -43,7 +43,7 @@ export class SkyBudget {
     const budget=scene.frameTarget;
     if(budget>0 && scene.workSeconds>0){
       this.work+=Math.min(1.6,scene.workSeconds/budget);
-      if(scene.playerDt>budget*1.25)this.misses++;
+      if(scene.playerDt>(scene.lateAt || budget*1.25))this.misses++;
       if(++this.frames===24){
         const used=this.work/this.frames;
         if(this.misses>=3 && used>.88){

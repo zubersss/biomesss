@@ -1523,8 +1523,9 @@ export class Powers {
       // on the ground it is cold heavy air: it runs down a slope (up to 3 m/s) and gathers in the hollows; and a
       // light wind blowing it up a slope loses most of its way (a gale carries it up all the same)
       if (p.rise < 1 && this.map) {
-        const e = Math.max(3, p.r * 0.4), h = (x, z) => this.map.solidAt(x, z);
-        const sx = (h(p.x + e, p.z) - h(p.x - e, p.z)) / (2 * e), sz = (h(p.x, p.z + e) - h(p.x, p.z - e)) / (2 * e);
+        const e = Math.max(3, p.r * 0.4), map = this.map;
+        const sx = (map.solidAt(p.x + e, p.z) - map.solidAt(p.x - e, p.z)) / (2 * e);
+        const sz = (map.solidAt(p.x, p.z + e) - map.solidAt(p.x, p.z - e)) / (2 * e);
         if (Number.isFinite(sx) && Number.isFinite(sz)) {
           gx -= clamp(sx * 8, -3, 3); gz -= clamp(sz * 8, -3, 3);
           const sl = hyp(sx, sz), upw = wx * sx + wz * sz;        // (how fast the wind would carry it upward, m/s)
@@ -1561,14 +1562,20 @@ export class Powers {
       }
       p.px = p.x; p.pz = p.z;
     }
-    this._fogs = this._fogs.filter(p => p.d > 0.005 && p.life > 0);
+    // Keep the simulation list and all three draw arrays in the same order.
     this.fogs.fill(0); this.fogRise.fill(0); this.fogSteam.fill(0);
-    this._fogs.forEach((p, k) => {
-      const o = k * 4;
+    const fogs = this._fogs;
+    let live = 0;
+    for (let i = 0; i < fogs.length; i++) {
+      const p = fogs[i];
+      if (!(p.d > 0.005 && p.life > 0)) continue;
+      const k = live++, o = k * 4;
+      fogs[k] = p;
       this.fogs[o] = p.x; this.fogs[o + 1] = p.z; this.fogs[o + 2] = p.r;
       this.fogs[o + 3] = Math.max(0.001, clamp(p.d, 0, 1) * Math.min(1, p.life / (p.T * 0.4)));   // (it fades over the last 40 % of its life)
       this.fogRise[k] = p.rise; this.fogSteam[k] = p.steam ? 1 : 0;
-    });
+    }
+    fogs.length = live;
   }
 
   // ---- space: an end of a portal pair placed at (x, z) as near as can be on a whole number of map cells from
@@ -2690,8 +2697,14 @@ export class Powers {
     this._bends(dt, player);
     this._volleyStep(dt, mapSize);
     this._orbStep(dt);
-    for (const bt of this._bolts) bt.age += dt / bt.life * this.timeAt(bt.x, bt.z).scale;
-    this._bolts = this._bolts.filter(bt => bt.age < 1);
+    const bolts = this._bolts;
+    let liveBolts = 0;
+    for (let j = 0; j < bolts.length; j++) {
+      const bt = bolts[j];
+      bt.age += dt / bt.life * this.timeAt(bt.x, bt.z).scale;
+      if (bt.age < 1) bolts[liveBolts++] = bt;
+    }
+    bolts.length = liveBolts;
     // (the newest first: the first four light the land and the clouds)
     this.bolts.fill(0); this.bolts2.fill(0); this.boltx.fill(0);
     { const L = this._bolts, X = this.boltx;

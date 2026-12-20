@@ -21,6 +21,7 @@ import { ValleyWind } from '../core/valley.js';
 import { readRadiance } from './radiance.js';
 import { fluidUrl, fluidSlices } from '../core/fluid.js';
 import { L, layout, bindGroup, computePipeline } from './util.js';
+import { PackCache } from './pack-cache.js';
 const MAGIC_WP = 0x50574D42; // 'BMWP'
 const MAGIC_PB = 0x42504D42; // 'BMPB'
 const MAGIC_WA = 0x41574D42; // 'BMWA' (WorldArt: Flora, Fauna, Villages & Hero AI PBR 2D-Array!)
@@ -30,8 +31,7 @@ const MAGIC_IM = 0x4D494D42; // 'BMIM' (12-Species 8x8 Hemispherical Octahedral 
 const MAGIC_WT = 0x54574D42; // 'BMWT'
 const MAGIC_FX = 0x58464D42; // 'BMFX' (4x 3D Navier-Stokes 6-Point Volumetric Fluid Flipbooks!)
 
-const _cache = new Map();
-const _inflight = new Map();
+const _cache = new PackCache();
 const _canvasPool = new Map();
 const _waterCache = new WeakMap();
 const _alphaHist = new Uint32Array(256);
@@ -151,29 +151,11 @@ function undeltaRGBA(a) {
 
 async function fetchBin(url, gunzip = true) {
   if (typeof fetch !== 'function') return null;
-  if (_cache.has(url)) return _cache.get(url);
-  if (_inflight.has(url)) return _inflight.get(url);
-  const p = (async () => {
-    try {
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      let buf = new Uint8Array(await res.arrayBuffer());
-      if (gunzip && buf.byteLength >= 2 && buf[0] === 0x1f && buf[1] === 0x8b) {
-        if (typeof DecompressionStream !== 'function') return null;
-        const ds = new DecompressionStream('gzip');
-        buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());
-      }
-      _cache.set(url, buf);
-      return buf;
-    } catch (e) {
-      console.warn('aaa pack skipped:', url, e?.message || e);
-      return null;
-    } finally {
-      _inflight.delete(url);
-    }
-  })();
-  _inflight.set(url, p);
-  return p;
+  try { return await _cache.read(url, gunzip); }
+  catch (e) {
+    if (e.status === undefined) console.warn('aaa pack skipped:', url, e?.message || e);
+    return null;
+  }
 }
 
 function parseWorldPack(buf) {
@@ -229,8 +211,8 @@ async function decodeWebpRGBA(bytes, dstN) {
     entry = { canvas, ctx };
     _canvasPool.set(dstN, entry);
   }
-  entry.ctx.drawImage(bmp, 0, 0, dstN, dstN);
-  bmp.close();
+  try { entry.ctx.drawImage(bmp, 0, 0, dstN, dstN); }
+  finally { bmp.close(); }
   return entry.ctx.getImageData(0, 0, dstN, dstN).data;
 }
 
@@ -340,20 +322,9 @@ async function readGround(biome, usePbrTex, maxBindBytes,version=transport?6:rel
   let first = '';
   for (let attempt = 0; attempt < (retry ? 2 : 1); attempt++) {
     let reason = 'network error';
-    let bytes = _cache.get(url);
+    let bytes;
     try {
-      if (!bytes && !attempt && _inflight.has(url)) bytes = await _inflight.get(url);
-      if (!bytes) {
-        const response = await fetch(url, attempt ? { cache: 'reload' } : undefined);
-        if (response.ok) bytes = new Uint8Array(await response.arrayBuffer());
-        else {
-          reason = 'HTTP ' + (response.status || 'error');
-          if ((response.status !== 408 && !(response.status >= 500)) || response.headers?.has('retry-after')) {
-            if(enhanced)return readGround(biome,usePbrTex,maxBindBytes,version-1);
-            return { status: first ? first + ' then ' + reason : reason };
-          }
-        }
-      }
+      bytes = await _cache.read(url, false, attempt > 0);
       if (bytes) {
         const header = groundHeader(bytes);
         if (header && (!enhanced||header.layers===13)) {
@@ -362,15 +333,20 @@ async function readGround(biome, usePbrTex, maxBindBytes,version=transport?6:rel
           if (!usePbrTex && maxSize === 1024 && Math.min(header.layers, 8) * tileBytes > Math.min(maxBindBytes || 134217728, 120000000)) maxSize = 512;
           reason = 'image decode failed';
           const data = await decodeGround(bytes, header, biome, maxSize);
-          _cache.set(url, bytes);
           return { ...data, url, status: first ? 'recovered after ' + first : 'ready' };
         }
         reason = 'invalid ground file (' + bytes.byteLength + ' bytes)';
       }
     } catch (error) {
-      console.warn('Ground pack:', reason, error?.message);
+      if (error.status !== undefined) {
+        reason = error.message;
+        if ((error.status !== 408 && error.status < 500) || error.retryAfter) {
+          if(enhanced)return readGround(biome,usePbrTex,maxBindBytes,version-1);
+          return { status: first ? first + ' then ' + reason : reason };
+        }
+      } else console.warn('Ground pack:', reason, error?.message);
     }
-    _cache.delete(url);
+    _cache.discard(url, bytes);
     if(enhanced)return readGround(biome,usePbrTex,maxBindBytes,version-1);
     if (first) return { status: first + ' then ' + reason };
     first = reason;
@@ -474,7 +450,8 @@ function parseWaterPack(buf) {
   const period = dv.getFloat32(36, true) || 8.0;
   const bytes = frames * w * h * 4;
   if (buf.byteLength < 64 + bytes) return null;
-  const data = new Uint8Array(buf.subarray(64, 64 + bytes));
+  // This private water buffer is decoded only once per cache entry.
+  const data = buf.subarray(64, 64 + bytes);
   if (flags & 1) undeltaRGBA(data);
   const parsed = { w, h, frames, period, data };
   _waterCache.set(buf, parsed);
@@ -1055,6 +1032,10 @@ export function preloadAAAPacks(biomeId) {
     : fetchBin('./assets/aaa/tree_impostors_v1.bin', false);
   const prevFronds = () => fetchBin('./assets/aaa/fronds.bin', false);
   if (validBiome) {
+    const query = typeof location !== 'undefined' && new URLSearchParams(location.search);
+    if (query && pineTrial(biomeId,query)) {
+      fetchBin(query.get('canopy')==='0' ? './assets/pine-v1.bin' : './assets/pine-v2.bin',false);
+    }
     if (rayBake) fetchBin(`./assets/aaa/radiance_${biomeId}.bin.gz?v=4`, true);
     else fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true);
     if (fronts) fetchBin(`./assets/aaa/front_${biomeId}.bin.gz`, true);
@@ -1105,9 +1086,16 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const prevBark=()=>fetchBin('./assets/aaa/forest_bark_v1.bin',false);
   const prevTrees=()=>forestLight ? fetchFirst('./assets/aaa/forest_light.bin','./assets/aaa/tree_impostors_v1.bin') : fetchBin('./assets/aaa/tree_impostors_v1.bin',false);
   const prevFronds=()=>fetchBin('./assets/aaa/fronds.bin',false);
-  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree, star, fronds, atmWind, skyBytes, sprays] = off ? [null, { status: 'disabled by aaa=0' }] : await Promise.all([
+  // Let each texture group start decoding as soon as its inputs arrive.
+  // A long world or water download no longer stalls unrelated image work.
+  const gpuMipQueue = canGpuMip(device) ? [] : null;
+  const uploadTiles = ground => {
+    const pb = uploadGround(device,ground,usePbrTex,gpuMipQueue);
+    return { pb, status: ground.status, url: ground.url };
+  };
+  const [world, tiles, art, leaves, bark, crowns, water, fluid, tree, star, fronds, wind, sky, sprays] = off ? [null, uploadTiles({ status: 'disabled by aaa=0' })] : [
     lighting(),
-    readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize),
+    readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize).then(uploadTiles),
     fetchBin('./assets/aaa/worldart_v1.bin', false),
     wood ? light.atlas('leaves',leafSize===512?'forest_foliage_mobile.bin':'forest_foliage_v4.bin','BMFG',3,leafSize,12,prevLeaves) : prevLeaves(),
     wood ? light.atlas('bark',barkSize===512?'forest_bark_mobile.bin':'forest_bark_v2.bin','BMBK',1,barkSize,6,prevBark) : prevBark(),
@@ -1121,26 +1109,34 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fronts && validBiome ? fetchBin(`./assets/aaa/front_${biomeId}.bin.gz`) : null,
     afterglow && validBiome ? light.sky(biomeId) : null,
     shoots ? fetchBin('./assets/aaa/shoots_v1.bin',false).then(b=>readAtlas(b,0x50534d42,1,4)) : null,
+  ];
+  const pineReady = tree && Promise.all([tree, leaves, crowns]).then(([p, fg, im]) => fg?.[4] === 3 && im ? p : null);
+  // Only these three arrays share the GPU mip pass.
+  const arrays = Promise.all([
+    tiles,
+    Promise.resolve(art).then(buf => parseWorldArtPack(device, buf, gpuMipQueue)),
+    Promise.resolve(bark).then(buf => parseBarkPack(device, buf, null, null, gpuMipQueue)),
+  ]).then(async result => {
+    if (gpuMipQueue?.length) await generateArrayMipsGPU(device, gpuMipQueue);
+    return result;
+  });
+  const [wp, [ground, wa, bkRaw], fg, im, fx, wt, pine, atmWind, skyBytes] = await Promise.all([
+    world, arrays,
+    Promise.all([leaves,pineReady,sprays]).then(([buf,p,s]) => parseFoliagePack(device,buf,p,s)),
+    Promise.all([crowns,pineReady,fronds]).then(([buf,p,f]) => parseImpostorPack(device,buf,p,f)),
+    Promise.all([fluid,star]).then(([buf,s]) => loadFluid(device,buf,!off && tempest,s)),
+    Promise.resolve(water).then(parseWaterPack),
+    pineReady, wind, sky,
   ]);
-  const pine = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
-  const gpuMipQueue = canGpuMip(device) ? [] : null;
-  const [pb, wa, fg, im, fx, bkRaw] = await Promise.all([
-    uploadGround(device, ground, usePbrTex, gpuMipQueue),
-    parseWorldArtPack(device, waBuf, gpuMipQueue),
-    parseFoliagePack(device, fgBuf, pine, sprays),
-    parseImpostorPack(device, imBuf, pine, fronds),
-    loadFluid(device,fxBuf,!off && tempest,star),
-    parseBarkPack(device, bkBuf, null, null, gpuMipQueue),
-  ]);
+  const pb = ground.pb;
   const bk = bkRaw.hasBark ? bkRaw : { hasBark: false, barkN: 1, barkAlbTex: wa.artAlbTex, barkNrmTex: wa.artNrmTex, own: false };
-  if (gpuMipQueue && gpuMipQueue.length) await generateArrayMipsGPU(device, gpuMipQueue);
-  const wt = parseWaterPack(wtBuf);
 
   // Neutral fallback buffers (1 element; shaders check arrayLength(buf) to enable seamlessly!)
   const giBuf = makeBuf(device, 'aaa far GI + bent normals', wp ? wp.giInterleaved : new Uint32Array([0xff000000, 0x80ff8080]));
   const front=atmWind?.length===FRONT_BYTES&&wp?.aloft&&wp.windRaw.byteLength===SURFACE_OFFSET ? new Front(atmWind) : null;
   const windBuf = makeBuf(device, 'aaa 3d cfd wind', front ? front.extend(wp.windRaw) : wp ? new Uint32Array(wp.windRaw.buffer, wp.windRaw.byteOffset, wp.windRaw.byteLength >> 2) : new Uint32Array([0x00808080]));
   const pbrBuf = makeBuf(device, 'aaa ai pbr terrain atlas', pb.data ? pb.data : new Uint32Array([0xc0808080, 0xff808080]));
+  pb.data = null; // writeBuffer copied it. The destroy callback only needs the textures.
   const waterBuf = makeBuf(device, 'aaa fft water + caustics', wt ? new Uint32Array(wt.data.buffer, wt.data.byteOffset, wt.data.byteLength >> 2) : new Uint32Array([0x80008080]));
 
   const lN = wp ? wp.lutN : 1;

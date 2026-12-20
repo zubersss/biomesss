@@ -1326,6 +1326,10 @@ export class Sim {
     const anyForce=!!(elementMask||ring||(world.hole&&world.hole[3]>0)||(world.splashes?.a?.[2]>0.05));
     if(sandboxV2){
       u[po+3]=anyForce?1:0;
+      // Mirror driftGrain's spawn sources. Keep the whole bank active
+      // through every held, drifting and thrown state of the ball.
+      this.powderSource=anyForce || u[SIM_CARRY+3]>0 ||
+        Math.max(u[SIM_WHIRLS+3],u[SIM_WHIRLS+7],u[SIM_WHIRLS+11],u[SIM_WHIRLS+15])>1;
       u[po+6]=elementMask;
       u[po+7]=fog;
       // The four banks refresh on separate frames. Ease the rank threshold
@@ -1452,7 +1456,8 @@ export class Sim {
             this.powderTime=DRIFT_TIME;
             this.clearPowder=false;
             pass.setPipeline(this.powderPipeline);
-            pass.dispatchWorkgroups(Math.ceil(BANK_SIZE/64));
+            const u=this.ubo.data;
+            pass.dispatchWorkgroups(this.powderClock.dispatchGroups(s,this.powderSource,u[SIM_MORE]>0,u[SIM_POWDER+3]));
           }else{
             const wasActive=this.powderTime>0;
             this.powderTime=this.carryOn?DRIFT_TIME:Math.max(0,this.powderTime-world.dt);

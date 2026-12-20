@@ -69,6 +69,7 @@ test('Bloom taps reach the correct brush slot while the fine grain budget change
   const first = shader.SIM_MORE + 2;
   brushes.set([40,45,6,9,0,0,1,2,40,45], 12*7);
   sim.writeUniforms(world);
+  assert.equal(sim.powderSource, true, 'a Bloom tap opens the power reserve');
   assert.equal(u[first], 8);
   assert.ok(u[probe+10] < BANK_DRAW_CAP && u[probe+10] >= .96*BANK_DRAW_CAP);
   brushes.set([44,46,5,9,0,0,.5,0,44,46]);
@@ -77,7 +78,23 @@ test('Bloom taps reach the correct brush slot while the fine grain budget change
   brushes.fill(0);
   for (let i=0; i<20; i++) sim.writeUniforms(world);
   assert.equal(u[first], 0);
+  assert.equal(sim.powderSource, false);
   assert.equal(u[probe+10], Math.round(.38*BANK_DRAW_CAP));
+  for(let slot=0;slot<4;slot++){
+    world.whirls.fill(0);
+    world.whirls.set([30,30,10,22], slot*4);
+    sim.writeUniforms(world);
+    assert.equal(sim.powderSource, true, 'both player whirls and ambient dust devils can spawn');
+  }
+  world.whirls.fill(0);
+  sim.carryReady = true;
+  world.particleBall = { data: new Float32Array(12) };
+  world.particleBall.data.set([30,3,32,4,20,1,1]);
+  sim.writeUniforms(world);
+  assert.equal(sim.powderSource, true, 'the ball can collect without a live brush');
+  world.particleBall.data.fill(0);
+  sim.writeUniforms(world);
+  assert.equal(sim.powderSource, false);
 });
 
 test('single, split and fallback paths agree on Bloom lifetime and per-cell sprouting', () => {

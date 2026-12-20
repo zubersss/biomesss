@@ -2,6 +2,9 @@
 const q = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
 const inBrowser = typeof document !== 'undefined';
 const vNum = q.has('v') ? Number(q.get('v')) : Infinity;
+// A shared performance link uses the same rendering budget on a phone,
+// a tablet in desktop mode and a computer. Input detection stays separate.
+export const performanceMode = q.get('performance') === '1';
 export const arcana = (q.get('arcana') ?? (!q.has('v') || vNum >= 1223 ? '1' : '0')) !== '0';
 const through = Number(q.get('phase')) || Infinity;
 export const dawn = q.get('dawn') === '1'
@@ -10,7 +13,9 @@ export const dawn = q.get('dawn') === '1'
 // Keep existing versioned review links reproducible. Full sandbox & 1M particles default on for v>=1233.
 export const wildPhysics = dawn && (q.get('fusion') ?? (!q.has('v') || vNum >= 1232 ? '1' : '0')) !== '0';
 export const sandboxV2 = wildPhysics && (q.get('sandbox') ?? ((inBrowser || q.has('v')) && vNum >= 1233 ? '1' : '0')) !== '0';
-export const million = wildPhysics && (q.get('million') ?? ((inBrowser || q.has('v')) && vNum >= 1233 ? '1' : '0')) !== '0';
+// The 500k reserve halves the work of a full bank while preserving all
+// four draw lists and their per-frame visibility limits. Allow an A/B.
+export const million = wildPhysics && (q.get('million') ?? (!performanceMode && (inBrowser || q.has('v')) && vNum >= 1233 ? '1' : '0')) !== '0';
 export const rayBake = dawn && q.get('rt') !== '0';
 export const lightPower = dawn && q.get('light') !== '0';
 export const castShadow = lightPower && q.get('castshadow') !== '0';
@@ -57,8 +62,8 @@ export const localForces = dawn && q.get('bounds') !== '0';
 export const phaseOn = (step, flag) => through >= step && q.get(flag) !== '0';
 export const terrainDetail = phaseOn(2,'terrain');
 export const lowLod = q.get('lod') === 'low';
-const phone = typeof navigator !== 'undefined' &&
-  (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints>0);
+const phone = performanceMode || (typeof navigator !== 'undefined' &&
+  (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints>0));
 export const cappedDisplay = phone;
 const requestedParticles = q.get('particlepath');
 export const particlePath = ['single','split','basic'].includes(requestedParticles)
@@ -82,7 +87,8 @@ export const canopyFit = boughs && (q.get('canopyfit') === '1' || (phonePace && 
 export const mobileLand = phonePace && q.get('fastland') !== '0';
 export const skyScale = phone && q.get('budget') === '1' ? .30 :
   phonePace && q.get('budget') !== '0' ? .26 : .40;
-export const startResolution = phonePace && !q.has('res') && q.get('clarity') !== '1' ? 2 : 0;
+export const performancePixels = performanceMode && phonePace && !q.has('res') && q.get('clarity') !== '1';
+export const startResolution = performancePixels ? 5 : phonePace && !q.has('res') && q.get('clarity') !== '1' ? 2 : 0;
 export const village = q.get('village') !== '0';
 export const homes = village && q.get('homes') !== '0';
 export const sameHomes = homes && q.get('samehomes') !== '0';
