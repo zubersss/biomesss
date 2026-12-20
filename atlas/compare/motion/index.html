@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b141d">
+<title>Biomesss · Particle motion</title>
+<link rel="icon" href="../../icon-192.png">
+<link rel="stylesheet" href="../compare.css?v=1228">
+</head>
+<body>
+<header>
+  <a class="brand" href="../../?dawn=1" aria-label="Play Biomesss"><svg width="29" height="24" viewBox="0 0 29 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 19 12 4l5 7 3-4 7 12H2Zm7 0 8-8"/><circle cx="24" cy="3" r="2" fill="currentColor" stroke="none"/></svg>Biomesss</a>
+  <nav aria-label="Comparisons">
+    <a href="../">Scenes</a>
+    <a href="./" aria-current="page">Motion</a>
+  </nav>
+</header>
+<noscript>Enable JavaScript in Chrome to use this comparison.</noscript>
+<main class="motion">
+  <div class="intro">
+    <h1>Particle motion</h1>
+    <a id="go" href="../../?place=prairie&amp;dawn=1&amp;demo=whirl">Try Whirl ↗</a>
+  </div>
+  <nav class="choose" aria-label="Powers">
+    <button data-key="vortex">Fine swirl</button>
+    <button data-key="centre">Packed core</button>
+    <button data-key="toss">Throw</button>
+    <button data-key="whirl">Whirl</button>
+    <button data-key="gather">Gather</button>
+    <button data-key="up">Lift</button>
+    <button data-key="down">Crush</button>
+    <button data-key="stream">Wind</button>
+  </nav>
+  <section class="stage" aria-label="Compare movement">
+    <div class="paths" aria-busy="true">
+      <figure><figcaption>Earlier</figcaption><canvas aria-label="Earlier particle paths"></canvas></figure>
+      <figure><figcaption>New</figcaption><canvas aria-label="Updated particle paths"></canvas></figure>
+      <div class="notice" role="status"><span>Loading…</span><button id="retry" hidden>Retry</button></div>
+    </div>
+    <div class="controls">
+      <button id="play">Play</button>
+      <input type="range" min="0" max="89" value="44" step="1" aria-label="Replay frame">
+      <output id="sec"></output><output id="state"></output>
+      <button id="view">Look down ↓</button>
+    </div>
+    <p class="hint">Half speed · Cast for 2.4 seconds, then release for 0.6 seconds.</p>
+  </section>
+  <p class="note"></p>
+  <p id="versions" hidden><a id="previous">Try earlier motion ↗</a></p>
+</main>
+<section id="flow" aria-labelledby="flow-title">
+  <h2 id="flow-title">Phone performance</h2>
+  <p>Compare late frames during Whirl, Gather and both throws. The links below test a separate GPU optimization from build 1226. Both settings keep the same particle limit.</p>
+  <div class="test-links">
+    <strong>Prairie</strong>
+    <a aria-label="Prairie standard" href="../../?place=prairie&amp;dawn=1&amp;bench=flow&amp;throws=1&amp;v=1226&amp;grainwork=0">Standard ↗</a>
+    <a aria-label="Prairie trial" href="../../?place=prairie&amp;dawn=1&amp;bench=flow&amp;throws=1&amp;v=1226&amp;grainwork=1">Trial ↗</a>
+    <strong>Dunes</strong>
+    <a aria-label="Dunes standard" href="../../?place=desert&amp;dawn=1&amp;bench=flow&amp;throws=1&amp;v=1226&amp;grainwork=0">Standard ↗</a>
+    <a aria-label="Dunes trial" href="../../?place=desert&amp;dawn=1&amp;bench=flow&amp;throws=1&amp;v=1226&amp;grainwork=1">Trial ↗</a>
+  </div>
+</section>
+<footer>
+  <span>WebGPU paths on flat ground · 384 particles per view</span>
+  <a href="../../?place=prairie&amp;dawn=1&amp;bench=flow&amp;throws=1&amp;v=1229">Test the latest throws ↗</a>
+  <a href="../../?place=jungle&amp;dawn=1&amp;hour=night&amp;bench=flow">Night jungle test ↗</a>
+</footer>
+<script type="module" src="motion.js?v=1228"></script>
+</body>
+</html>
