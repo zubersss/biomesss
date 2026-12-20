@@ -26,6 +26,7 @@ import { tuftView } from './tufts.js';
 import { grainBuffer, CARD_COMMAND } from './wgsl/grain-draw.js';
 import { writeCaster } from './lamp-shadow.js';
 import { skyRays } from '../game/daylight.js';
+import { clearLight } from '../core/mobile.js';
 import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs,orbit,stillClouds,skyfix,skyFit,smoothClouds,cloudHistoryWeight,performancePixels,performanceMode} from '../core/mobile.js';
 import {depthPhase,reprojectCloud,skyCapacity,fitSky,SkyBudget} from '../core/cloud-phase.js';
 import {spinWord} from '../core/orbit.js';
@@ -206,7 +207,7 @@ export async function prewarmEngine(gpu, placeId, initialSchedule = 2, altCache 
           targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'back' }).catch(() => {}));
       }
       const profile = aaa.skyProfile;
-      const edgeLight = !!(skyfix && profile && cloudNoise.packVer >= 4);
+      const edgeLight = !!((skyfix || clearLight) && profile && cloudNoise.packVer >= 4);
       const skyLayout = profile ? layout(device, 'atmosphere', [L.tex(0, 'f', 'float', '3d'), ...(edgeLight ? [L.tex(1, 'f', 'float', '3d'), L.samp(2, 'f')] : [])]) : null;
       sub.push(renderPipeline(device, 'sky', profile ? [lFrame, skyLayout] : [lFrame], profile ? skyPass(true, edgeLight) : SKY_PASS, {
         targets: [{ format: hdrFormat }], depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' } }).catch(() => {}));
@@ -456,7 +457,7 @@ export class Engine {
     this._seen = (x, z, s) => this.lod._visibleNode(x, z, s);
     const profile=aaa.skyProfile;
     this.sRepTri = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
-    const edgeLight=!!(skyfix && profile && cloudNoise.packVer>=4);
+    const edgeLight=!!((skyfix || clearLight) && profile && cloudNoise.packVer>=4);
     const skyLayout=profile ? layout(device,'atmosphere',[L.tex(0,'f','float','3d'),
       ...(edgeLight ? [L.tex(1,'f','float','3d'),L.samp(2,'f')] : [])]) : null;
     this.skyGroup=profile ? bindGroup(device,'atmosphere',skyLayout,[profile.createView(),
@@ -960,7 +961,7 @@ export class Engine {
     p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch;
     p[4] = (sky.exposure || 0.72) * exposureScale(twilight) * (1 + 0.9 * (scene.fx ? scene.fx.flash : 0));
     p[5] = scene.hurt || 0;
-    this.sharpen ??= (q => q === null ? 0.07 : +q || 0)(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sharpen') : null);
+    this.sharpen ??= (q => q === null ? (clearLight ? .135 : .07) : +q || 0)(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sharpen') : null);
     // Use the existing contrast-limited filter only on reduced pictures.
     const sharpMix = phonePace ? ss(1, .86, RES_STEPS[this.resLevel]) :
       this.resLevel >= 5 ? ss(.9, .5, w / this.cw) : 0;
@@ -1580,7 +1581,7 @@ export class Engine {
     // from them, counted in steps of the simulation: the seeds sent, 2 rounds of the seed map, a round of the body, and
     // some slack; Reset does the same)
     if (!sd || sd.place !== cl || Math.abs(cloudy - sd.env.cloudiness) > 0.05 || Math.abs(squall - sd.env.squall) > 0.1) {
-      if (!sd || sd.place !== cl) { sd = this.cloudSeeds = new CloudSeeds(cl); new CloudBodies(sd); this._bodiesSent = 0; }
+      if (!sd || sd.place !== cl) { sd = this.cloudSeeds = new CloudSeeds(cl, scene.sky); new CloudBodies(sd); this._bodiesSent = 0; }
       // (each cloud's base follows the land under it, by as much as the place allows: see CloudSeeds.one)
       sd.landAt = this.cloudGround.landAt || null; sd.land0 = this.groundMean; sd.follow = cl.follow || [0, 0];
       // (and the lanes between its streets of cloud lie along the sun's bearing: see CloudSeeds.setSun)

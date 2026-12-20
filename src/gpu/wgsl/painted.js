@@ -7,7 +7,7 @@ import { BOLT, ORB } from '../../game/powers.js';
 import { village, meadow, fields, swath, rooted, wild, mobileLand, relief, transport, lantern, sward, breeze, meadowAir } from '../../core/mobile.js';
 import { fieldColour, fieldStrokes, phoneWater } from './mobile-land.js';
 import { fieldLight } from './breeze.js';
-import { fieldTexture, meadowReach, wildPhysics } from '../../core/mobile.js';
+import { fieldTexture, meadowReach, wildPhysics, clearLight } from '../../core/mobile.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
 const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';   // (the hot spot: ?hot=0 off)
@@ -1888,7 +1888,17 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       farS = vec2f(farS.x * giCav, farS.y * mix(1.0, giCav, 0.45));
     }
   }
-  var col = c * (sunC * direct * farS.y + (skyLUse * skyShare + bounce) * open * farS.x * cav);
+  ${clearLight && breeze ? `// The distant sward shares the sway, sunlight and shelter of the
+  // individual stems. Ground in shadow gets skylight, never a gold rim.
+  let sunShare = direct * farS.y;
+  let meadowMix = canopy * (1.-smoothstep(.05,.65,F.sunDir.w))*(1.-gloom);
+  let crestLight = ${fast?'smoothstep(.12,.51,length(fieldLean))':'smoothstep(.12,.51,length(floraLean(xz+F.world.xy, flWind(xz,wv), F.drift.xy)))'};
+  let warmEdge = meadowMix * crestLight;
+  let diffuseSky = (skyLUse*skyShare+bounce)*open*farS.x*cav;
+  let grassSky = diffuseSky * (vec3f(1.)+meadowMix*vec3f(-.24,-.08,.21));
+  let grassSun = c + warmEdge * vec3f(.095,.058,.006);
+  var col = c*grassSky + grassSun*sunC*sunShare;` :
+  'var col = c * (sunC * direct * farS.y + (skyLUse * skyShare + bounce) * open * farS.x * cav);'}
   // a sheen where the light skims the sand, glints off single grains near by, and a hard shine on wet ground and glass
   let hv = normalize(view + sunDir);
   let nh = max(dot(n, hv), 0.0);

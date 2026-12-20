@@ -1,5 +1,5 @@
 import { DITHER } from './common.js';
-import { bypass, directPicture, sandboxV2 } from '../../core/mobile.js';
+import { bypass, directPicture, sandboxV2, clearLight } from '../../core/mobile.js';
 // The look (?grade=0: the plain tone curve as before build 1053; ?vib=, ?con=, ?tone=, ?vig=, ?glare= each strength):
 // vibrance (the duller colours given more of their own colour, the vivid ones left alone), a gentle S of contrast round
 // the middle, the shade a touch cool and the light a touch warm (white kept white), the corners a little darker, and a
@@ -21,7 +21,7 @@ export function exposureScale(twilight) {
 }
 const VIB = (GRADE ? knob('vib', 0.08) : 0).toFixed(4), CON = (GRADE ? knob('con', 0.10) : 0).toFixed(4);
 const TONE = (GRADE ? knob('tone', 0.75) : 0).toFixed(4), VIG = (GRADE ? knob('vig', 0.14) : 0).toFixed(4);
-const GLARE = (GRADE ? knob('glare', 1) : 0).toFixed(4);
+const GLARE = (GRADE ? knob('glare', clearLight ? .58 : 1) : 0).toFixed(4);
 export const SHAFTS_ON = GRADE && knob('shafts', 1) > 0;
 const SHAFT_K = knob('shafts', 1).toFixed(4);
 // the glow round bright light (fire, lava, lightning, the Sword's blade, the sun and its glitter on water): ?glow=0
@@ -206,7 +206,17 @@ ${colorFunctions}
     let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0));
     let k = -amp * U.grade.z;
     let r = (lo + k * (n + s + w + e)) / ((1.0 + 4.0 * k) * max(lo, 1e-4));
-    c0 *= clamp(r, 0.55, 1.45);
+    ${clearLight ? `// A blade edge has neighbours on both sides of its luminance,
+    // while a lone pollen glint or a subpixel highlight does not.
+    // Reuse the four taps. Never give a one-pixel peak extra contrast.
+    let outerMin = min(min(n,s),min(w,e));
+    let outerMax = max(max(n,s),max(w,e));
+    let peak = clamp(lo,outerMin,outerMax)-lo;
+    let speck = smoothstep(.018,.115,abs(peak));
+    let edge = smoothstep(.014,.09,outerMax-outerMin);
+    let clean = 1. + (.58 * peak / max(lo,.12));
+    let detail = 1.+edge*clamp(r-1.,-.22,.25);
+    c0 *= mix(detail,clamp(clean,.65,1.35),speck);` : 'c0 *= clamp(r, 0.55, 1.45);'}
   }
   // the sun's glare where it shows: a bright core round its disc and a wide soft veil, both in its colour, laid over
   // whatever stands near it on the screen (light scattered in the eye and the air close by), before the tone curve
@@ -251,6 +261,18 @@ ${colorFunctions}
   let depth = (.092 * low + .048 * moon) * smoothstep(.015, .165, value);
   o = mix(o, vec3f(value), .24 * moon) * (1. - depth);
   o *= vec3f(1.) + vec3f(-.065, -.008, .085) * moon;` : ''}
+  ${clearLight && GRADE ? `// Restore colour separation lost in the highlight rolloff and
+  // dark foliage. Shape luminance once so petals keep their hue.
+  let y=dot(o,LUMA);
+  let span=max(o.r,max(o.g,o.b))-min(o.r,min(o.g,o.b));
+  let colour=1. + (.37-.25*smoothstep(.17,.58,span))*smoothstep(.025,.23,y);
+  let mid=y*(1.-y);
+  let body=y+mid*(1.12*(y-.408)+.012);
+  let cool=1.-smoothstep(.20,.48,y);
+  let gold=smoothstep(.40,.75,y);
+  let balance=mid*(vec3f(-.152,.008,.182)*cool+vec3f(.084,.028,-.074)*gold);
+  let daylight=vec3f(body)+(o-vec3f(y))*colour+balance;
+  o=mix(clamp(daylight,vec3f(0.),vec3f(1.)),o,U.band.w);` : ''}
   o = mix(o, vec3f(dot(o, vec3f(0.2126, 0.7152, 0.0722))), U.grade.w * side);   // the Sword's stopped time: grey
   // struck: the rim of the picture flushes red for a moment
   let rim = smoothstep(0.25, 0.75, length((v.uv - 0.5) * vec2f(1.0, 1.3)));

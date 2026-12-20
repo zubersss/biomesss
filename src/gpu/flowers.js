@@ -12,7 +12,7 @@
 // Instance: the four numbers-of-four the simulation writes per flower; and the air in front of it (see FLOWER_AIR).
 import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
-import { wildlife, village, meadow, fields, swath, rooted, wild, lantern, sward, breeze, meadowTone, meadowReach } from '../core/mobile.js';
+import { wildlife, village, meadow, fields, swath, rooted, wild, lantern, sward, breeze, meadowTone, meadowReach, clearLight } from '../core/mobile.js';
 import { bladeBend, bladeColour, bladeSurface, fieldLight } from './wgsl/breeze.js';
 import { fieldBlades, fieldCup, fieldRays, fieldSpray, down, stemLeaves } from './meadow-forms.js';
 import petals from './petals.json' with {type:'json'};
@@ -356,6 +356,66 @@ function tuft(span, wide, counts) {
 }
 const BUILD = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, fields ? 0.092 : 0.075, [10, 6, 4]), tuft(RINGS[1].cell, fields ? 0.255 : 0.22, [8, 5, 3])];
 
+// Resolve blade folds and petal ridges only while large enough to see.
+// airM.w is daylight after tree and cloud cover, evaluated once per tuft.
+const clearMeadow = clearLight && breeze;
+const meadowSun = /* wgsl */`
+  let back=max(dot(-view,sunDir),0.);
+  let scatter=back*back*back;
+  let footprint=distance(i0.xyz,F.cam.xyz)*F.misc.w;
+  let day=airM.w*(1.-wilt);
+  let skyL=F.skyTop.rgb*.88+F.skyHorizon.rgb*.20;
+  var diffuse=.46+.42*max(sunDir.y,0.);
+  var skyWeight=.50;
+  var pigment=c;
+  var detail=0.;
+  if(kind==4){
+    // Both sides transmit sunlight. Rotate the blade's stored normal by
+    // its tuft angle and project the sun onto the wind-bent ribbon.
+    let face=vec2f(ca*hl0.z-sa*a2.y,sa*hl0.z+ca*a2.y);
+    let sun=sunDir.xz-lean*(t*sunDir.y);
+    let roll=min(1.,abs(dot(face,sun)));
+    let flank=clamp(dot(vec2f(face.y,-face.x),sun)*hl0.x,-1.,1.);
+    let resolved=1.-smoothstep(.006,.032,footprint);
+    let bend=clamp(.6+dot(lean,sunDir.xz)*.72,0.,1.);
+    let shoulder=clamp(a2.w,0.,1.);
+    let upper=shoulder*shoulder;
+    // Preserve the larger band of moving light as isolated blades blur.
+    // Subpixel blades approach the average illumination of their tuft.
+    let fold=mix(F.grass[0].w*(.38*roll+.096*flank-.23),
+                 .53*(roll-.42)+.15*flank,day);
+    // Reuse the crest driving the painted hillside. Distant tufts keep
+    // the wave but lose the hard contrast between single tips and roots.
+    let crest=smoothstep(.12,.51,length(i1.xy))*(.70+.30*i3.y);
+    let lift=crest*(1.-i1.z)*(1.-i2.x);
+    let crown=mix(.31,upper,resolved);
+    let edge=upper*(.11+.14*bend+.29*scatter);
+    diffuse+=resolved*fold+t*t*(.087*bend+.58*scatter);
+    diffuse+=day*(resolved*(edge-.24*(1.-shoulder))+.16*(lift-.36));
+    // Cool lower leaves and warm, translucent seed heads. Keep the
+    // original pigment for the lamp, scorch and frost responses.
+    let fresh=day*(1.-i3.x);
+    pigment*=vec3f(1.)+fresh*mix(vec3f(-.61,-.17,.34),vec3f(-.19,.06,.12),shoulder);
+    let honey=day*crown*(.065+.44*lift)*(.58+.42*i3.y);
+    pigment=mix(pigment,vec3f(.74,.465,.086),honey);
+    skyWeight=.34-day*resolved*(1.-shoulder)*.09;
+    detail=1.-smoothstep(.004,.022,footprint);
+  }else if(part==1){
+    // As the head recedes, filter the throat-to-rim contrast to the
+    // same mean. A fading head needs less detail than a full one.
+    let radius=max(.001,head);
+    let ridge=1.-smoothstep(.085*radius,.36*radius,footprint);
+    let rim=clamp(a2.w,0.,1.);
+    let facing=clamp(dot(hl,sunDir),-1.,1.);
+    let facingRim=rim*(.22+.24*facing+.18*scatter);
+    diffuse+=.65*scatter+day*(.064+ridge*(facingRim-.085));
+    skyWeight=.74;
+    detail=mix(1.,ridge,day);
+  }
+  let sunlit=pigment*sunC*(i1.w*max(0.,diffuse));
+  let ambient=skyL*skyWeight+sunC*vec3f(.68,.44,.22)*(.07-.044*day);
+  var col=sunlit+c*ambient;`;
+
 export const FLOWER_DRAW = /* wgsl */`
 ${FRAME}
 ${SKY}
@@ -498,7 +558,7 @@ struct VOut {
       c = tint * (0.80 + 0.30 * r2) * mix(0.68, 1.10, a2.w);
       ${breeze ? `let edge=smoothstep(.23,1.,a2.w);
       c=mix(c*vec3f(.82,.52,.47),tint*(.93+.23*r2)+vec3f(.067,.034,.026),edge);
-      c=mix(c,vec3f(1.,.82,.65),.126*edge);` :
+      c=mix(c,vec3f(1.,.82,.65),.126*edge${clearMeadow?'*(1.-.72*airM.w)':''});` :
       meadow ? `c = mix(c,vec3f(0.97,0.78,0.61),0.17*smoothstep(0.52,1.0,a2.w));
       c *= 0.76+0.25*a2.w+0.12*r;` : ''}
     } else if (part == 2) { c = F.flora[3].rgb * (0.85 + 0.3 * a2.w); }
@@ -574,10 +634,10 @@ struct VOut {
       c*=1.+hl0.x*.22;
     }
   }`:''}
-  // ---- light: realistic sunlit blades (subtle backlit translucency toward sun ONLY, NO radioactive yellow flood!)
+  // ---- Sunlight and diffuse skylight
   let sunC = F.sunColor.rgb * F.sunColor.a; let sunDir = F.sunDir.xyz;
   let view = normalize(F.cam.xyz - world);
-  var through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.65 * f32(part == 1);
+  ${clearMeadow ? meadowSun : `var through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.65 * f32(part == 1);
   if (kind == ${GRASS_KIND}) { through = pow(max(dot(-view, sunDir), 0.0), 2.6) * 0.58 * t * t; }
   ${meadowTone ? `var bladeSheen=0.;
   if(kind==4){
@@ -593,7 +653,7 @@ struct VOut {
   }` : breeze ? `let bladeSheen=select(0.,.087*t*t*clamp(.6+dot(lean,sunDir.xz)*.72,0.,1.),kind==4);` :
     `let bladeSheen = select(0.0, pow(max(dot(normalize(view + sunDir), normalize(vec3f(lean.x, 1.0, lean.y))), 0.0), 18.0) * 0.16 * t, kind == ${GRASS_KIND});`}
   let skyL = (F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20) * select(1.0, 0.68, kind == ${GRASS_KIND});
-  var col = c * (sunC * (0.46 + 0.42 * max(sunDir.y, 0.0) + through + bladeSheen) * i1.w + skyL * (0.50 + 0.24 * f32(part == 1)) + sunC * vec3f(0.68, 0.44, 0.22) * 0.07);
+  var col = c * (sunC * (0.46 + 0.42 * max(sunDir.y, 0.0) + through + bladeSheen) * i1.w + skyL * (0.50 + 0.24 * f32(part == 1)) + sunC * vec3f(0.68, 0.44, 0.22) * 0.07);`}
   ${meadow ? `if (kind==2 || kind==3) {
     let distant=smoothstep(18.0,62.0,distance(i0.xyz,F.cam.xyz));
     col *= 1.0 - distant * select(0.50,${fields ? '0.18' : '0.40'},part==1);
@@ -608,7 +668,7 @@ struct VOut {
   o.airA = airA.rgb;
   let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
   o.uv = vec4f(across, t, select(0.0, -1.0, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
-  ${breeze ? `if(kind==4){o.uv.w=1.-smoothstep(.005,.029,distance(F.cam.xyz,i0.xyz)*F.misc.w);}` : ''}
+  ${clearMeadow ? 'o.uv.w=detail;' : breeze ? `if(kind==4){o.uv.w=1.-smoothstep(.005,.029,distance(F.cam.xyz,i0.xyz)*F.misc.w);}` : ''}
   ${sward?`if(part==3 && (kind==2 || kind==3)){
     o.uv=vec4f(hl0.xz,1.,1.-smoothstep(4.,13.,distance(F.cam.xyz,world)));
   }`:''}
@@ -651,7 +711,8 @@ struct VOut {
     return vec4f(v.color*mix(1.0,seed,v.uv.w)+v.airA,1.0);
   }` : ''}
   // ---- Mode 0: Sculpted 3D Petals & Stems (velvety cupped gradient from dark throat to sunlit translucent rim)
-  let petalGrad = select(1.0, 0.80 + 0.28 * smoothstep(-0.6, 0.9, v.uv.x), v.uv.w > 0.5);
+  let petalGrad = ${clearMeadow ? 'mix(1.,.80+.28*smoothstep(-.6,.9,v.uv.x),v.uv.w)' :
+    'select(1.0, 0.80 + 0.28 * smoothstep(-0.6, 0.9, v.uv.x), v.uv.w > 0.5)'};
   return vec4f(v.color * petalGrad + v.airA, 1.0);
 }
 `;
@@ -685,7 +746,12 @@ struct Inst { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
   let dist = distance(F.cam.xyz, world);
   let view = (F.cam.xyz - world) / max(dist, 1e-4);
   // the cloud's shadow takes the sun's share of the light
-  let m0 = mix(0.48, 1.0, cloudShadow(world));
+  let cover = cloudShadow(world);
+  let m0 = mix(0.48, 1.0, cover);
+  ${clearMeadow ? `// A spare component in the existing air record carries direct
+  // daylight. A dark canopy, low sun or storm softens the glints.
+  let daylight=smoothstep(.02,.26,F.sunDir.y)*(1.-smoothstep(.22,.76,F.sunDir.w));
+  let beam=daylight*cover*(1.-.72*F.skyTop.w)*smoothstep(.38,.96,p.b.w);` : ''}
   // the haze
   let t = airTau(world.y, dist);
   let T = hazeThrough(t);
@@ -699,9 +765,9 @@ struct Inst { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
   // dim light at the edge. Keep HDR haze and signed sky phase in halfs.
   let pool=lampGrass(p.a.xyz)*T*(1.-cb.a);
   let phase=localSkyAt(p.a.xz);
-  air[i] = vec4u(pack4x8unorm(vec4f(M,1.)),pack4x8unorm(vec4f(sqrt(max(pool,vec3f(0.))*.25),0.)),
+  air[i] = vec4u(pack4x8unorm(vec4f(M,${clearMeadow?'beam':'1.'})),pack4x8unorm(vec4f(sqrt(max(pool,vec3f(0.))*.25),0.)),
     pack2x16float(A.xy),pack2x16float(vec2f(A.z,phase)));`:`
-  air[i] = vec4u(pack2x16float(M.xy), pack2x16float(vec2f(M.z,1.)), pack2x16float(A.xy), pack2x16float(vec2f(A.z,0.)));`}
+  air[i] = vec4u(pack2x16float(M.xy), pack2x16float(vec2f(M.z,${clearMeadow?'beam':'1.'})), pack2x16float(A.xy), pack2x16float(vec2f(A.z,0.)));`}
 }
 `;
 

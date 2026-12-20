@@ -1,5 +1,5 @@
 import { FRAME, SKY } from './common.js';
-import { pilot, lantern } from '../../core/mobile.js';
+import { pilot, lantern, clearLight } from '../../core/mobile.js';
 
 // One skinned draw. The albedo is sRGB. The second map packs tangent normal XY,
 // roughness and metalness. Both already carry their mip levels in the asset.
@@ -73,8 +73,14 @@ fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
   var albedo=v.tangent.rgb*v.tangent.rgb;
   var surface=vec4f(.5,.5,.82,0.);
   if(B.motion.w<.5) {
-    albedo=${pilot ? 'textureSampleBias(colourMap,materialSampler,v.uv,-0.38)' : 'textureSample(colourMap,materialSampler,v.uv)'}.rgb;
-    surface=textureSample(surfaceMap,materialSampler,v.uv);
+    ${clearLight ? `// The traveller can be less than 50 pixels tall on a phone.
+    // Filter cloth stitching and specular normals to the camera distance.
+    let small=smoothstep(3.5,10.,distance(F.cam.xyz,B.origin.xyz));
+    albedo=textureSampleBias(colourMap,materialSampler,v.uv,.48*small).rgb;
+    surface=textureSampleBias(surfaceMap,materialSampler,v.uv,.9*small);
+    surface=vec4f(mix(surface.rg,vec2f(.5),.48*small),max(surface.b,.46*small),surface.a);` :
+    `albedo=${pilot ? 'textureSampleBias(colourMap,materialSampler,v.uv,-0.38)' : 'textureSample(colourMap,materialSampler,v.uv)'}.rgb;
+    surface=textureSample(surfaceMap,materialSampler,v.uv);`}
   }
   let baseN=normalize(v.normal);
   let t=normalize(v.tangent.xyz-dot(v.tangent.xyz,baseN)*baseN+vec3f(0.00001));
@@ -104,6 +110,9 @@ fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
   var col=fabric*(indirect+bounce+sun*(.08+.90*L));
   col+=sun*Fh*min(1.9,spec*L*.44)+sky*f0*(.12+.36*metal);
   col+=edge*sky*(.062+.14*rough)*(.42+.58*light);
+  ${clearLight ? `// Only the sunward silhouette catches transmitted light.
+  let rim=smoothstep(.04,.86,dot(n,S)+.28)*(1.-smoothstep(.02,.68,F.sunDir.w));
+  col+=sun*rim*edge*(vec3f(.19)+fabric*.24);` : ''}
   // Hands illuminate nearby folds. The glow follows the bones through turns and release.
   ${lantern?'col=localLit(col,fabric,localSkyAt(v.world.xz),n.y);':''}
   if(B.glow.w>.001) {

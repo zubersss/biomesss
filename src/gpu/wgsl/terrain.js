@@ -1,7 +1,7 @@
 import { FRAME, FIELD_READ, SKY, MARK, DITHER } from './common.js';
 import { GRID, LOD_WGSL } from '../terrainlod.js';
 import { CLOUD_SAMPLE } from './clouds.js';
-import { twilight, nightAir, lantern } from '../../core/mobile.js';
+import { twilight, nightAir, lantern, clearLight } from '../../core/mobile.js';
 
 // The ground and the water on it are one surface, drawn plainly: grey land, and each material in its own flat
 // colour so the physics can be seen. Shading is from the true shape of the triangles (no normal maps yet).
@@ -142,6 +142,29 @@ fn billows(c:vec4f,dir:vec3f) -> vec4f {
   let a=clamp(1.-c.a,0.,1.);
   if(a<.005 || dir.y < -.04){return c;}
   let wind=F.cam.xz+F.world.xy-F.sky[2].xy;
+  ${clearLight ? `// Match the repeat of the 32 km wind offset. Keep the two scales
+  // attached to the same drifting volume through camera and window moves.
+  let strength=clearDay()*smoothstep(-.025,.08,dir.y);
+  if(strength<.001){return c;}
+  let p=dir*1.94+vec3f(wind.x,F.cam.y,wind.y)/1024.;
+  let body=textureSampleLevel(tBillow,sBillow,p,.45);
+  let folds=textureSampleLevel(tBillow,sBillow,p.zxy*2.+vec3f(.31,.57,.15),.88);
+  // Vary the boundary at full image resolution without creating a new
+  // cloud where the volume is empty or punching holes in an opaque core.
+  let rim=a*(1.-a);
+  let density=clamp((body.r-.49)*4.12+(folds.r-.5)*2.32,-1.05,1.05);
+  let edge=a+rim*(density-.09);
+  let alpha=mix(a,smoothstep(.055,.91,edge),.89*strength);
+  let slope=.72*(1.-2.*body.gba)+.28*(1.-2.*folds.bag);
+  let lightSide=clamp(dot(slope,F.sunDir.xyz)*1.25+.17*density,-.45,.36);
+  let radiance=dot(c.rgb,vec3f(.25,.65,.10))/a;
+  let shade=1.-smoothstep(.57,3.25,radiance);
+  let belly=(1.-smoothstep(.02,.6,dir.y))*a;
+  let forward=max(dot(dir,F.sunDir.xyz),0.);
+  let silver=rim*(.31+.95*forward*forward*forward);
+  let source=vec3f(1.+lightSide+silver)-shade*vec3f(.20,.105,.025)-belly*vec3f(.43,.31,.16);
+  let tint=mix(vec3f(1.),max(source,vec3f(.18))/(1.+.21*max(radiance-1.85,0.)),strength);
+  return vec4f(c.rgb*(alpha/a)*tint,1.-alpha);` : `
   let p=dir*3.36+vec3f(wind.x,F.cam.y,wind.y)/512.;
   let b=textureSampleLevel(tBillow,sBillow,p,1.);
   let k=smoothstep(-.04,.16,dir.y)*(1.-.48*F.skyTop.w);
@@ -153,7 +176,7 @@ fn billows(c:vec4f,dir:vec3f) -> vec4f {
   let luma=dot(c.rgb,vec3f(.27,.62,.11))/a;
   let shadow=1.-smoothstep(.77,1.84,luma);
   let light=1.+k*(glint*(.86+.5*rim)+.36*rim-.026-shadow*vec3f(.147,.085,.018));
-  return vec4f(c.rgb*(opacity/a)*light,1.-opacity);
+  return vec4f(c.rgb*(opacity/a)*light,1.-opacity);`}
 }` : ''}
 struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
@@ -301,7 +324,24 @@ fn nightSky(rd:vec3f)->vec3f {
     let silver=smoothstep(.65,1.,F.sunDir.w)*rim*halo;
     cl=vec4f(cl.rgb+vec3f(.76,.84,1.)*silver,cl.a);
   }`:''}
-  let col = fogBanks(timeSky(${twilight?'nightSky':'skyColor'}(dir) * cl.a + cl.rgb), -dir, 2500.0);
+  ${edgeLight && clearLight ? `// Fine upper ice streaks ride a separate plane far above the
+  // cumulus layer. Stretch existing volume detail along the upper wind.
+  // Keep the wisps behind the 3D weather, with no per-frame random terms.
+  var skyColour=${twilight?'nightSky':'skyColor'}(dir);
+  let high=clearDay()*cl.a*smoothstep(.04,.23,dir.y);
+  if(high>.035){
+    let pos=F.world.xy+F.cam.xz-F.sky[2].xy+dir.xz*(max(1.,7600.-F.cam.y)/(dir.y+.16));
+    // Patchy moisture bends and breaks up the high layer. Both spatial
+    // periods divide the wind wrap, so a long flight stays continuous.
+    let vapour=textureSampleLevel(tBillow,sBillow,vec3f(pos/16384.,.685),1.52).r;
+    let jet=vec3f(pos.x/16384.,pos.y/4096.+.13*vapour,.37+.32*vapour);
+    let ice=textureSampleLevel(tBillow,sBillow,jet,.84);
+    let thin=smoothstep(.46,.86,ice.r)*smoothstep(.23,.69,vapour)*(.062+.072*ice.b);
+    let sunlight=vec3f(1.48,1.59,1.82)+.25*max(dot(dir,F.sunDir.xyz),0.);
+    skyColour=mix(skyColour,sunlight,thin*high);
+  }
+  let col=fogBanks(timeSky(skyColour*cl.a+cl.rgb),-dir,2500.);` :
+  `let col = fogBanks(timeSky(${twilight?'nightSky':'skyColor'}(dir) * cl.a + cl.rgb), -dir, 2500.0);`}
   // (dithered against banding: the picture holds some six bits a channel, and a storm's grey sky showed them as
   // contours; picDitherHdr in common.js)
   return vec4f(col * picDitherHdr(v.pos.xy), 1.0);

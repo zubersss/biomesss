@@ -2,6 +2,7 @@ import { FRAME, SKY, CLOUD_DIP, CLOUD_STORM_DIP, CLOUD_HOLE_DIP, SHADOW_N } from
 import { VOL_COMMON, LIGHT_THIN, knob, CB, SEEDMAP_N, COL_N } from './cloudbody.js';
 import { SHAPE_GRAD_GAIN, LUT_ODS_MAX, LUT_ODK_MAX } from '../cloudnoise.js';
 import { FAR_MAP_N } from './cloudfar.js';
+import { clearLight } from '../../core/mobile.js';
 // (Monte Carlo multi-scattering LUT and pre-baked 3D billow gradients from cloudnoise.js / tools/colab/bake_clouds.ipynb;
 // ?cl_lut=0 falls back to classic analytic shadeR, carving, and relief; ?cl_grad=0 falls back to 4-tap finite differences.)
 const _clQ = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
@@ -92,7 +93,7 @@ fn highLayers(r : ptr<function, Ray>) {
   let dN = f32(textureDimensions(tDetail).x);
   let lod = log2(max(t * (*r).pix / 48.0, 1.0)) + select(2.0 + log2(max(dN / 32.0, 1.0)), 1.1, ${CLOUD_LUT} > 0.5);
   let wm = textureSampleLevel(tWeather, sRep, (P - R.drB.zw) / (WTILE * 1.3) + vec2f(0.74, 1.22), 2.0 + lod * 0.5);
-  let cov = clamp((wm.g - 0.38) * 1.6 + F.sky[2].z * 0.25, 0.0, 1.0);
+  let cov = clamp((wm.g - 0.38) * 1.6 + F.sky[2].z * 0.25${clearLight?' - .14 * clearDay()':''}, 0.0, 1.0);
   let along = dot(P, wd) - R.drC.x; let across = dot(P, vec2f(-wd.y, wd.x)) - R.drC.y;
   let n = textureSampleLevel(tDetail, sRep, vec3f(along / 16000.0, across / 3000.0, 0.3), lod);
   // (seen edge on near the horizon a thin sheet is all haze)
@@ -1524,10 +1525,15 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
     let lowSun = (1.0 - smoothstep(0.12, 0.44, F.sunDir.y)) * (1.0 - smoothstep(0.55, 0.90, F.sunDir.w));
     let litWarm = mix(vec3f(1.06, 1.02, 0.94), vec3f(1.20, 0.98, 0.78), lowSun);
     let shdCool = mix(vec3f(0.84, 0.91, 1.10), vec3f(0.78, 0.86, 1.14), lowSun);
-    let dirTint = mix(shdCool, litWarm, litK);
+    ${clearLight?`// Reuse the existing slope, altitude and shadow samples. White
+    // sunlit crests pick up blue skylight in their folds. Leave the
+    // heavy columns and the lightning inside them at their storm values.
+    let fair=clearDay()*(1.-smoothstep(1.,1.22,ms.x));
+    let crestLight=mix(vec3f(.94,1.04,1.21),vec3f(1.08,1.19,1.36),litK);`:''}
+    let dirTint = mix(shdCool, litWarm, litK)${clearLight?' * mix(vec3f(1.),crestLight,fair)':''};
     let bellyMask = (1.0 - smoothstep(0.0, 0.38, hf)) * smoothstep(0.25, -0.45, N.y) * max(F.sunDir.y, 0.08);
     let gBounce = mix(vec3f(1.0), clamp(F.pal[5].rgb * 1.30 + vec3f(0.32), vec3f(0.84), vec3f(1.18)), bellyMask * 0.35);
-    let ambTint = mix(shdCool * vec3f(1.01, 1.01, 1.00), vec3f(1.04, 1.04, 1.03), clamp(0.5 + 0.5 * N.y, 0.0, 1.0)) * gBounce;
+    let ambTint = mix(shdCool * vec3f(1.01, 1.01, 1.00), vec3f(1.04, 1.04, 1.03), clamp(0.5 + 0.5 * N.y, 0.0, 1.0)) * gBounce${clearLight?' * (1.+vec3f(.11,.17,.22)*fair)':''};
     (*r).C += k * ((relDir * dirTint * sunFac * mix(1.0, ao, ${knob('aod', 0.72)}) + relAmb * ambTint * skyFac * ao) - relDir - relAmb);
   } else {
     let dN = f32(textureDimensions(tDetail).x);
@@ -1889,7 +1895,7 @@ struct ShOut { @location(2) shade : vec4f }
   // the land stood half in sunshine (the investigator "clouds", round 2: the ground beside the figure under a storm
   // 186, 152, 116, as in the open; a real storm leaves the land a few hundredths of the sun). A fair heap's shade is
   // as it was.)
-  let T = mix(mix(${SHADE_FLOOR}, ${STORM_FLOOR}, heavySh), 1.0, exp(-1.4 * od));
+  let T = mix(mix(${SHADE_FLOOR}${clearLight?' + .065 * clearDay()':''}, ${STORM_FLOOR}, heavySh), 1.0, exp(-1.4 * od));
   o.shade = vec4f(T, T, T, 1.0);
   return o;
 }

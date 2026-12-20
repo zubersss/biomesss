@@ -10,6 +10,8 @@ const through = Number(q.get('phase')) || Infinity;
 export const dawn = q.get('dawn') === '1'
   || (q.get('bench')==='all' && !q.has('dawn'))
   || (inBrowser && !q.has('dawn') && vNum >= 1233);
+// Retain the previous grade on numbered links for matched captures.
+export const clearLight = dawn && (q.get('clear') ?? (vNum >= 1237 ? '1' : '0')) !== '0';
 // Keep existing versioned review links reproducible. Full sandbox & 1M particles default on for v>=1233.
 export const wildPhysics = dawn && (q.get('fusion') ?? (!q.has('v') || vNum >= 1232 ? '1' : '0')) !== '0';
 export const sandboxV2 = wildPhysics && (q.get('sandbox') ?? ((inBrowser || q.has('v')) && vNum >= 1233 ? '1' : '0')) !== '0';
@@ -86,7 +88,7 @@ export const phonePace = directPicture && q.get('pace') !== '0';
 export const canopyFit = boughs && (q.get('canopyfit') === '1' || (phonePace && q.get('canopyfit') !== '0'));
 export const mobileLand = phonePace && q.get('fastland') !== '0';
 export const skyScale = phone && q.get('budget') === '1' ? .30 :
-  phonePace && q.get('budget') !== '0' ? .26 : .40;
+  phonePace && q.get('budget') !== '0' ? (clearLight && !stillClouds ? .315 : .26) : .40;
 export const performancePixels = performanceMode && phonePace && !q.has('res') && q.get('clarity') !== '1';
 export const startResolution = performancePixels ? 5 : phonePace && !q.has('res') && q.get('clarity') !== '1' ? 2 : 0;
 export const village = q.get('village') !== '0';

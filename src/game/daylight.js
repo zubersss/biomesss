@@ -1,7 +1,17 @@
 // Sun elevation moves along the bake's fixed bearing. The chromatic
 // response at each stop is computed once per map. Reuse the same sky
 // and direction arrays so all the simulation stages see the transition.
+import {clearLight} from '../core/mobile.js';
 const keys=['sunColor','skyTop','skyMid','skyHorizon','fog'];
+// Direct radiance, then the low air in each biome. Keep the sun on
+// the bearing used to bake the terrain shadows. Colour distant ridges
+// with light from the sky and leave the foreground clear.
+const daylightProfiles = {
+  prairie: [[1.0,.903,.723,3.05],[.42,.65,.88,.000112]],
+  jungle:  [[1.0,.88,.65,3.03],[.32,.64,.68,.000215]],
+  snow:    [[1.0,.905,.78,2.43],[.49,.69,.94,.00016]],
+  desert:  [[1.0,.81,.56,2.72],[.86,.57,.365,.000124]],
+};
 const low=.075;
 const tint=[[1,1,1,.78],[.21,.33,.54],[.45,.44,.56],[.92,.59,.48],[.45,.44,.56]];
 // Skylight still reaches the floor under dark tropical foliage. Keep the
@@ -26,6 +36,7 @@ export class Daylight {
     this.high=Math.asin(Math.min(1,sky.sunDir[1]));
     this.azimuth=Math.atan2(sky.sunDir[0],-sky.sunDir[2]);
     this.original=keys.map(key=>sky[key].slice());
+    this.dayProfile=clearLight && daylightProfiles[biome];
     // skyMid may be a shared array from the map definition.
     sky.skyMid=sky.skyMid.slice();
     setSun(low);
@@ -62,6 +73,14 @@ export class Daylight {
       const dst=s[keys[i]],a=dark?this.dusk[i]:this.original[i],b=dark?this.moon[i]:this.dusk[i];
       // Fog carries its map-specific density in a fourth channel.
       for(let j=0;j<a.length;j++)dst[j]=a[j]+k*((b[j]??a[j])-a[j]);
+    }
+    // Blend from the same baseline on every evaluation. Night, sunset
+    // and the scattering data retain their calibrated values.
+    if(this.dayProfile && !dark){
+      for(let j=0;j<4;j++){
+        s.sunColor[j]+=(this.dayProfile[0][j]-this.original[0][j])*(1-k);
+        s.fog[j]+=(this.dayProfile[1][j]-this.original[4][j])*(1-k);
+      }
     }
     // Match the 17 scattering samples used by the sky shader. Apply on
     // clock changes only, through existing ambient and haze uniforms.

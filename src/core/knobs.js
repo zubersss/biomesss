@@ -17,7 +17,7 @@
 //   swordDetail   the Sword's faces and light: 0 full, 1 longer pieces and fewer afterimages, 2 far cuts as hairlines   0 | 1 | 2
 
 // Bump when the table's levels change meaning: levels remembered under an older version are then ignored.
-import {cappedDisplay,protectResolution,directPicture,clarity,phonePace,canopyFit,performanceMode,performancePixels} from './mobile.js';
+import {cappedDisplay,protectResolution,directPicture,clarity,phonePace,canopyFit,performanceMode,performancePixels,clearLight} from './mobile.js';
 export const KNOBS_VERSION = performanceMode ? 8 : phonePace ? 7 : clarity ? 6 : protectResolution ? (directPicture ? 5 : 4) : cappedDisplay ? 3 : 2;
 
 const PLANT_REACH = [1, 0.72, 0.5, 0.36], TREE_LET_GO = [1, 1.25, 1.6, 2];
@@ -55,7 +55,9 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
   const start=forestStart && engine.resLevel===2 && engine.cw*engine.ch*pixels[2]>560000 ? 3 : engine.resLevel;
   const resolution = governor.addKnob({ name: 'resolution', kind: 'pixels', levels: Math.min(limit,resSteps.length), level: Math.min(limit-1,start),
     // Leave room for a cast even after a long spell of standing still.
-    min: adaptive ? 4 : 0,
+    // A sustained quiet view can earn one more step of grass and cloth
+    // detail. Keep the same starting scale, overload response and floor.
+    min: adaptive ? (clearLight ? 3 : 4) : 0,
     loss: adaptive ? [2, 3, 4, 6, 2, 2.5] : cappedDisplay ? [2, 3, 4, 6, 8, 11] : [1, 1.5, 2.5, 4, 6, 9], gain: 0.5, pixels, apply: l => engine.setResolution(l) });
   // The old 3 MP canvas at its last step still had 750k scene pixels.
   // A small 1.5x phone canvas can start below that even at full resolution.

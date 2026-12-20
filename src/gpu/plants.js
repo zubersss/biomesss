@@ -6,7 +6,7 @@
 // Vertex: position (3), normal (3), how far it moves with the wind 0..1, part + tone (part 0 trunk, 1 frond,
 // 2 scrub, 3 grass; the fraction is a tone of its own). Instance: x, z, size, a number of its own 0..1.
 import { L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
-import { steadyTrees } from '../core/mobile.js';
+import { steadyTrees, clearLight } from '../core/mobile.js';
 import { CROWN_CAP, CrownBatch } from './crown-batch.js';
 import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
@@ -2198,6 +2198,12 @@ fn shadePlant(v : VOut) -> vec4f {
   let skyL = mix(F.pal[5].rgb * 0.18 + F.skyHorizon.rgb * 0.12, F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20, 0.5 + 0.5 * N.y);
   let bounce = sunC * vec3f(0.65, 0.44, 0.24) * 0.07 * (0.6 + 0.4 * (1.0 - max(N.y, 0.0)));
   var col = (alb * (sunC * (nl * lit * hotSpot(view, sunDir) + sss) + skyL + bounce) + sunC * spec) * (formAO * microAO);
+  ${clearLight?`// Diffuse skylight reaches sheltered foliage. Transmitted light
+  // warms only the outer, directly illuminated surface of the leaf.
+  let reach=clamp(nl*lit,0.,1.);
+  let leafDay=clearDay()*sssMask;
+  col*=vec3f(1.)+leafDay*mix(vec3f(-.19,-.085,.17),vec3f(.07,.032,-.078),reach);
+  col+=alb*sunC*vec3f(.28,.19,.05)*(leafDay*back*lit*formAO*microAO);`:''}
   ${lantern?'col=localLit(col,alb*formAO*microAO,localSkyAt(v.wpos.xz),N.y);':''}
   col += sunLamp(v.wpos,N,alb,false)*microAO;
   let fireG = max(v.leaf.w - 100.0, 0.0);
@@ -2885,7 +2891,12 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
     let sunC = F.sunColor.rgb * F.sunColor.a;
     let nl = clamp(dot(N, F.sunDir.xyz) * 0.70 + 0.34, 0.06, 1.0);
     let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * N.y);
-    ${lantern?`let crown=alb*(v.sL.rgb*(nl+v.sL.w*.55)+skyL+sunC*vec3f(.08,.046,.024));
+    ${lantern?`${clearLight?`// Match distant leaves to the same cool sky and lit tips.
+    let leafDay=clearDay()*(1.-v.eD.w);
+    let exposed=clamp(nl*v.sL.g*.38,0.,1.);
+    let crown=alb*(v.sL.rgb*(nl+v.sL.w*.55)+skyL+sunC*vec3f(.08,.046,.024))*
+      (vec3f(1.)+leafDay*mix(vec3f(-.16,-.048,.16),vec3f(.2,.10,-.042),exposed));`:
+    'let crown=alb*(v.sL.rgb*(nl+v.sL.w*.55)+skyL+sunC*vec3f(.08,.046,.024));'}
     let col=(localLit(crown,alb,v.cB.w,N.y)+alb*v.tw.rgb)*ao;`:`
     let col = alb * (v.sL.rgb * (nl + v.sL.w * 0.55) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10 + v.tw.rgb) * ao;`}
     ${veil?`// Refine visible edges only. Flat regions and tiny trees

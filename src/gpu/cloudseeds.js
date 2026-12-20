@@ -29,6 +29,7 @@
 // need more of them, 9216 for the 1024 there were at 32 cells of 672 m; nothing dearer on the GPU, whose seed map
 // looks at the 3 x 3 cells round a spot whatever their size, and as many worked out afresh a step as before: all
 // of them in 72 steps, a second or two, were 8)
+import { clearLight } from '../core/mobile.js';
 export const SEED_GRID = 96, SEED_CELL = 224, SEED_PERIOD = SEED_GRID * SEED_CELL;     // 21504 m: the world's width
 export const SEED_FLOATS = 8, SEED_COUNT = SEED_GRID * SEED_GRID;
 // The clouds the powers have taken off the grid, the BODIES (gpu/cloudbodies.js): at most this many at once. Their
@@ -65,8 +66,9 @@ export function seedHash(i, j, n, k) {
 
 export class CloudSeeds {
   // place: the place's cloud figures (main.js CLOUDS): cover, coverK, type, thick, base
-  constructor(place = {}) {
+  constructor(place = {}, sky = null) {
     this.place = place;
+    this.sky = clearLight ? sky : null;
     this.data = new Float32Array((SEED_COUNT + FREE_MAX) * SEED_FLOATS);
     // (the bodies: how many there are now; the cells whose cloud is off as one (its slot + 1); the seeds changed out
     // of turn, for the engine to send; the layer's base over the land, m)
@@ -289,6 +291,19 @@ export class CloudSeeds {
     // (a cloud being born or dying is a smaller solid one, not a faint big one: dense at every age)
     let s = on * ss(0, 0.3, life);
     r *= 0.6 + 0.4 * life; h *= 0.65 + 0.35 * life;
+    // From the ground, even a gap directly above the player disappears
+    // behind the next tall bank. Open broad lanes between groups of heaps
+    // and trim their vertical extent, keeping the surviving cores dense.
+    // Restore the original geometry for rain, storms and clouds under a power.
+    if (this.sky) {
+      const daylight = 1 - ss(0, .62, this.sky.twilight || 0);
+      const fair = daylight * (1 - ss(.04, .48, Math.max(storm, wet, g, env.squall)));
+      const threshold = .25 + .21 * mass + .24 * (cov - .75);
+      const keep = ss(rank - .075, rank + .075, threshold);
+      s *= 1 - fair * (1 - keep);
+      r *= 1 - fair * (.19 - .11 * mass);
+      h *= 1 - fair * (.5 - .26 * tall);
+    }
     s = (s + g * (1 - s)) * (1 - b);                       // gathered cloud stands where the weather had none; what is burnt goes
     if (g > 0) { h = Math.max(h, 260 + 420 * g); r = Math.max(r, C * (0.75 + 0.4 * g)); }
     s *= (1 + storm) * (1 + SOAK.heavy * wet);              // (heavy: over 1)

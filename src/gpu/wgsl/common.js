@@ -2,6 +2,7 @@
 import { BENDW } from '../../game/bendwarp.js';
 import { lightPower, castShadow, wideLight, classicClouds, smoothClouds, twilight, nightAir, lantern, grainFlow, sandboxV2 } from '../../core/mobile.js';
 import { LANTERN } from './lantern.js';
+import { clearLight } from '../../core/mobile.js';
 import { CASTER, SHADOW_FLOATS } from '../lamp-shadow.js';
 export const GRAIN_FRAME = lantern ? 868 : lightPower ? 864 : 608;
 export const DYN_FRAME = GRAIN_FRAME + (grainFlow ? 32 : 0);
@@ -120,6 +121,10 @@ struct Frame {
   ${castShadow?'caster : array<vec4f,9>,':''}
 }
 @group(0) @binding(0) var<uniform> F : Frame;
+${clearLight?`// Fade to the existing storm and dusk palettes before nightfall.
+fn clearDay()->f32{
+  return (1.-smoothstep(0.,.62,F.sunDir.w))*(1.-smoothstep(.0,.68,F.skyTop.w));
+}`:''}
 fn anyLight()->bool{
   return F.lamp.w>0.${sandboxV2?' || F.dynPos[0].w>0.':''};
 }
@@ -365,7 +370,7 @@ fn picDitherHdr(px : vec2f) -> vec3f { return 1.0 + picDither(px) * vec3f(1.0 / 
 // the sun is low a warm band along the horizon under it and the earth's cool shadow rising opposite. Shared by the
 // sky, the water and the air.
 export const SKY = /* wgsl */`
-fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflections and for air in front of things)
+fn ${clearLight?'skyGradient(dir : vec3f, openSky : bool)':'skyBase(dir : vec3f)'} -> vec3f {
   // the higher the eye, the further below level the land fades into the haze: the horizon's band sinks with it
   // (so that from high up the sky's haze meets the land's where the land is lost, not a grey strip above it)
   let dip = clamp((F.cam.y - F.air.z) / 24000.0, 0.0, 0.06);
@@ -385,6 +390,13 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   // the haze low down glows warm toward the sun (it throws the light on forward) and stays cooler and bluer away
   // from it, at any height of the sun
   let band = e7;
+  ${clearLight?`// A luminous blue horizon grades into deeper blue overhead.
+  // Keep the air on the ground and the forward solar glow separate.
+  if(openSky){
+    let daylight=clearDay()*smoothstep(-.05,.045,up);
+    let clear=mix(vec3f(.43,.90,1.50),vec3f(.046,.305,.98),1.-e5);
+    c=mix(c,clear,daylight*(.89-.18*band*toward*toward));
+  }`:''}
   c *= mix(vec3f(1.0), mix(vec3f(0.86, 0.93, 1.05), vec3f(1.10, 1.02, 0.90), toward * toward), band * 0.8);
   // the sun low: the horizon toward it glows, the far side darkens and cools (the earth's shadow and the band above it)
   let low = 1.0 - smoothstep(0.0, 0.32, F.sunDir.y);
@@ -402,6 +414,7 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   c += source * ((s2 * s) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + (s8 * s4) * (0.16 + 0.10 * low) + (s64 * s4 * s2) * 0.5);
   return c;
 }
+${clearLight?'fn skyBase(dir : vec3f) -> vec3f { return skyGradient(dir,true); }':''}
 fn skyColor(dir : vec3f) -> vec3f {
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
   // the disc, darker toward its rim, and a tight halo round it
@@ -475,7 +488,7 @@ fn airAmt(y : f32, dist : f32) -> f32 {
 fn airColor(view : vec3f) -> vec3f {
   let sand = mix(F.pal[11].rgb, vec3f(dot(F.pal[11].rgb, vec3f(0.30, 0.59, 0.11))), 0.6 * F.skyTop.w);
   let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 * (1.0 - 0.7 * F.skyTop.w) + F.skyHorizon.rgb * 0.5) * sand;
-  return mix(skyBase(-view), dust, F.air.x);
+  return mix(${clearLight?'skyGradient(-view,false)':'skyBase(-view)'}, dust, F.air.x);
 }
 // The colour of a given amount (a) of it: a thin veil is the blue of the sky scattered toward the eye, given the hue
 // of the place's own haze (the far ridges step back paler and bluer in clear air, dustier in the desert's), a thick
@@ -555,7 +568,10 @@ fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
   // more sky in moonlight, while a fully dense column stays solid.
   let moon=smoothstep(.65,1.,F.sunDir.w);
   let gain=clamp(${CRISP},0.,1.)*(1.-smoothstep(4600.,10500.,d0));
-  let scale=1.+gain*(1.-A)*(.75*A-.42-.33*moon);
+  ${clearLight?`// Narrow the translucent fringe while keeping the core solid.
+  // Coverage and scattered radiance share a single continuous scale.
+  let clearRim=clearDay()*smoothstep(40.,150.,d0)*(.97*A-.53);`:''}
+  let scale=1.+gain*(1.-A)*(.75*A-.42-.33*moon${clearLight?'+clearRim':''});
   // Roll off bright sunlit folds before the final tone curve clips them.
   let peak=max(0.,c.g-1.6*A);
   return vec4f(c.rgb*(scale/(1.+.12*peak)),1.-A*scale);` : !classicClouds ? `// Match the edge response in flight and at rest. The old

@@ -1,11 +1,23 @@
 // A second range in the existing position / life / velocity / kind
 // buffer. The ordinary pool, its governor and its material cards are
 // independent. These are one-pixel grains with persistent world state.
-import {longDrift,lantern,grainMotion,grainWork,grainFlow,grainContact,wildPhysics,sandboxV2,grains,swarm} from '../../core/mobile.js';
+import {longDrift,lantern,grainMotion,grainWork,grainFlow,grainContact,wildPhysics,sandboxV2,grains,swarm,clearLight} from '../../core/mobile.js';
 import {FRAME,SKY} from './common.js';
 import {driftStep,CLOCK_HZ} from './drift.js';
 import {BASE_POOL,BANKS,BANK_SIZE,RESIDENT,DRAW_BANK,SAMPLE_ADVANCE,BANK_DRAW_CAP,BANK_DRAW_STRIDE,pointRank} from '../powder-clock.js';
 export const POWDER_DRAW_BINDING=(grains?5:4)+(swarm?1:0);
+
+// Keep loose specks translucent between the eye and the traveller. The
+// taper follows the character in world space without a hard screen mask.
+export const particleSightline=clearLight ? /* wgsl */`
+fn particleSightline(pos:vec3f)->f32{
+  let axis=F.player.xyz+vec3f(0.,1.,0.)-F.cam.xyz;
+  let delta=pos-F.cam.xyz;
+  let t=clamp(dot(delta,axis)/max(.01,dot(axis,axis)),0.,1.);
+  let off=delta-t*axis;
+  let width=.23+.88*t;
+  return .15+.85*smoothstep(.02,width*width,dot(off,off));
+}`:'';
 
 // Uses the particle stage's existing terrain and power bindings. Life
 // encodes three states: tucked in the ball (8), in a column (4), or
@@ -206,6 +218,7 @@ ${FRAME}
 ${sandboxV2?SKY:''}
 ${struct}
 ${flow?grainPosition:''}
+${particleSightline}
 @group(1) @binding(0) var<storage,read> parts:array<Particle>;
 ${indirect?`@group(1) @binding(${POWDER_DRAW_BINDING}) var<storage,read> powderDrawIds:array<u32>;`:''}
 struct GrainVertex { @builtin(position) clip:vec4f, @location(0) rgba:vec4f }
@@ -275,7 +288,14 @@ ${indirect?`@vertex fn vs(@builtin(vertex_index) vertex:u32)->GrainVertex{
     if(mat==1){tint=mix(F.pal[5].rgb,F.pal[6].rgb,variation);}
   }`:''}
   let light=F.sunColor.rgb*F.sunColor.a*.75+F.skyTop.rgb*.55+F.skyHorizon.rgb*.23;
-  let shade=(.28+1.26*fract(p.kind))*(.71+.58*variation);
+  ${clearLight?`// Timing and collision data occupy the low mantissa bits.
+  // Decode colour separately so a landing can't flash a bright pixel.
+  ${flow?`let stamp=bitcast<u32>(p.kind);
+  let hasRise=${grainContact?'p.life<32. && '+(wildPhysics?'':'p.kind<3. && ')+'(stamp&1024u)!=0u':'false'};
+  let mask=select(0x7ffu,0x1ffffu,hasRise);
+  let tone=fract(bitcast<f32>((stamp & ~mask) | ((mask+1u)>>1u)));`:'let tone=fract(p.kind);'}
+  let shade=(.41+.96*tone)*(.86+.28*variation);`:
+  'let shade=(.28+1.26*fract(p.kind))*(.71+.58*variation);'}
   ${sandboxV2?`let emissive=mat==10;
   var rgb=tint;
   var cs=1.;
@@ -315,6 +335,28 @@ ${indirect?`@vertex fn vs(@builtin(vertex_index) vertex:u32)->GrainVertex{
   var alpha=windowFade*smoothstep(.55,3.2,o.clip.w)*(1.-smoothstep(125.,220.,o.clip.w))*
     smoothstep(0.,2.6,p.life)*select(tail,density,p.life>=36.);`:`let density=select(.16,.095,p.life==4.);
   var alpha=smoothstep(.45,3.,o.clip.w)*smoothstep(0.,.55,p.life)*select(.26,density,p.life>=4.);`}
+  ${clearLight && longDrift?`// Points rasterize as exactly one pixel. Attenuate unresolved
+  // coverage rather than letting pollen paint an opaque pixel at any
+  // distance. A swept-up plume keeps more weight than resting litter.
+  let swept=p.life>=36.;
+  let speed=dot(p.vel,p.vel);
+  let airborne=smoothstep(.09,4.,speed);
+  let plume=smoothstep(12.,135.,speed);
+  let sizeM=select(.009,.004,mat==1 || mat==7 || mat==11 || mat==12);
+  let footprint=sizeM/max(.0001,o.clip.w*F.misc.w);
+  let resolved=smoothstep(.06,.95,footprint);
+  let loose=mix(.07,.36,airborne)*(.40+.60*resolved);
+  let trail=mix(loose,.49,plume);
+  let cluster=select(.53,.67,p.life==36.);
+  let cover=select(select(trail,.76,mat==10),cluster,swept);
+  alpha*=cover;
+  if(!swept && mat!=10){
+    alpha*=particleSightline(pos)*smoothstep(.8,4.6,o.clip.w);
+  }
+  // Keep individual highlights below the level of the larger material
+  // cards. Retain the cast's hue, including reflected light at night.
+  let peak=max(rgb.r,max(rgb.g,rgb.b));
+  rgb/=1.+select(.36,.11,mat==10)*max(0.,peak-.44);`:''}
   ${sandboxV2?`if(cb.a>0.){alpha*=(1.-cb.a);}
   if(mat==10){o.rgba=vec4f(rgb*alpha,0.);return o;}`:''}
   o.rgba=vec4f(rgb*alpha,alpha);

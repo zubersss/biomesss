@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-globalThis.location={search:'?dawn=1'};
+// Baseline history budget and the original one-sample skyfix comparison.
+globalThis.location={search:'?dawn=1&v=1236'};
 Object.defineProperty(globalThis,'navigator',{value:{maxTouchPoints:5,userAgent:'Android'},configurable:true});
 const [{skyfix,skyScale,skyFit,stillClouds},{skyPass,SKY_PASS},{depthSample,reprojectCloud}]=await Promise.all([
   import('../../src/core/mobile.js'),import('../../src/gpu/wgsl/terrain.js'),import('../../src/core/cloud-phase.js')

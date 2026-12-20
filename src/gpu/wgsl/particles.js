@@ -1,5 +1,6 @@
 import { FRAME, SKY } from './common.js';
-import {fineDust,longDrift} from '../../core/mobile.js';
+import {fineDust,longDrift,clearLight} from '../../core/mobile.js';
+import { particleSightline } from './powder.js';
 import { scatter, meadow, wideLight, orbit, grains, packing, particleCarry, dense, swarm, surge, fastCast } from '../../core/mobile.js';
 import { grainList, grainCollect, grainDraw, cardList, cardDetail, compactCards, markCard, limitOverlap, CARD_COMMAND } from './grain-draw.js';
 import { PARTICLE_STRUCT, GLASS_GRIT, SAND_MOTION, PLANT_MOTION } from './sim.js';
@@ -27,6 +28,7 @@ ${FRAME}
 ${PARTICLE_STRUCT}
 ${SKY}
 ${PART_CARD}
+${particleSightline}
 @group(1) @binding(0) var<storage, read> parts : array<Particle>;
 @group(1) @binding(1) var<storage, read_write> cards : array<PartCard>;
 ${grains ? grainList : ''}
@@ -184,6 +186,22 @@ ${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin
     shape = 0.0; size=vec2f(max(0.009,px*1.04));
     col=vec4f(1.32,0.87,0.32,0.78);
   }` : ''}
+  ${clearLight?`// A minimum pixel size keeps loose petals visible, but it must
+  // not make distant or landed fragments as opaque as a nearby blossom.
+  let chaff=kind==3 || kind==11 || kind==15;
+  if(!carried && (chaff || kind==1 || kind==2)){
+    fade*=particleSightline(pt.pos);
+    if(chaff${swarm?' && !tuft':''}){
+      let moving=smoothstep(.015,.8,dot(pt.vel,pt.vel));
+      let detail=smoothstep(.28,1.85,min(lk.size.x,lk.size.y)/max(.0001,px));
+      fade*=mix(.40,1.,moving)*mix(.40,1.,detail);
+    }
+  }
+  if(kind==12 && own>=.33 && own<=.66){
+    // Give Bloom's glow a softer shoulder on the same four corners.
+    size*=1.24;
+    fade*=.79;
+  }` : ''}
   ${scatter ? `let pressure=F.misc.z;
   if (pressure > 0.001) {
     // Reduce the area of overlapping soft effects first. Keep the
@@ -268,7 +286,13 @@ ${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin
     }
     shape = 0.0;
   } else if (shape == 1.0 || shape == 5.0${PLANT_MOTION ? ' || shape == 7.0 || shape == 8.0' : ''}) {    // tumbling
-    ${PLANT_MOTION ? `let spin = select(own, fract(own * 391.0), shape == 7.0);
+    ${clearLight ? `// An absolute time multiplied by a speed cutoff used to jump
+    // the face to a different angle whenever a leaf touched the ground.
+    let spin=${PLANT_MOTION?'select(own,fract(own*391.),shape==7.)':'own'};
+    let turn=F.cam.w*(2.+spin*5.)+spin*9.;
+    let flutter=.98*sin(turn)+.48*sin(.71*turn);
+    let a=spin*40.+flutter*smoothstep(.008,.53,dot(pt.vel,pt.vel));` :
+    PLANT_MOTION ? `let spin = select(own, fract(own * 391.0), shape == 7.0);
     let a = F.cam.w * (2.0 + spin * 5.0) * step(0.2, length(pt.vel)) + spin * 40.0;` :
     'let a = F.cam.w * (2.0 + own * 5.0) * step(0.2, length(pt.vel)) + own * 40.0;'}
     let c = cos(a); let s = sin(a);
@@ -349,6 +373,7 @@ ${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin
       let tint=fract(own*997.);
       shown=vec4f(shown.rgb*mix(vec3f(.81,.57,.39),vec3f(1.22,1.,.73),tint),min(1.,shown.a*1.54));
     }`:''}
+    ${clearLight?'shown.a=shown.a/(1.+.32*shown.a);':''}
   }`:''}
   cards[ii] = PartCard(vec4f(right * size.x, shape), vec4f(up * size.y, -fxPhase), shown);
   ${dense ? markCard : ''}
@@ -396,9 +421,13 @@ ${grains ? grainDraw(dense) : ''}
   let fw = fwidth(v.uv);
   let sh = i32(v.shape + 0.5);
   ${swarm?`if(sh==9){
-    let lod=max(0.,log2(max(fw.x,fw.y)*64.)-.99);
+    let lod=max(0.,log2(max(fw.x,fw.y)*64.)${clearLight?'+.18':'-.99'});
     let flecks=textureSampleLevel(tTufts,sFol,v.uv*.5+.5,i32(v.phase),lod);
-    return vec4f(v.color.rgb*flecks.rgb*1.72,flecks.a)*v.color.a;
+    ${clearLight?`// Each mip already contains area-averaged, premultiplied
+    // flecks. Filter at their actual footprint and taper coarse quad edges.
+    let wisp=1.-smoothstep(.43,1.,dot(v.uv,v.uv));
+    return vec4f(v.color.rgb*flecks.rgb*1.64,flecks.a)*(v.color.a*wisp);`:
+    'return vec4f(v.color.rgb*flecks.rgb*1.72,flecks.a)*v.color.a;'}
   }`:''}
   ${hasFx ? `if (sh >= 10) {
     let layer = clamp(sh - 10, 0, 3);
@@ -431,6 +460,7 @@ ${grains ? grainDraw(dense) : ''}
   }` : ''}
   var a = 1.0;
   let r = length(v.uv);
+  ${clearLight?'let fineCoverage=1.-.44*smoothstep(.53,1.35,max(fw.x,fw.y));':''}
   if (sh == 1) {                                // a leaf, a blade or a chunk: a diamond
     let d = 1.5 * abs(v.uv.x) + abs(v.uv.y);
     a = clamp((1.0 - d) / max(1.5 * fw.x + fw.y, 1e-4) + 0.5, 0.0, 1.0);
@@ -441,10 +471,15 @@ ${grains ? grainDraw(dense) : ''}
     let q = axis*axis*(1.35+0.86*v.uv.y)+v.uv.y*v.uv.y;` : `let k = 0.75 + 0.5 * step(0.0, v.uv.y);
     let q = v.uv.x * v.uv.x + v.uv.y * v.uv.y * k;`}
     a = clamp((1.0 - q) / max(2.0 * (abs(v.uv.x) * fw.x + abs(v.uv.y) * k * fw.y), 1e-4) + 0.5, 0.0, 1.0);
+    ${clearLight && meadow?'a*=fineCoverage;':''}
     ${meadow ? 'return vec4f(v.color.rgb * (0.80 + 0.18*smoothstep(0.0,0.42,abs(axis)) - 0.16*v.uv.y) * v.color.a * a, v.color.a * a);' : ''}
   }
   // a dandelion's seed: a soft round tuft with a thin stalk hanging from it
-  else if (sh == 6) { a = max(smoothstep(0.62, 0.25, length(v.uv - vec2f(0.0, 0.32))), step(abs(v.uv.x), 0.07) * step(v.uv.y, 0.3) * step(-0.95, v.uv.y) * 0.8); }
+  else if (sh == 6) { ${clearLight?`let width=max(.025,.5*fw.x);
+    let stem=1.-smoothstep(.07-width,.07+width,abs(v.uv.x));
+    let tip=1.-smoothstep(.25,.62,length(v.uv-vec2f(0.,.32)));
+    a=max(tip,stem*.8*clamp(.07/width,0.,1.)*smoothstep(-.95,-.63,v.uv.y)*(1.-smoothstep(.14,.3,v.uv.y)));`:
+    'a = max(smoothstep(0.62, 0.25, length(v.uv - vec2f(0.0, 0.32))), step(abs(v.uv.x), 0.07) * step(v.uv.y, 0.3) * step(-0.95, v.uv.y) * 0.8);'} }
   ${PLANT_MOTION ? `else if (sh == 7) { // a snapped fork with a tapered stem
     let x = v.uv.x; let y = v.uv.y;
     let stem = abs(x + 0.33 * max(y, 0.0)) - (0.195 - 0.08 * y);
@@ -457,7 +492,8 @@ ${grains ? grainDraw(dense) : ''}
   }` : ''}
   else if (sh == 2) { a = (1.0 - abs(v.uv.x)) * (1.0 - v.uv.y * v.uv.y); }
   else if (sh == 3) { a = smoothstep(1.0, 0.75, r) * (0.75 + 0.5 * smoothstep(0.9, 0.2, distance(v.uv, vec2f(-0.3, 0.35)))); }
-  else { a = smoothstep(1.0, 0.35, r); }
+  else { ${clearLight?'let soft=max(0.,1.-r*r); a=soft*soft;':'a = smoothstep(1.0, 0.35, r);'} }
+  ${clearLight?'if(v.color.a>0. && sh!=2){a*=fineCoverage;}':''}
   if (v.color.a == 0.0) { return vec4f(v.color.rgb * a, 0.0); }        // glow: adds light
   return vec4f(v.color.rgb * v.color.a * a, v.color.a * a);
 }
