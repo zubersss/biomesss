@@ -189,6 +189,8 @@ import {
   particleCarry,
   particlePath,
   penumbra,
+  performanceMode,
+  performancePixels,
   perspectiveNO,
   perspectiveZO,
   phonePace,
@@ -248,7 +250,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.CMUB7WNU.js";
+} from "./chunk.XGKKV47E.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -259,7 +261,7 @@ var PLACES = [
   { id: "desert", name: "Dune desert", line: "Sand, wind, a dry river, an oasis", cls: "c-desert" },
   { id: "snow", name: "Snow mountain", line: "Drifts, cornices, avalanches, a frozen lake", cls: "c-snow" },
   { id: "prairie", name: "Prairie", line: "Tall grass, wild flowers, giant blooms", cls: "c-prairie" },
-  { id: "jungle", name: "Jungle", line: "Giant trees, lakes, monkeys, the natives' villages", cls: "c-jungle" },
+  { id: "jungle", name: "Jungle", line: "Giant trees, lakes, monkeys and villages", cls: "c-jungle" },
   { id: "forest", name: "Autumn forest", line: "Leaves, swaying crowns, a brook", cls: "c-forest" },
   { id: "coast", name: "Tropical coast", line: "Surf, a waterfall, a lagoon, sudden rain", cls: "c-coast" },
   { id: "test", name: "Test ground", line: "Bare grey land for trying the physics", cls: "c-test" }
@@ -360,6 +362,7 @@ var Shell = class {
     for (const p of PLACES) {
       if (p.id === "test" && !available.has("test")) continue;
       const ok = available.has(p.id);
+      if (!ok && $("start").classList.contains("performance")) continue;
       const el = document.createElement("button");
       el.className = "card " + p.cls + (ok ? "" : " soon");
       el.innerHTML = `<b>${p.name}</b><span>${p.line}</span>`;
@@ -5786,12 +5789,20 @@ var TerrainCollision = class {
 };
 
 // src/core/pacer.js
+function lateThreshold(target, refresh) {
+  const ticks = target / refresh;
+  const nearest = Math.round(ticks);
+  if (Math.abs(ticks - nearest) <= 0.08 || !(refresh > 0)) return target + refresh * 0.5;
+  return Math.max(target + refresh * 0.5, Math.ceil(ticks) * refresh + 1);
+}
 var Pacer = class {
   constructor() {
     this.refresh = 1e3 / 60;
     this.target = 1e3 / 30;
     this.running = false;
     this.onFrame = null;
+    this._raf = null;
+    this._deadline = 0;
     this.lastFrame = 0;
     this.frames = 0;
     this.calibrated = false;
@@ -5820,7 +5831,7 @@ var Pacer = class {
       }
     }
     if (m > 3 && m < 40) this.refresh = m;
-    this.target = Math.max(1, Math.round(1e3 / 30 / this.refresh)) * this.refresh;
+    this.target = 1e3 / 30;
     this.calibrated = true;
     return this.refresh;
   }
@@ -5829,23 +5840,28 @@ var Pacer = class {
     this.lastFrame = 0;
     if (!this.running) {
       this.running = true;
-      requestAnimationFrame(this._tick);
+      this._raf = requestAnimationFrame(this._tick);
     }
   }
   stop() {
     this.running = false;
+    if (this._raf !== null) cancelAnimationFrame(this._raf);
+    this._raf = null;
   }
   _tick(t) {
     if (!this.running) return;
-    requestAnimationFrame(this._tick);
+    this._raf = requestAnimationFrame(this._tick);
     if (this.lastFrame === 0) {
       this.lastFrame = t - this.target;
+      this._deadline = t;
     }
+    const half = this.refresh * 0.5;
+    if (t < this._deadline - half) return;
     const interval = t - this.lastFrame;
-    if (interval < this.target - this.refresh * 0.5) return;
+    if (this.onFrame(t, interval) === false) return;
+    this._deadline = (t > this._deadline + half ? t : this._deadline) + this.target;
     this.lastFrame = t;
     this.frames++;
-    this.onFrame(t, interval);
   }
 };
 
@@ -5993,6 +6009,7 @@ var Governor = class {
     this.cap = this.capCool;
     this.compactPixels = null;
     this.phonePixels = null;
+    this.performancePixels = false;
     this.phoneLastDrop = -1e3;
     this.fill = opt.fill ?? 0.8;
     this.satUtil = opt.satUtil ?? 0.8;
@@ -6246,16 +6263,20 @@ var Governor = class {
       this.clockMax = this._clkWins.max();
     }
     if (this._ctxFn) this._context();
-    const late = interval > this.target + refresh * 0.5;
+    const lateAt = lateThreshold(this.target, refresh);
+    const late = interval > lateAt;
     this.lateRecent = this.lateRecent * (1 - 1 / 90) + (late ? 1 : 0);
     const byWork = this._work();
     if (this._dirty && !this.trial && this.frame - this._savedAt > 300) this.saveLevels();
     if (!this.enabled || this.frame < 45) return;
     const rp = this.phonePixels;
-    if (rp && rp.level < rp.levels - 1 && !this.trial && this.frame - this.phoneLastDrop >= 45 && late && this.interval.count >= 30 && this.js.mean(30) < this.target * 0.5 && (!byWork || this.utilLong > 0.68 && (rp !== this.compactPixels || this.work > this.cap * 0.9))) {
+    const fast = this.performancePixels;
+    const windowSize = fast ? 15 : 30;
+    const pressure = fast && byWork && this.util > 0.9 && this.utilLong > 0.8;
+    if (rp && rp.level < rp.levels - 1 && !this.trial && this.frame - this.phoneLastDrop >= (fast ? 24 : 45) && (late || pressure) && this.interval.count >= windowSize && this.js.mean(windowSize) < this.target * 0.5 && (!byWork || this.utilLong > 0.68 && (fast || rp !== this.compactPixels || this.work > this.cap * 0.9))) {
       let misses = 0;
-      for (let i = 0; i < 30; i++) if (this.interval.last(i) > this.target + refresh * 0.5) misses++;
-      if (misses >= 6) {
+      for (let i = 0; i < windowSize; i++) if (this.interval.last(i) > lateAt) misses++;
+      if (pressure || misses >= (fast ? 3 : 6)) {
         const from = rp.level;
         rp.level++;
         rp.apply(rp.level);
@@ -6267,7 +6288,7 @@ var Governor = class {
         this.wait = SETTLE;
         this.changes++;
         this._dirty = true;
-        this.onChange(rp, from, rp.level, "sustained phone misses", null);
+        this.onChange(rp, from, rp.level, pressure ? "GPU close to frame budget" : "sustained phone misses", null);
         return;
       }
     }
@@ -6773,7 +6794,7 @@ var Governor = class {
 };
 
 // src/core/knobs.js
-var KNOBS_VERSION = phonePace ? 7 : clarity ? 6 : protectResolution ? directPicture ? 5 : 4 : cappedDisplay ? 3 : 2;
+var KNOBS_VERSION = performanceMode ? 8 : phonePace ? 7 : clarity ? 6 : protectResolution ? directPicture ? 5 : 4 : cappedDisplay ? 3 : 2;
 var PLANT_REACH = [1, 0.72, 0.5, 0.36];
 var TREE_LET_GO = [1, 1.25, 1.6, 2];
 var LAND_DETAIL = [1, 0.8, 0.65, 0.65];
@@ -6795,7 +6816,9 @@ function memoryAllowed(params2, software) {
 }
 function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(), resSteps }) {
   const pixels = resSteps.map((s) => s * s);
-  const limit2 = clarity && !params2.has("res") ? params2.get("clarity") === "1" ? 1 : phonePace ? 5 : 3 : resSteps.length;
+  const speed = performanceMode && phonePace;
+  const adaptive = performancePixels && !params2.has("res") && params2.get("clarity") !== "1";
+  const limit2 = clarity && !params2.has("res") && !adaptive ? params2.get("clarity") === "1" ? 1 : phonePace ? 5 : 3 : resSteps.length;
   const forestStart = canopyFit && phonePace && engine2.map?.meta?.id === "jungle" && !params2.has("res") && !params2.has("nogov") && params2.get("clarity") !== "1";
   const responsive = phonePace && params2.get("startfit") !== "0";
   const poolFit = responsive && params2.get("poolfit") !== "0";
@@ -6805,13 +6828,16 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
     kind: "pixels",
     levels: Math.min(limit2, resSteps.length),
     level: Math.min(limit2 - 1, start),
-    loss: cappedDisplay ? [2, 3, 4, 6, 8, 11] : [1, 1.5, 2.5, 4, 6, 9],
+    // Leave room for a cast even after a long spell of standing still.
+    min: adaptive ? 4 : 0,
+    loss: adaptive ? [2, 3, 4, 6, 2, 2.5] : cappedDisplay ? [2, 3, 4, 6, 8, 11] : [1, 1.5, 2.5, 4, 6, 9],
     gain: 0.5,
     pixels,
     apply: (l) => engine2.setResolution(l)
   });
   governor2.compactPixels = protectResolution && engine2.cw * engine2.ch <= 75e4 ? resolution : null;
   if (phonePace && !params2.has("res")) governor2.phonePixels = resolution;
+  governor2.performancePixels = adaptive;
   if (directPicture) engine2.onPictureResize = () => {
     governor2.compactPixels = protectResolution && engine2.cw * engine2.ch <= 75e4 ? resolution : null;
     if (responsive && forestStart && governor2.frame < 45 && resolution.level === 2 && engine2.cw * engine2.ch * pixels[2] > 56e4) governor2.force("resolution", 3);
@@ -6835,16 +6861,17 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
     } : null
   });
   if (poolFit) governor2.phoneParticles = particles;
-  governor2.addKnob({ name: "simulation", kind: "work", levels: 3, level: phonePace ? 2 : 1, loss: [0.6, 10], gain: 1.5, apply: (l) => engine2.sim.setSchedule(l) });
+  governor2.addKnob({ name: "simulation", kind: "work", levels: 3, level: phonePace ? 2 : 1, min: speed && !params2.has("sched") ? 2 : 0, loss: [0.6, 10], gain: 1.5, apply: (l) => engine2.sim.setSchedule(l) });
   const phoneClouds = phonePace && !params2.has("clouds");
-  governor2.addKnob({ name: "clouds", kind: "work", levels: 4, level: phoneClouds ? 3 : 0, min: phoneClouds ? 2 : 0, loss: [1.2, 3.5, 5], gain: 0.25, apply: (l) => {
+  governor2.addKnob({ name: "clouds", kind: "work", levels: 4, level: phoneClouds ? 3 : 0, min: phoneClouds ? speed ? 3 : 2 : 0, loss: [1.2, 3.5, 5], gain: 0.25, apply: (l) => {
     engine2.cloudQuality = l;
   } });
   if (engine2.plants && engine2.plants.count) governor2.addKnob({
     name: "plants",
     kind: "work",
     levels: 4,
-    level: forestStart ? 3 : phonePace ? 2 : 0,
+    level: speed || forestStart ? 3 : phonePace ? 2 : 0,
+    min: speed ? 3 : 0,
     loss: [2, 5, 8],
     gain: 0.4,
     apply: (l) => {
@@ -6857,6 +6884,7 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
     kind: "work",
     levels: 4,
     level: phonePace ? 3 : 0,
+    min: speed ? 3 : 0,
     loss: FAR_GROUND,
     gain: 0.5,
     rankGain: FAR_RANK_GROUND,
@@ -11884,6 +11912,7 @@ function whirlMotion(u, prev, next, out) {
 var BASE_POOL = 65536;
 var BANKS = longDrift ? 4 : 1;
 var BANK_SIZE = longDrift ? million ? 25e4 : 125e3 : fineDust ? 102400 : 0;
+var ENV_SLOTS = sandboxV2 ? Math.floor(BANK_SIZE * 0.42) : 0;
 var POWDER_COUNT = BANK_SIZE * BANKS;
 var MOTION_BANKS = wildPhysics && grainFlow ? BANKS : 0;
 var RESIDENT = longDrift ? sandboxV2 ? 0 : 128 : 0;
@@ -11920,6 +11949,7 @@ var PowderClock = class {
   constructor() {
     this.sums = new Float32Array(BANKS * 8);
     this.last = 0;
+    if (BANK_DRAW_CAP) this.reserveLife = new Float64Array(BANKS);
     if (grainFlow) {
       this.travel = new Float32Array(BANKS * 3);
       this.whirlTravel = new Float32Array(BANKS * 4);
@@ -11931,6 +11961,18 @@ var PowderClock = class {
     this.travel?.fill(0);
     this.whirlTravel?.fill(0);
     this.last = 0;
+    this.reserveLife?.fill(0);
+  }
+  // Only a source can populate the part of a bank after ENV_SLOTS.
+  // Once every possible grain has expired, skip those empty workgroups.
+  // Use the bank's actual shader step, discounting roundoff and giving
+  // no credit while a local time field might have suspended a grain.
+  dispatchGroups(tick, source, timeField, dt) {
+    const bank2 = tick % BANKS;
+    if (source) this.reserveLife[bank2] = DRIFT_TIME + 1;
+    if (this.reserveLife[bank2] <= 0) return Math.ceil(ENV_SLOTS / 64);
+    if (!source && !timeField) this.reserveLife[bank2] -= Math.max(0, Math.min(0.23, dt) - 1e-5);
+    return Math.ceil(BANK_SIZE / 64);
   }
   // Reuse the same old-centre match as the main particle pool. A
   // travelling Whirl can change slots between two visits to a bank.
@@ -12028,13 +12070,12 @@ function drawPowder(pass, sim, powderIds = null) {
 
 // src/gpu/wgsl/drift.js
 var ringImpacts = typeof location === "undefined" || new URLSearchParams(location.search).get("impact") !== "0";
-var ENV_SLOTS = sandboxV2 ? Math.floor(BANK_SIZE * 0.42) : 0;
 var grainResponse = sandboxV2 ? (
   /* wgsl */
   `
 // All active elemental brushes (8-bit mask in probes[1].z), fog damping,
 // gravity fields and both circular shockwaves & directed tap fans act on 1M grains.
-let elemMask=u32(round(U.probes[1].z));
+let elemMask=u32(U.probes[1].z)&255u;
 if(elemMask!=0u){
   for(var bi=0u; bi<8u; bi++){
     if((elemMask&(1u<<bi))==0u){continue;}
@@ -12242,14 +12283,16 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP ? "->bool" : ""}{
     let q0=U.cam.xz+vec2f(cos(ang),sin(ang))*rad;
     if(any(q0<vec2f(1.)) || any(q0>=vec2f(span-1.))){parts[i].life=0.;return ${BANK_DRAW_CAP ? "false" : ""};}
     let cell=vec2i(q0/U.a.z);
-    let sf=surface(q0);
+    // Only height and depth are needed. Read flow at the source cell
+    // below for water instead of also filtering a velocity for every birth.
+    let depth=bil(tD,q0).x;
+    let sf=vec2f(bil(tH,q0).x+depth,depth);
     let loose=textureLoad(tLoose,cell,0);
     let airSample=textureSampleLevel(tWind,sLin,q0/span,0.).xy;
     let wAir=powerWind(q0,airSample);
     let wSpd=length(wAir.v);
     let sVal=textureLoad(tS,cell,0);
     let xVal=textureLoad(tX,cell,0);
-    let vVal=textureLoad(tV,cell,0);
     let gr=textureLoad(tGr,cell,0).x;
     let bl=textureLoad(tB,cell,0);
     let kd=textureLoad(tKind,cell,0);
@@ -12266,6 +12309,7 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP ? "->bool" : ""}{
       life0=2.8+5.2*b;
     // 2. Water spindrift, rapids/shoreline spray, rain splash or blowing ice frost (calm still lake spawns nothing!)
     }else if(sf.y>.04){
+      let vVal=textureLoad(tV,cell,0);
       let wFlow=length(vVal.xy);
       let shore=sf.y<.45 && wSpd>1.8;
       let churn=wFlow>.50 || shore || wSpd>3.6 || U.wind.w>.00008 || (distance(q0,U.foot.xy)<3. && U.foot.w>.1);
@@ -12390,7 +12434,8 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP ? "->bool" : ""}{
     let q=center+vec2f(cos(angle),sin(angle))*(.07+.82*sqrt(f32(launch>>16u)/65536.))*reach;
     if(any(q<vec2f(0.)) || any(q>=vec2f(span))){parts[i].life=0.;return ${BANK_DRAW_CAP ? "false" : ""};}
     let cell=vec2i(q/U.a.z);
-    let sf=surface(q);
+    let depth=bil(tD,q).x;
+    let sf=vec2f(bil(tH,q).x+depth,depth);
     let loose=textureLoad(tLoose,cell,0).xyz+.001*textureLoad(tA,cell,0).xyz;
     let grass=textureLoad(tGr,cell,0).x;
     let bloom=textureLoad(tB,cell,0);
@@ -12444,14 +12489,17 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP ? "->bool" : ""}{
   let touched=granular && p.life<MOTE && (bitcast<u32>(p.kind)&1024u)!=0u;
   // Loose grit sheets off the outside first. Snow keeps a compact core
   // and separates in bands as the centre loses its grip.
-  var shed=(.28+3.12*c+.18*a)*select(1.,.78,heavy);
-  if(sand){shed*=1.-.43*b;}
-  if(snow){shed=1.45+.28*floor(6.*(1.-b))+.48*c;}
-  ${fused ? `// The outside of the mass has less support. Grit drains out
-  // of the lower hemisphere first. A compact core of snow hangs on.
-  if(heavy){shed=max(.21,shed*(1.08-.27*b)+.31*(a-.5));}
-  if(snow){shed=min(3.49,shed+.15*(.5-b));}` : ""}
-  let peel=drift && U.travel.w>shed;` : "let peel=drift && U.travel.w>(.28+3.12*c+.18*a)*select(1.,.78,heavy);"}
+  var peel=false;
+  if(drift && caught){
+    var shed=(.28+3.12*c+.18*a)*select(1.,.78,heavy);
+    if(sand){shed*=1.-.43*b;}
+    if(snow){shed=1.45+.28*floor(6.*(1.-b))+.48*c;}
+    ${fused ? `// The outside of the mass has less support. Grit drains out
+    // of the lower hemisphere first. A compact core of snow hangs on.
+    if(heavy){shed=max(.21,shed*(1.08-.27*b)+.31*(a-.5));}
+    if(snow){shed=min(3.49,shed+.15*(.5-b));}` : ""}
+    peel=U.travel.w>shed;
+  }` : "let peel=drift && U.travel.w>(.28+3.12*c+.18*a)*select(1.,.78,heavy);"}
   var light=.58;
   if(caught && !peel){
     ${fused ? `// Wild's solid sphere. Keep volume radius, latitude, azimuth and
@@ -12470,7 +12518,8 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP ? "->bool" : ""}{
     let ripple=(axis.x*axis.y+.33*lat)*.071;
     let shell=radius3*pow(max(.0001,b),.333333)*
       (.79+.215*b+b*ripple+.041*(j-.5)+cling*spread*(.16+.27*j));
-    let goal=shell*sqrt(max(0.,1.-lat*lat));
+    let width=sqrt(max(0.,1.-lat*lat));
+    let goal=shell*width;
     let k=1.-exp(-dt*(6.4+6.*U.hold.y));
     let radial=d+clamp((goal-d)*k,-dt*(27.+20.*c),dt*21.);
     let vertical=clamp((lat*shell-offset.y)*k,-dt*23.,dt*23.);
@@ -12479,7 +12528,7 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP ? "->bool" : ""}{
     p.pos+=chord;
     p.vel=chord/dt;
     p.life=select(PACKED,44.,mode==3.);
-    let n=vec3f(axis.x*sqrt(max(0.,1.-lat*lat)),lat,axis.y*sqrt(max(0.,1.-lat*lat)));
+    let n=vec3f(axis.x*width,lat,axis.y*width);
     light=clamp(.31+.21*lat+.29*dot(n,U.sun.xyz)+.13*j+.058*b,.055,.95);` : `
     let lat=2.*a-1.;
     let r=max(.1,ball.w);
@@ -12596,7 +12645,10 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP ? "->bool" : ""}{
     }
     let uv=q/span;
     let air=powerWind(q,textureSampleLevel(tWind,sLin,uv,0.).xy);
-    let g=gravityAt(q,textureSampleLevel(tGrav,sLin,uv,0.));
+    // While any gravity power acts, gravityAt replaces the field entirely.
+    var g:vec4f;
+    if(U.sun.w>.5){g=gravityWant(q);}
+    else{g=textureSampleLevel(tGrav,sLin,uv,0.);}
     let drag=${contact ? "flight.y" : "select(2.2,1.35,heavy)"}*(.64+.81*b);
     let fall=${contact ? "flight.z*(.65+.70*c)" : "select(1.5+2.2*c,5.+4.81*c,heavy)"};
     let flutter=sin(U.a.y*(1.7+1.1*b)+j*22.);
@@ -12639,7 +12691,8 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP ? "->bool" : ""}{
       if(fnl.w>0.){p.vel=mix(p.vel,fnl.xyz,min(1.,dt*3.8*fnl.w));}
     }
     if(U.sun.w>.5){
-      ${columns ? "parcelH=max(0.,p.pos.y-bil(tH,q).x);" : ""}
+      // Only the scalar acceleration is used here. The height-dependent
+      // column wake written by fieldAt is only read in the card solver.
       let fg=fieldAt(q);
       if(abs(fg)>.01){p.vel.y-=fg*fall*dt;}
     }` : ""}
@@ -12743,12 +12796,10 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP ? "->bool" : ""}{
   let cap=${BANK_DRAW_CAP}u;
   let hdr=bank*${BANK_DRAW_STRIDE}u;
   if(lane==0u && total>0u){
-    let cur=atomicLoad(&powderDrawIds[hdr]);
-    if(cur<cap){
-      let prev=atomicAdd(&powderDrawIds[hdr],total);
-      emitBase=prev;
-      if(prev+total>cap){atomicMin(&powderDrawIds[hdr],cap);}
-    }else{emitBase=cap;}
+    // Stable ranks normally guarantee the bound. Also guard the indirect
+    // count and storage offset at the GPU boundary.
+    emitBase=atomicAdd(&powderDrawIds[hdr],total);
+    if(emitBase+total>cap){atomicMin(&powderDrawIds[hdr],cap);}
   }
   workgroupBarrier();
   if(show){
@@ -12960,7 +13011,7 @@ fn grainPosition(p:Particle,step:vec4f,age:f32)->vec3f{
 }`
 );
 function powderDraw(struct, trim = grainWork, flow = grainFlow) {
-  const clipDepth = trim ? "o.clip.w<=.6 || o.clip.w>=220." : "o.clip.w<=.35";
+  const clipDepth = trim ? "o.clip.w<=.6 || o.clip.w>=220." : "o.clip.w<=.55 || o.clip.w>=220.";
   const indirect = BANK_DRAW_CAP > 0;
   return (
     /* wgsl */
@@ -12992,8 +13043,11 @@ ${indirect ? `@vertex fn vs(@builtin(vertex_index) vertex:u32)->GrainVertex{
   let windowFade=select(smoothstep(0.,2350.,edge),1.,keep);
   let age=f32((tick+${BANKS}u-bank)%${BANKS}u)*clamp(F.misc.y,0.,.045);
 ` : `@vertex fn vs(@builtin(vertex_index) i:u32)->GrainVertex{`}
-  let p=parts[i];
   var o:GrainVertex;
+  ${longDrift ? `// The indirect list includes headroom for the next three
+  // frames. Skip currently transparent IDs before fetching their state.
+  if(windowFade<=0.){o.clip=vec4f(2.,2.,2.,1.);return o;}` : ""}
+  let p=parts[i];
   if(p.life<=0.){o.clip=vec4f(2.,2.,2.,1.);return o;}
   ${longDrift ? `${flow ? `var pos=grainPosition(p,F.grainStep[bank],age);
   if(p.life==36.){
@@ -13014,8 +13068,8 @@ ${indirect ? `@vertex fn vs(@builtin(vertex_index) vertex:u32)->GrainVertex{
   var tint=F.pal[11].rgb*vec3f(.94,.77,.61);
   if(mat==2){tint=vec3f(.86,.93,1.);}
   if(mat==3){tint=${sandboxV2 ? "mix(F.leaf.rgb,mix(vec3f(.72,.30,.08),vec3f(.52,.33,.11),variation),F.leaf.a*.65)" : "vec3f(.54,.34,.10)"};}
-  if(mat==4){tint=mix(vec3f(.08,.19,.025),vec3f(.49,.55,.12),variation);}
-  if(mat==5){tint=mix(vec3f(.98,.11,.025),vec3f(1.,.71,.16),variation);}
+  ${longDrift ? "" : `if(mat==4){tint=mix(vec3f(.08,.19,.025),vec3f(.49,.55,.12),variation);}
+  if(mat==5){tint=mix(vec3f(.98,.11,.025),vec3f(1.,.71,.16),variation);}`}
   if(mat==6){tint=${sandboxV2 ? "vec3f(.74,.88,.96)" : "vec3f(.40,.68,.86)"};}
   ${longDrift ? `if(mat==7){tint=${sandboxV2 ? "mix(F.pal[3].rgb,F.pal[4].rgb,variation)" : "mix(vec3f(.18,.09,.045),vec3f(.50,.31,.155),variation)"};}
   if(mat==5){tint=F.flora[min(2,i32(variation*3.))].rgb;}
@@ -13037,9 +13091,13 @@ ${indirect ? `@vertex fn vs(@builtin(vertex_index) vertex:u32)->GrainVertex{
   let light=F.sunColor.rgb*F.sunColor.a*.75+F.skyTop.rgb*.55+F.skyHorizon.rgb*.23;
   let shade=(.28+1.26*fract(p.kind))*(.71+.58*variation);
   ${sandboxV2 ? `let emissive=mat==10;
-  let cs=select(cloudShadowQuick(pos),1.,emissive);
-  let cloudShade=mix(mix(.38,.18,1.-smoothstep(.08,.34,cs)),1.,cs);
-  var rgb=select(tint*light*shade*cloudShade,tint,emissive);
+  var rgb=tint;
+  var cs=1.;
+  if(!emissive){
+    cs=cloudShadowQuick(pos);
+    let cloudShade=mix(mix(.38,.18,1.-smoothstep(.08,.34,cs)),1.,cs);
+    rgb=tint*light*shade*cloudShade;
+  }
   // Subtle sunlit forward scattering on delicate flower pollen & water spray
   let toEye=F.cam.xyz-pos; let de=max(length(toEye),.01); let viewDir=toEye/de;
   if(mat==11 || mat==6){
@@ -13052,12 +13110,18 @@ ${indirect ? `@vertex fn vs(@builtin(vertex_index) vertex:u32)->GrainVertex{
     let bo2=F.bolts2[bi]; if(bo2.w>0.){let d2=dot(pos-bo2.xyz,pos-bo2.xyz); rgb+=tint*vec3f(.8,.9,1.35)*(bo2.w*240./(d2+32.));}
   }
   if(F.fx.w>0.){rgb=timeTint(rgb,pos.xz);}
-  if(de>35.){rgb=select(hazeOver(rgb,pos,viewDir,de),rgb*hazeThrough(airTau(pos.y,de)),emissive);}
+  if(de>35.){
+    if(emissive){rgb*=hazeThrough(airTau(pos.y,de));}
+    else{rgb=hazeOver(rgb,pos,viewDir,de);}
+  }
   if(F.fx.z>0.){
     let fogged=fogBanks(rgb,viewDir,de);
     rgb=select(fogged,rgb*.55+fogged*.45,emissive);
   }
-  let cb=cloudsBetween(pos,de);` : `var rgb=tint*light*shade;
+  ${longDrift ? `// Points are drawn only in the main view. picVP and viewProj
+  // are identical here and we have already clipped the warped position.
+  let cloudUV=clamp((o.clip.xy/o.clip.w*vec2f(.5,-.5)+.5)*F.sky[0].xy,vec2f(0.),F.sky[0].zw);
+  let cb=cloudSheet(cloudUV,de,(pos.y-F.cam.y)/de,false);` : "let cb=cloudsBetween(pos,de);"}` : `var rgb=tint*light*shade;
   ${lantern ? "rgb+=tint*lampFill(pos);" : ""}`}
   ${longDrift ? `// Match integrated opacity as the point sample shrinks.
   let density=select(${wildPhysics && flow ? ".76" : ".535"},.28,p.life==36.);
@@ -18459,7 +18523,7 @@ var ScatterBudget = class {
   update(sim, scene2) {
     const dt = Math.min(0.1, Math.max(0, scene2.playerDt || 0));
     const target = scene2.frameTarget || 1 / 30;
-    const late = dt > target * 1.22 || scene2.workSeconds > target * 0.84;
+    const late = dt > (scene2.lateAt || target * 1.22) || scene2.workSeconds > target * 0.84;
     let seen = 0;
     for (let i = 1; i <= 15; i++) seen += sim.census[i];
     this.lastCount = seen;
@@ -20252,6 +20316,7 @@ var Sim = class _Sim {
     const anyForce = !!(elementMask || ring2 || world2.hole && world2.hole[3] > 0 || world2.splashes?.a?.[2] > 0.05);
     if (sandboxV2) {
       u[po + 3] = anyForce ? 1 : 0;
+      this.powderSource = anyForce || u[SIM_CARRY + 3] > 0 || Math.max(u[SIM_WHIRLS + 3], u[SIM_WHIRLS + 7], u[SIM_WHIRLS + 11], u[SIM_WHIRLS + 15]) > 1;
       u[po + 6] = elementMask;
       u[po + 7] = fog;
       const step2 = 1.05 * Math.min(0.05, Math.max(0, world2.dt));
@@ -20399,7 +20464,8 @@ var Sim = class _Sim {
             this.powderTime = DRIFT_TIME;
             this.clearPowder = false;
             pass.setPipeline(this.powderPipeline);
-            pass.dispatchWorkgroups(Math.ceil(BANK_SIZE / 64));
+            const u2 = this.ubo.data;
+            pass.dispatchWorkgroups(this.powderClock.dispatchGroups(s, this.powderSource, u2[SIM_MORE] > 0, u2[SIM_POWDER + 3]));
           } else {
             const wasActive = this.powderTime > 0;
             this.powderTime = this.carryOn ? DRIFT_TIME : Math.max(0, this.powderTime - world2.dt);
@@ -21819,7 +21885,7 @@ var SkyBudget = class {
     const budget = scene2.frameTarget;
     if (budget > 0 && scene2.workSeconds > 0) {
       this.work += Math.min(1.6, scene2.workSeconds / budget);
-      if (scene2.playerDt > budget * 1.25) this.misses++;
+      if (scene2.playerDt > (scene2.lateAt || budget * 1.25)) this.misses++;
       if (++this.frames === 24) {
         const used = this.work / this.frames;
         if (this.misses >= 3 && used > 0.88) {
@@ -21843,6 +21909,56 @@ function reprojectCloud(r, shiftX, shiftZ, dx, dz, move) {
   const u = Math.max(0, Math.min(1, (move - 0.35) / 6));
   r[22] = 0.06 + 0.075 * u * u * (3 - 2 * u);
 }
+
+// src/gpu/pack-cache.js
+async function inflate(bytes) {
+  const source = new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    }
+  });
+  const body = source.pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(body).arrayBuffer());
+}
+var PackCache = class {
+  constructor(decode2 = (bytes) => bytes) {
+    this.decode = decode2;
+    this.entries = /* @__PURE__ */ new Map();
+    this.pending = /* @__PURE__ */ new Map();
+  }
+  read(url, gunzip = true, reload = false) {
+    const active2 = this.pending.get(url);
+    if (active2) return active2;
+    const entry = reload ? null : this.entries.get(url);
+    const ready = entry?.value ?? entry?.weak?.deref();
+    if (ready) return Promise.resolve(ready);
+    const task = this.load(url, gunzip, reload, entry?.source).finally(() => this.pending.delete(url));
+    this.pending.set(url, task);
+    return task;
+  }
+  async load(url, gunzip, reload, source) {
+    if (!source) {
+      const res = await fetch(url, reload ? { cache: "reload" } : void 0);
+      if (!res.ok) {
+        const error = new Error("HTTP " + (res.status || "error"));
+        error.status = res.status || 0;
+        error.retryAfter = res.headers?.has("retry-after");
+        throw error;
+      }
+      source = new Uint8Array(await res.arrayBuffer());
+    }
+    const zipped = gunzip && source[0] === 31 && source[1] === 139;
+    const value = this.decode(zipped ? await inflate(source) : source);
+    if (value) {
+      this.entries.set(url, zipped && typeof WeakRef === "function" ? { source, weak: new WeakRef(value) } : { value });
+    }
+    return value;
+  }
+  discard(url, bytes) {
+    if (this.entries.get(url)?.value === bytes) this.entries.delete(url);
+  }
+};
 
 // src/gpu/cloudnoise.js
 var SHAPE_GRAD_GAIN = 16;
@@ -22085,79 +22201,76 @@ var DOWN2 = (
 `
 );
 var BLUE64 = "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";
-var _cloudPackPromise = null;
-function preloadCloudPack() {
-  if (!_cloudPackPromise) _cloudPackPromise = loadCloudPack();
-  return _cloudPackPromise;
-}
-async function loadCloudPack() {
+var cloudCache = new PackCache(decodeCloudPack);
+var preferredURL = null;
+async function preloadCloudPack() {
   if (typeof fetch !== "function") return null;
   if (typeof location !== "undefined" && new URLSearchParams(location.search).get("cl_pack") === "0") return null;
+  if (preferredURL) return cloudCache.read(preferredURL);
   for (const url of PACK_URLS) {
     try {
-      const res = await fetch(url);
-      if (!res.ok) continue;
-      let buf = new Uint8Array(await res.arrayBuffer());
-      if (buf.byteLength >= 2 && buf[0] === 31 && buf[1] === 139) {
-        if (typeof DecompressionStream !== "function") return null;
-        const ds = new DecompressionStream("gzip");
-        buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());
+      const pack = await cloudCache.read(url);
+      if (pack) {
+        preferredURL = url;
+        return pack;
       }
-      if (buf.byteLength < 64) continue;
-      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-      const ver = dv.getUint32(4, true);
-      if (dv.getUint32(0, true) !== PACK_MAGIC || ver !== 1 && ver !== 2 && ver !== 3 && ver !== 4) continue;
-      const flags = dv.getUint32(8, true);
-      const shapeN = dv.getUint32(12, true), detailN = dv.getUint32(16, true), weatherN = dv.getUint32(20, true);
-      const lutU = dv.getUint32(24, true), lutV = dv.getUint32(28, true), lutW = dv.getUint32(32, true);
-      const gradGain = ver >= 2 ? dv.getFloat32(40, true) || SHAPE_GRAD_GAIN : 24;
-      const hasV3 = ver >= 3 && !!(flags & 16);
-      const atlasX = hasV3 ? dv.getUint16(52, true) : 1;
-      const atlasY = hasV3 ? dv.getUint16(54, true) : 1;
-      const atlasZ = hasV3 ? dv.getUint16(56, true) : 1;
-      const lutAmbW = hasV3 ? dv.getUint16(58, true) : lutW;
-      const shapeBytes = shapeN * shapeN * shapeN * 4;
-      const detailBytes = detailN * detailN * detailN * 4;
-      const weatherBytes = weatherN * weatherN * 4;
-      const atlasBytes = hasV3 ? atlasX * atlasY * atlasZ * 4 : 0;
-      const lutBytes2 = lutU * lutV * lutW * 8;
-      const lutAmbBytes = hasV3 ? lutU * lutV * lutAmbW * 8 : 0;
-      if (buf.byteLength < 64 + shapeBytes + detailBytes + weatherBytes + atlasBytes + lutBytes2 + lutAmbBytes) continue;
-      let off = 64;
-      const shapeData = buf.subarray(off, off + shapeBytes);
-      off += shapeBytes;
-      const detailData = buf.subarray(off, off + detailBytes);
-      off += detailBytes;
-      const weatherData = buf.subarray(off, off + weatherBytes);
-      off += weatherBytes;
-      const atlasData = hasV3 ? buf.subarray(off, off + atlasBytes) : null;
-      off += atlasBytes;
-      const lutData = buf.subarray(off, off + lutBytes2);
-      off += lutBytes2;
-      const lutAmbData = hasV3 ? buf.subarray(off, off + lutAmbBytes) : null;
-      if (flags & 8) {
-        const undelta = (a) => {
-          for (let i = 4, n = a.length; i < n; i++) a[i] = a[i] + a[i - 4] & 255;
-        };
-        undelta(shapeData);
-        undelta(detailData);
-        undelta(weatherData);
-        if (atlasData) undelta(atlasData);
-      }
-      const lU = hasV3 ? Math.min(lutU, LUT_U) : lutU;
-      const lV = hasV3 ? Math.min(lutV, LUT_V) : lutV;
-      const lW = hasV3 ? Math.min(lutW, LUT_W) : lutW;
-      const lAU = hasV3 ? Math.min(lutU, 32) : lU;
-      const lAV = hasV3 ? Math.min(lutV, 32) : lV;
-      const lAW = hasV3 ? Math.min(lutAmbW, LUT_AMB_W) : lutAmbW;
-      const lutUpload = hasV3 ? resampleHalf3D(lutData, lutU, lutV, lutW, lU, lV, lW) : lutData;
-      const ambUpload = hasV3 ? resampleHalf3D(lutAmbData, lutU, lutV, lutAmbW, lAU, lAV, lAW) : null;
-      return { ver, flags, gradGain, hasV3, shapeN, detailN, weatherN, atlasX, atlasY, atlasZ, lutU, lutV, lutW, lutAmbW, shapeData, detailData, weatherData, atlasData, lutData, lutAmbData, lutUpload, ambUpload };
     } catch (e) {
-      console.warn("cloud pack load skipped:", url, e?.message || e);
+      if (e.status === void 0) console.warn("cloud pack load skipped:", url, e?.message || e);
     }
   }
   return null;
+}
+function decodeCloudPack(buf) {
+  if (buf.byteLength < 64) return null;
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const ver = dv.getUint32(4, true);
+  if (dv.getUint32(0, true) !== PACK_MAGIC || ver !== 1 && ver !== 2 && ver !== 3 && ver !== 4) return null;
+  const flags = dv.getUint32(8, true);
+  const shapeN = dv.getUint32(12, true), detailN = dv.getUint32(16, true), weatherN = dv.getUint32(20, true);
+  const lutU = dv.getUint32(24, true), lutV = dv.getUint32(28, true), lutW = dv.getUint32(32, true);
+  const gradGain = ver >= 2 ? dv.getFloat32(40, true) || SHAPE_GRAD_GAIN : 24;
+  const hasV3 = ver >= 3 && !!(flags & 16);
+  const atlasX = hasV3 ? dv.getUint16(52, true) : 1;
+  const atlasY = hasV3 ? dv.getUint16(54, true) : 1;
+  const atlasZ = hasV3 ? dv.getUint16(56, true) : 1;
+  const lutAmbW = hasV3 ? dv.getUint16(58, true) : lutW;
+  const shapeBytes = shapeN * shapeN * shapeN * 4;
+  const detailBytes = detailN * detailN * detailN * 4;
+  const weatherBytes = weatherN * weatherN * 4;
+  const atlasBytes = hasV3 ? atlasX * atlasY * atlasZ * 4 : 0;
+  const lutBytes2 = lutU * lutV * lutW * 8;
+  const lutAmbBytes = hasV3 ? lutU * lutV * lutAmbW * 8 : 0;
+  if (buf.byteLength < 64 + shapeBytes + detailBytes + weatherBytes + atlasBytes + lutBytes2 + lutAmbBytes) return null;
+  let off = 64;
+  const shapeData = buf.subarray(off, off + shapeBytes);
+  off += shapeBytes;
+  const detailData = buf.subarray(off, off + detailBytes);
+  off += detailBytes;
+  const weatherData = buf.subarray(off, off + weatherBytes);
+  off += weatherBytes;
+  const atlasData = hasV3 ? buf.subarray(off, off + atlasBytes) : null;
+  off += atlasBytes;
+  const lutData = buf.subarray(off, off + lutBytes2);
+  off += lutBytes2;
+  const lutAmbData = hasV3 ? buf.subarray(off, off + lutAmbBytes) : null;
+  if (flags & 8) {
+    const undelta = (a) => {
+      for (let i = 4, n = a.length; i < n; i++) a[i] = a[i] + a[i - 4] & 255;
+    };
+    undelta(shapeData);
+    undelta(detailData);
+    undelta(weatherData);
+    if (atlasData) undelta(atlasData);
+  }
+  const lU = hasV3 ? Math.min(lutU, LUT_U) : lutU;
+  const lV = hasV3 ? Math.min(lutV, LUT_V) : lutV;
+  const lW = hasV3 ? Math.min(lutW, LUT_W) : lutW;
+  const lAU = hasV3 ? Math.min(lutU, 32) : lU;
+  const lAV = hasV3 ? Math.min(lutV, 32) : lV;
+  const lAW = hasV3 ? Math.min(lutAmbW, LUT_AMB_W) : lutAmbW;
+  const lutUpload = hasV3 ? resampleHalf3D(lutData, lutU, lutV, lutW, lU, lV, lW) : lutData;
+  const ambUpload = hasV3 ? resampleHalf3D(lutAmbData, lutU, lutV, lutAmbW, lAU, lAV, lAW) : null;
+  return { ver, flags, gradGain, hasV3, shapeN, detailN, weatherN, atlasX, atlasY, atlasZ, lutU, lutV, lutW, lutAmbW, shapeData, detailData, weatherData, atlasData, lutData, lutAmbData, lutUpload, ambUpload };
 }
 async function makeCloudNoise(device) {
   const use = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST;
@@ -22711,8 +22824,7 @@ var MAGIC_BK = 1262636354;
 var MAGIC_IM = 1296649538;
 var MAGIC_WT = 1415007554;
 var MAGIC_FX = 1481002306;
-var _cache = /* @__PURE__ */ new Map();
-var _inflight = /* @__PURE__ */ new Map();
+var _cache = new PackCache();
 var _canvasPool = /* @__PURE__ */ new Map();
 var _waterCache = /* @__PURE__ */ new WeakMap();
 var _alphaHist = new Uint32Array(256);
@@ -22818,29 +22930,12 @@ function undeltaRGBA(a) {
 }
 async function fetchBin(url, gunzip = true) {
   if (typeof fetch !== "function") return null;
-  if (_cache.has(url)) return _cache.get(url);
-  if (_inflight.has(url)) return _inflight.get(url);
-  const p = (async () => {
-    try {
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      let buf = new Uint8Array(await res.arrayBuffer());
-      if (gunzip && buf.byteLength >= 2 && buf[0] === 31 && buf[1] === 139) {
-        if (typeof DecompressionStream !== "function") return null;
-        const ds = new DecompressionStream("gzip");
-        buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());
-      }
-      _cache.set(url, buf);
-      return buf;
-    } catch (e) {
-      console.warn("aaa pack skipped:", url, e?.message || e);
-      return null;
-    } finally {
-      _inflight.delete(url);
-    }
-  })();
-  _inflight.set(url, p);
-  return p;
+  try {
+    return await _cache.read(url, gunzip);
+  } catch (e) {
+    if (e.status === void 0) console.warn("aaa pack skipped:", url, e?.message || e);
+    return null;
+  }
 }
 function parseWorldPack(buf) {
   if (!buf || buf.byteLength < 64) return null;
@@ -22900,8 +22995,11 @@ async function decodeWebpRGBA(bytes, dstN) {
     entry = { canvas: canvas2, ctx };
     _canvasPool.set(dstN, entry);
   }
-  entry.ctx.drawImage(bmp, 0, 0, dstN, dstN);
-  bmp.close();
+  try {
+    entry.ctx.drawImage(bmp, 0, 0, dstN, dstN);
+  } finally {
+    bmp.close();
+  }
   return entry.ctx.getImageData(0, 0, dstN, dstN).data;
 }
 function buildPbrMipTile(alb0, nrm0, aux0, baseN, outU32, tileBaseU32) {
@@ -23002,20 +23100,9 @@ async function readGround(biome, usePbrTex, maxBindBytes, version = transport ? 
   let first = "";
   for (let attempt = 0; attempt < (retry ? 2 : 1); attempt++) {
     let reason = "network error";
-    let bytes = _cache.get(url);
+    let bytes;
     try {
-      if (!bytes && !attempt && _inflight.has(url)) bytes = await _inflight.get(url);
-      if (!bytes) {
-        const response = await fetch(url, attempt ? { cache: "reload" } : void 0);
-        if (response.ok) bytes = new Uint8Array(await response.arrayBuffer());
-        else {
-          reason = "HTTP " + (response.status || "error");
-          if (response.status !== 408 && !(response.status >= 500) || response.headers?.has("retry-after")) {
-            if (enhanced) return readGround(biome, usePbrTex, maxBindBytes, version - 1);
-            return { status: first ? first + " then " + reason : reason };
-          }
-        }
-      }
+      bytes = await _cache.read(url, false, attempt > 0);
       if (bytes) {
         const header = groundHeader(bytes);
         if (header && (!enhanced || header.layers === 13)) {
@@ -23024,15 +23111,20 @@ async function readGround(biome, usePbrTex, maxBindBytes, version = transport ? 
           if (!usePbrTex && maxSize === 1024 && Math.min(header.layers, 8) * tileBytes > Math.min(maxBindBytes || 134217728, 12e7)) maxSize = 512;
           reason = "image decode failed";
           const data = await decodeGround(bytes, header, biome, maxSize);
-          _cache.set(url, bytes);
           return { ...data, url, status: first ? "recovered after " + first : "ready" };
         }
         reason = "invalid ground file (" + bytes.byteLength + " bytes)";
       }
     } catch (error) {
-      console.warn("Ground pack:", reason, error?.message);
+      if (error.status !== void 0) {
+        reason = error.message;
+        if (error.status !== 408 && error.status < 500 || error.retryAfter) {
+          if (enhanced) return readGround(biome, usePbrTex, maxBindBytes, version - 1);
+          return { status: first ? first + " then " + reason : reason };
+        }
+      } else console.warn("Ground pack:", reason, error?.message);
     }
-    _cache.delete(url);
+    _cache.discard(url, bytes);
     if (enhanced) return readGround(biome, usePbrTex, maxBindBytes, version - 1);
     if (first) return { status: first + " then " + reason };
     first = reason;
@@ -23146,7 +23238,7 @@ function parseWaterPack(buf) {
   const period = dv.getFloat32(36, true) || 8;
   const bytes = frames * w * h * 4;
   if (buf.byteLength < 64 + bytes) return null;
-  const data = new Uint8Array(buf.subarray(64, 64 + bytes));
+  const data = buf.subarray(64, 64 + bytes);
   if (flags & 1) undeltaRGBA(data);
   const parsed = { w, h, frames, period, data };
   _waterCache.set(buf, parsed);
@@ -23791,6 +23883,10 @@ function preloadAAAPacks(biomeId) {
   const prevTrees = () => forestLight ? fetchBin("./assets/aaa/forest_light.bin", false).then((b) => b || fetchBin("./assets/aaa/tree_impostors_v1.bin", false)) : fetchBin("./assets/aaa/tree_impostors_v1.bin", false);
   const prevFronds = () => fetchBin("./assets/aaa/fronds.bin", false);
   if (validBiome) {
+    const query = typeof location !== "undefined" && new URLSearchParams(location.search);
+    if (query && pineTrial(biomeId, query)) {
+      fetchBin(query.get("canopy") === "0" ? "./assets/pine-v1.bin" : "./assets/pine-v2.bin", false);
+    }
     if (rayBake) fetchBin(`./assets/aaa/radiance_${biomeId}.bin.gz?v=4`, true);
     else fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true);
     if (fronts) fetchBin(`./assets/aaa/front_${biomeId}.bin.gz`, true);
@@ -23840,9 +23936,14 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const prevBark = () => fetchBin("./assets/aaa/forest_bark_v1.bin", false);
   const prevTrees = () => forestLight ? fetchFirst("./assets/aaa/forest_light.bin", "./assets/aaa/tree_impostors_v1.bin") : fetchBin("./assets/aaa/tree_impostors_v1.bin", false);
   const prevFronds = () => fetchBin("./assets/aaa/fronds.bin", false);
-  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree, star, fronds, atmWind, skyBytes, sprays] = off ? [null, { status: "disabled by aaa=0" }] : await Promise.all([
+  const gpuMipQueue = canGpuMip(device) ? [] : null;
+  const uploadTiles = (ground2) => {
+    const pb2 = uploadGround(device, ground2, usePbrTex, gpuMipQueue);
+    return { pb: pb2, status: ground2.status, url: ground2.url };
+  };
+  const [world2, tiles, art, leaves, bark, crowns, water, fluid, tree, star, fronds, wind, sky, sprays] = off ? [null, uploadTiles({ status: "disabled by aaa=0" })] : [
     lighting(),
-    readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize),
+    readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize).then(uploadTiles),
     fetchBin("./assets/aaa/worldart_v1.bin", false),
     wood ? light.atlas("leaves", leafSize === 512 ? "forest_foliage_mobile.bin" : "forest_foliage_v4.bin", "BMFG", 3, leafSize, 12, prevLeaves) : prevLeaves(),
     wood ? light.atlas("bark", barkSize === 512 ? "forest_bark_mobile.bin" : "forest_bark_v2.bin", "BMBK", 1, barkSize, 6, prevBark) : prevBark(),
@@ -23855,24 +23956,34 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fronts && validBiome ? fetchBin(`./assets/aaa/front_${biomeId}.bin.gz`) : null,
     afterglow && validBiome ? light.sky(biomeId) : null,
     shoots ? fetchBin("./assets/aaa/shoots_v1.bin", false).then((b) => readAtlas(b, 1347636546, 1, 4)) : null
+  ];
+  const pineReady = tree && Promise.all([tree, leaves, crowns]).then(([p, fg2, im2]) => fg2?.[4] === 3 && im2 ? p : null);
+  const arrays = Promise.all([
+    tiles,
+    Promise.resolve(art).then((buf) => parseWorldArtPack(device, buf, gpuMipQueue)),
+    Promise.resolve(bark).then((buf) => parseBarkPack(device, buf, null, null, gpuMipQueue))
+  ]).then(async (result) => {
+    if (gpuMipQueue?.length) await generateArrayMipsGPU(device, gpuMipQueue);
+    return result;
+  });
+  const [wp, [ground, wa, bkRaw], fg, im, fx2, wt, pine2, atmWind, skyBytes] = await Promise.all([
+    world2,
+    arrays,
+    Promise.all([leaves, pineReady, sprays]).then(([buf, p, s]) => parseFoliagePack(device, buf, p, s)),
+    Promise.all([crowns, pineReady, fronds]).then(([buf, p, f]) => parseImpostorPack(device, buf, p, f)),
+    Promise.all([fluid, star]).then(([buf, s]) => loadFluid(device, buf, !off && tempest, s)),
+    Promise.resolve(water).then(parseWaterPack),
+    pineReady,
+    wind,
+    sky
   ]);
-  const pine2 = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
-  const gpuMipQueue = canGpuMip(device) ? [] : null;
-  const [pb, wa, fg, im, fx2, bkRaw] = await Promise.all([
-    uploadGround(device, ground, usePbrTex, gpuMipQueue),
-    parseWorldArtPack(device, waBuf, gpuMipQueue),
-    parseFoliagePack(device, fgBuf, pine2, sprays),
-    parseImpostorPack(device, imBuf, pine2, fronds),
-    loadFluid(device, fxBuf, !off && tempest, star),
-    parseBarkPack(device, bkBuf, null, null, gpuMipQueue)
-  ]);
+  const pb = ground.pb;
   const bk = bkRaw.hasBark ? bkRaw : { hasBark: false, barkN: 1, barkAlbTex: wa.artAlbTex, barkNrmTex: wa.artNrmTex, own: false };
-  if (gpuMipQueue && gpuMipQueue.length) await generateArrayMipsGPU(device, gpuMipQueue);
-  const wt = parseWaterPack(wtBuf);
   const giBuf = makeBuf(device, "aaa far GI + bent normals", wp ? wp.giInterleaved : new Uint32Array([4278190080, 2164228224]));
   const front2 = atmWind?.length === FRONT_BYTES && wp?.aloft && wp.windRaw.byteLength === SURFACE_OFFSET ? new Front(atmWind) : null;
   const windBuf = makeBuf(device, "aaa 3d cfd wind", front2 ? front2.extend(wp.windRaw) : wp ? new Uint32Array(wp.windRaw.buffer, wp.windRaw.byteOffset, wp.windRaw.byteLength >> 2) : new Uint32Array([8421504]));
   const pbrBuf = makeBuf(device, "aaa ai pbr terrain atlas", pb.data ? pb.data : new Uint32Array([3229646976, 4286611584]));
+  pb.data = null;
   const waterBuf = makeBuf(device, "aaa fft water + caustics", wt ? new Uint32Array(wt.data.buffer, wt.data.byteOffset, wt.data.byteLength >> 2) : new Uint32Array([2147516544]));
   const lN = wp ? wp.lutN : 1;
   const natural = !!(naturalGrade && wp && gradePalette(wp.lutRaw, lN, biomeId));
@@ -53809,7 +53920,8 @@ var editBound = (b, keep, lose, add4) => {
 };
 var MAX_CANVAS_PIXELS = 3e6;
 function pixelRatio(dpr, width, height, mobile) {
-  return Math.min(dpr || 1, mobile ? 1.5 : 4, Math.sqrt(MAX_CANVAS_PIXELS / (width * height)));
+  const budget = performancePixels && mobile ? 75e4 : MAX_CANVAS_PIXELS;
+  return Math.min(dpr || 1, mobile ? 1.5 : 4, Math.sqrt(budget / (width * height)));
 }
 var GLOOM_TOP = [0.36, 0.4, 0.5];
 var GLOOM_MID = [0.4, 0.43, 0.52];
@@ -54728,6 +54840,11 @@ var Engine = class {
   }
   megapixels() {
     return this.renderW * this.renderH / 1e6;
+  }
+  // Check before consuming input. A queued frame contains the old camera
+  // and the previous thumb position. Bound that delay during slow casts.
+  get queueFull() {
+    return this._wave2Active ? this._inFlight >= 1 : performanceMode && this._inFlight >= 2;
   }
   // scene: { camera, player, dt, sky: { sunDir, sunColor, skyTop, skyHorizon, fog } }
   frame(scene2) {
@@ -56552,7 +56669,7 @@ var PROBE2 = 8;
 var CLOUD_GAP = 8;
 function costPacing(bench2, leg) {
   const intervals = [];
-  const lateAt = bench2._target + bench2._refresh * 0.5;
+  const lateAt = lateThreshold(bench2._target, bench2._refresh);
   let elapsed = 0, late = 0;
   for (let i = 1; i < bench2.n; i++) {
     const tag = bench2.costTag[i], ms = bench2.interval[i];
@@ -57268,7 +57385,8 @@ var Benchmark = class {
     const iv = summarize(pick3(this.interval, play2)), js = summarize(pick3(this.js, play2));
     const tot = summarize(pick3(this.total, (i) => play2(i) && this.total[i] > 0));
     const target = info.target, refresh = info.refresh, ref = this.h.ref && this.h.ref() || info.ref, unitRef = info.unitRef;
-    const isLate = (v) => v > target + refresh * 0.5;
+    const lateAt = lateThreshold(target, refresh);
+    const isLate = (v) => v > lateAt;
     const lateIv = pick3(this.interval, play2).filter(isLate).length;
     const lateGpu = pick3(this.total, (i) => play2(i) && this.total[i] > target).length;
     const f1 = (v) => v.toFixed(1), f2 = (v) => v.toFixed(2), pc = (v) => Math.round(100 * v) + "%";
@@ -58677,7 +58795,8 @@ function summarizeLeg(bench2, label, extra = "") {
   function metrics(ids) {
     const iv = summarize(ids.map((i) => bench2.interval[i]));
     const gpu2 = summarize(ids.map((i) => bench2.busy[i]).filter((ms) => ms > 0));
-    const late = ids.filter((i) => bench2.interval[i] > target + refresh * 0.5).length;
+    const lateAt = lateThreshold(target, refresh);
+    const late = ids.filter((i) => bench2.interval[i] > lateAt).length;
     return {
       frames: iv.n,
       seconds: iv.n * iv.mean / 1e3,
@@ -58742,7 +58861,7 @@ function suiteReport(legs, issue = "") {
   if (!first) return [...lines, "=== end ==="].join("\n");
   if (first) lines.push(...first.device);
   lines.push(
-    "First 10 frames per run excluded from cadence. Late = target + half a refresh interval. Hitches >50 ms.",
+    "First 10 frames per run excluded from cadence. Late = beyond the expected display cadence. Hitches >50 ms.",
     "Stage | s | fps | p95 ms | late % | hitches | MP | GPU ms | particles / sand+snow / clouds / picture ms",
     "GPU stages average all timed frames, including skipped steps. A dash means unavailable."
   );
@@ -63552,6 +63671,10 @@ var CityLife = class {
 };
 
 // src/game/folk.js
+var lengths = [];
+function bodyLength(kind) {
+  return lengths[kind] ??= folkBody(kind).length;
+}
 var BM = [0, 0];
 var hyp5 = (a, b) => Math.sqrt(a * a + b * b);
 var hyp32 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
@@ -63807,6 +63930,8 @@ var Folk = class {
     this._res2 = { seen: 0, learned: 0, blamed: 0 };
     this._wordT = 0;
     this._hole = null;
+    this._want = [0, 0];
+    this._sa = [0, 0];
     this._cut = new FolkCut(this);
     this._sw = null;
     this.enabled = !!this.place;
@@ -64882,15 +65007,16 @@ var Folk = class {
     if (g.members.length) this.herds.push(g);
   }
   _herd(g, dt, player2) {
-    const alive = g.members.filter((c) => !c.gone);
-    if (!alive.length) return;
-    let mx = 0, mz = 0;
-    for (const c of alive) {
+    let mx = 0, mz = 0, alive = 0;
+    for (const c of g.members) {
+      if (c.gone) continue;
       mx += c.x;
       mz += c.z;
+      alive++;
     }
-    g.x = mx / alive.length;
-    g.z = mz / alive.length;
+    if (!alive) return;
+    g.x = mx / alive;
+    g.z = mz / alive;
     if (g.kind === BIRD) {
       g.perchT = (g.perchT ?? 15 + rnd2() * 25) - dt;
       if (g.scared > 0) {
@@ -64913,10 +65039,10 @@ var Folk = class {
         }
       }
     }
-    const len2 = folkBody(g.kind).length;
-    g.alive = alive.length;
+    const len2 = bodyLength(g.kind);
+    g.alive = alive;
     g.gap = len2 * 1.4;
-    g.spread = Math.max(5, Math.sqrt(alive.length) * len2 * 1.7);
+    g.spread = Math.max(5, Math.sqrt(alive) * len2 * 1.7);
     g.t -= dt;
     g.alertT = Math.max(0, (g.alertT || 0) - dt);
     if (g.kind !== BIRD && !g.mode) {
@@ -65043,6 +65169,36 @@ var Folk = class {
       choreT: 0,
       greeted: false,
       cowered: false,
+      // Initialize the optional movement and behaviour fields here so villagers,
+      // animals and birds keep the same layout as they move between activities.
+      home: null,
+      mother: null,
+      plan: null,
+      planI: 0,
+      stepT: -1,
+      stuckT: 0,
+      talking: false,
+      ax: void 0,
+      az: void 0,
+      hid: false,
+      startleOf: 0,
+      throwNow: false,
+      dAct: void 0,
+      dAt: void 0,
+      climb: null,
+      climbSp: 0,
+      treeT: 0,
+      pgen: void 0,
+      ps0: NaN,
+      ps1: NaN,
+      orbit: 0,
+      orbitR: 0,
+      soar: void 0,
+      bmode: void 0,
+      peck: 0,
+      hop: 0,
+      glide: 0,
+      flare: 0,
       // awareness, proof and blame: how it perceives the player now (0 not, 1 hears, 2 sees) and how long since it
       // did; how long it has watched them do the impossible; whether it knows what they are, and how long it has
       // been told; how long it still holds the player its foe (an animal); the happening that last hurt it
@@ -65095,6 +65251,16 @@ var Folk = class {
     if (sim.folkGot <= e.since || e.slot === void 0) return -1;
     return e.slot * FOLK_OUT * 4;
   }
+  _clearFreeProbes(p, slots, top) {
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i];
+      if (slot >= top) continue;
+      const k = (slot + 1) * 4;
+      p[k] = 1;
+      p[k + 1] = 1;
+      p[k + 2] = 0;
+    }
+  }
   // asks the simulation about everyone's spot for next time
   _ask(sim) {
     const p = sim.folkPoints;
@@ -65122,24 +65288,9 @@ var Folk = class {
       p[k + 2] = 0.3;
       if (s.slot + 1 > top) top = s.slot + 1;
     }
-    for (const sl of this.freeSlots) if (sl < top) {
-      const k = (sl + 1) * 4;
-      p[k] = 1;
-      p[k + 1] = 1;
-      p[k + 2] = 0;
-    }
-    for (const sl of this.houseSlots) if (sl < top) {
-      const k = (sl + 1) * 4;
-      p[k] = 1;
-      p[k + 1] = 1;
-      p[k + 2] = 0;
-    }
-    for (const sl of this.shotSlots) if (sl < top) {
-      const k = (sl + 1) * 4;
-      p[k] = 1;
-      p[k + 1] = 1;
-      p[k + 2] = 0;
-    }
+    this._clearFreeProbes(p, this.freeSlots, top);
+    this._clearFreeProbes(p, this.houseSlots, top);
+    this._clearFreeProbes(p, this.shotSlots, top);
     sim.folkN = Math.min(top, FOLK_POINTS);
     this._seq = sim.folkSeq;
   }
@@ -65420,7 +65571,7 @@ var Folk = class {
       if (!frozenHard) climbStep(c, dt, this.map.solidAt(c.climb.x, c.climb.z), rnd2);
       else c.climbSp = 0;
     } else {
-      const want = frozenHard ? [0, 0] : this._think(c, dt, player2, ground);
+      const want = frozenHard ? this._velocity(0, 0) : this._think(c, dt, player2, ground);
       const grip = ice > 0.04 ? 1.5 : K.person ? 8 : BEAST[c.kind].accel, slow = 1 / (1 + snow * 1.5 + (depth > 0.3 ? depth * 1.5 : 0));
       if (c.skid && c.state === "down") {
         if (skid(c, dt, ice, snow, depth) < 0.3) c.skid = false;
@@ -65996,6 +66147,18 @@ var Folk = class {
       if (c.gone) this._lose(c);
     }
   }
+  // Read by _creature immediately. Keep these separate from the spacing
+  // vector, which may contribute to the same movement decision.
+  _velocity(x, z) {
+    const v = this._want;
+    v[0] = x;
+    v[1] = z;
+    return v;
+  }
+  _toward(c, x, z, speed) {
+    const dx = x - c.x, dz = z - c.z, d = hyp5(dx, dz);
+    return d < 0.3 ? this._velocity(0, 0) : this._velocity(dx / d * speed, dz / d * speed);
+  }
   // What it wants to do now, as a velocity along the ground (m/s)
   _think(c, dt, player2, ground) {
     const K = c.K;
@@ -66006,15 +66169,11 @@ var Folk = class {
       c.talking = false;
     }
     const run = K.run * (c.heat > 0 ? 1.1 : 1) * (c.hp < 0.3 ? 0.6 : 1), walk = K.walk;
-    const toward = (x, z, v) => {
-      const dx = x - c.x, dz = z - c.z, d = hyp5(dx, dz);
-      return d < 0.3 ? [0, 0] : [dx / d * v, dz / d * v];
-    };
     if (c.state === "down" || c.state === "frozen") return this._still(c, dt);
     if (c.rise > 0) {
       c.rise = Math.max(0, c.rise - dt / 1.6);
       c.action = 0;
-      return [0, 0];
+      return this._velocity(0, 0);
     }
     if (c.heat > 0.3 && !K.bird) {
       c.action = K.person ? 1 : 0;
@@ -66024,9 +66183,9 @@ var Folk = class {
         c.gx = c.x + (rnd2() - 0.5) * 30;
         c.gz = c.z + (rnd2() - 0.5) * 30;
       }
-      return toward(c.gx, c.gz, run);
+      return this._toward(c, c.gx, c.gz, run);
     }
-    if (!K.person && (c.state === "calm" || c.state === "flee")) return this._beast(c, dt, player2, run, walk, toward);
+    if (!K.person && (c.state === "calm" || c.state === "flee")) return this._beast(c, dt, player2, run, walk);
     switch (c.state) {
       case "flee": {
         c.action = K.person ? c.markT > 0 ? 1 : 0 : 0;
@@ -66037,7 +66196,7 @@ var Folk = class {
           c.action = 0;
           c.cowered = false;
           c.chore = 0;
-          return [0, 0];
+          return this._velocity(0, 0);
         }
         const onMe = c.village && (c.village.shelter || hyp5(c.x - c.threatX, c.z - c.threatZ) < 2);
         if (K.person && c.village && !c.hid) {
@@ -66056,9 +66215,9 @@ var Folk = class {
               c.inside = best;
               c.t = 14 + rnd2() * 14;
               c.vx = c.vz = 0;
-              return [0, 0];
+              return this._velocity(0, 0);
             }
-            return toward(best.x, best.z, run);
+            return this._toward(c, best.x, best.z, run);
           }
           c.hid = true;
           if (onMe && !c.cowered) {
@@ -66073,7 +66232,7 @@ var Folk = class {
         if (c.choreT > 0 && c.cowered) {
           c.choreT -= dt;
           c.action = c.choreT > 0 ? 3 : 1;
-          if (c.choreT > 0) return [0, 0];
+          if (c.choreT > 0) return this._velocity(0, 0);
         }
         let ax = c.x - c.threatX, az = c.z - c.threatZ, al = hyp5(ax, az) || 1;
         ax /= al;
@@ -66084,7 +66243,7 @@ var Folk = class {
           const a = (k % 2 ? 1 : -1) * (k + 1) * 0.5, ca = Math.cos(a), sa = Math.sin(a);
           [ax, az] = [ax * ca - az * sa, ax * sa + az * ca];
         }
-        return [ax * run, az * run];
+        return this._velocity(ax * run, az * run);
       }
       case "confused": {
         c.action = K.person ? 4 : 4;
@@ -66095,13 +66254,13 @@ var Folk = class {
           c.action = 0;
           c.look = 0;
           c.t = 1 + rnd2() * 3;
-          return [0, 0];
+          return this._velocity(0, 0);
         }
         if (Math.sin(c.t * 1.3 + c.seed * 10) > 0.6) {
           const a = c.yaw + Math.sin(c.t * 0.7) * 2;
-          return [Math.sin(a) * walk * 0.5, -Math.cos(a) * walk * 0.5];
+          return this._velocity(Math.sin(a) * walk * 0.5, -Math.cos(a) * walk * 0.5);
         }
-        return [0, 0];
+        return this._velocity(0, 0);
       }
       case "hostile":
         return this._fight(c, dt, player2, ground);
@@ -66120,11 +66279,11 @@ var Folk = class {
             else if (pd2 > 64) c.wary = false;
             if (c.wary) {
               const pd = Math.sqrt(pd2) || 1;
-              return [-pdx / pd * walk, -pdz / pd * walk];
+              return this._velocity(-pdx / pd * walk, -pdz / pd * walk);
             }
           }
           c.yaw = lerpA(c.yaw, yawTo4(pdx, pdz), Math.min(1, dt * 3));
-          return [0, 0];
+          return this._velocity(0, 0);
         }
         c.yaw = lerpA(c.yaw, yawTo4(pdx, pdz), Math.min(1, dt * 3));
         if (!c.greeted) {
@@ -66139,16 +66298,16 @@ var Folk = class {
           c.action = 0;
           if (c.chore === WAVE || c.chore === HOE || c.chore === CHOP || c.chore === GATHER || c.chore === HOP) c.chore = 0;
         }
-        return [0, 0];
+        return this._velocity(0, 0);
       }
       if (pd2 > 900) c.greeted = false;
     }
     if (c.village && c.village.fear > 0 && K.person) {
       const v = c.village;
       this._alarm(c, v.shelter ? c.x : v.fx || c.threatX, v.shelter ? c.z : v.fz || c.threatZ, 0.5);
-      return [0, 0];
+      return this._velocity(0, 0);
     }
-    if (!c.walk && c.village && !c.stock && K.person && c.village.on) return this._day(c, dt, walk, run, toward);
+    if (!c.walk && c.village && !c.stock && K.person && c.village.on) return this._day(c, dt, walk, run);
     if (c.walk) {
       if (c.walk.pause > 0) c.walk.pause -= dt;
       else if (c.t <= 0 || hyp5(c.gx - c.x, c.gz - c.z) < 2) this.city.goal(c);
@@ -66183,13 +66342,13 @@ var Folk = class {
     const dd = hyp5(c.gx - c.x, c.gz - c.z);
     if (dd < 1) {
       if (!K.person && c.action === 0 && rnd2() < dt * 0.3) c.action = 1;
-      return [0, 0];
+      return this._velocity(0, 0);
     }
-    return toward(c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
+    return this._toward(c, c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
   }
   // ---- an animal's own ways, calm or fleeing: it grazes, lies down to rest, stops and stares at someone coming,
   // starts when frightened, keeps its place in its herd as the herd moves on, and bolts with it
-  _beast(c, dt, player2, run, walk, toward) {
+  _beast(c, dt, player2, run, walk) {
     const K = c.K, B2 = BEAST[c.kind], g = c.herd && c.herd.alive > 1 ? c.herd : null;
     if (K.climber) {
       const w = this._monkey(c, dt, run, walk);
@@ -66203,7 +66362,7 @@ var Folk = class {
         if (c.startle <= 0) {
           c.action = 0;
           c.actionT = 0;
-        } else if (B2.startle === "rear") return [0, 0];
+        } else if (B2.startle === "rear") return this._velocity(0, 0);
       } else {
         c.action = 0;
         c.actionT = (c.actionT + dt * 3) % 1;
@@ -66215,7 +66374,7 @@ var Folk = class {
         c.alert = 1.5 + rnd2() * 2;
         c.ax = c.threatX;
         c.az = c.threatZ;
-        return [0, 0];
+        return this._velocity(0, 0);
       }
       {
         const w = this._young(c, run, true);
@@ -66245,7 +66404,7 @@ var Folk = class {
         [ax, az] = [ax * ca - az * sa, ax * sa + az * ca];
       }
       const [px2, pz2] = this._apart(c);
-      return [ax * sp + px2, az * sp + pz2];
+      return this._velocity(ax * sp + px2, az * sp + pz2);
     }
     {
       const w = this._young(c, run, false);
@@ -66275,7 +66434,7 @@ var Folk = class {
         c.actionT = 0;
         c.t = Math.min(c.t, 1);
       }
-      return [0, 0];
+      return this._velocity(0, 0);
     }
     if (g && g.mode === "travel") {
       if (c.action === 1 || c.action === 5) {
@@ -66290,13 +66449,13 @@ var Folk = class {
         vz *= most / v2;
       }
       const [px2, pz2] = this._apart(c);
-      return [vx + px2, vz + pz2];
+      return this._velocity(vx + px2, vz + pz2);
     }
     if (c.action === 1 || c.action === 5) {
       c.actionT += dt / c.actDur;
       if (c.actionT < 1) {
         const [px2, pz2] = c.herd ? this._apart(c) : this._stockApart(c);
-        return [px2 * 0.3, pz2 * 0.3];
+        return this._velocity(px2 * 0.3, pz2 * 0.3);
       }
       c.action = 0;
       c.actionT = 0;
@@ -66333,9 +66492,9 @@ var Folk = class {
       }
     }
     const dd = hyp5(c.gx - c.x, c.gz - c.z), [px, pz] = c.herd ? this._apart(c) : this._stockApart(c);
-    if (dd < 1) return [px * 0.3, pz * 0.3];
-    const v = toward(c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
-    return [v[0] + px, v[1] + pz];
+    if (dd < 1) return this._velocity(px * 0.3, pz * 0.3);
+    const v = this._toward(c, c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
+    return this._velocity(v[0] + px, v[1] + pz);
   }
   // A young animal (c.mother): at its mother's side, a little behind her shoulder. Fleeing, it runs with her; calm,
   // it comes back when it has strayed more than 3.5 m. The way it wants to go, or null.
@@ -66347,9 +66506,9 @@ var Folk = class {
     if (!fleeing && hyp5(mo.x - c.x, mo.z - c.z) < 3.5) return null;
     c.action = 0;
     c.alert = 0;
-    if (d < 0.3) return [mo.vx || 0, mo.vz || 0];
+    if (d < 0.3) return this._velocity(mo.vx || 0, mo.vz || 0);
     const sp = Math.min(run * 1.1, hyp5(mo.vx || 0, mo.vz || 0) + d * 0.9 + 0.4);
-    return [(tx - c.x) / d * sp, (tz - c.z) / d * sp];
+    return this._velocity((tx - c.x) / d * sp, (tz - c.z) / d * sp);
   }
   // A monkey (monkeys.js): on its way to a tree it goes on to it; frightened, it makes for a tree near if there is
   // one (once it has reared up to look); calm, now and then it goes up one. The way it wants to go, or null for an
@@ -66408,11 +66567,16 @@ var Folk = class {
   }
   // a step aside from those of its herd that stand too close
   _apart(c) {
+    const out = this._sa;
     const g = c.herd;
-    if (!g || !g.gap) return [0, 0];
+    if (!g || !g.gap) {
+      out[0] = out[1] = 0;
+      return out;
+    }
     const R2 = g.gap;
     let sx = 0, sz = 0;
-    for (const o of g.members) {
+    for (let i = 0; i < g.members.length; i++) {
+      const o = g.members[i];
       if (o === c || o.gone) continue;
       const dx = c.x - o.x, dz = c.z - o.z, d2 = dx * dx + dz * dz;
       if (d2 < R2 * R2 && d2 > 1e-6) {
@@ -66421,17 +66585,21 @@ var Folk = class {
         sz += dz / d * k;
       }
     }
-    return [sx * 1.5, sz * 1.5];
+    out[0] = sx * 1.5;
+    out[1] = sz * 1.5;
+    return out;
   }
   // a step aside from the other livestock of its village that stand too close (3-7 of them; [0, 0] for any other
   // creature without a herd). Returns a shared pair, read at once.
   _stockApart(c) {
-    const out = this._sa || (this._sa = [0, 0]);
+    const out = this._sa;
     out[0] = 0;
     out[1] = 0;
     if (!c.stock || !c.village) return out;
-    const R2 = folkBody(c.kind).length * 1.4;
-    for (const o of c.village.people) {
+    const R2 = bodyLength(c.kind) * 1.4;
+    const people = c.village.people;
+    for (let i = 0; i < people.length; i++) {
+      const o = people[i];
       if (o === c || o.gone || !o.stock) continue;
       const dx = c.x - o.x, dz = c.z - o.z, d2 = dx * dx + dz * dz;
       if (d2 < R2 * R2 && d2 > 1e-6) {
@@ -66444,13 +66612,18 @@ var Folk = class {
   }
   // ---- a villager's day (game/errands.js): to each step's place, carrying what it carries on the way, and there at
   // the step's work for its time, facing what it works at; a step it cannot reach in good time is given up
-  _day(c, dt, walk, run, toward) {
+  _advanceErrand(c) {
+    c.planI++;
+    c.stepT = -1;
+    c.stuckT = 0;
+  }
+  _day(c, dt, walk, run) {
     if (c.plan && c.planI >= c.plan.steps.length) {
       c.plan = null;
       c.talking = false;
       c.t = 1 + rnd2() * 4;
     }
-    if (!c.plan && c.t > 0) return [0, 0];
+    if (!c.plan && c.t > 0) return this._velocity(0, 0);
     if (!c.plan) {
       c.plan = planErrand(c, this._dayOf(c), rnd2);
       c.planI = 0;
@@ -66459,26 +66632,21 @@ var Folk = class {
     }
     const s = c.plan.steps[c.planI];
     c.talking = !!s.talk;
-    const next = () => {
-      c.planI++;
-      c.stepT = -1;
-      c.stuckT = 0;
-    };
     if (s.follow) {
       const m = s.follow;
       if (m.gone || m.state !== "calm" || !this.creatures.includes(m)) {
-        next();
-        return [0, 0];
+        this._advanceErrand(c);
+        return this._velocity(0, 0);
       }
       if (c.stepT < 0) c.stepT = s.dur;
       c.stepT -= dt;
-      if (c.stepT <= 0) next();
+      if (c.stepT <= 0) this._advanceErrand(c);
       const x = m.x + s.ox, z = m.z + s.oz, d2 = hyp5(x - c.x, z - c.z);
       c.chore = 0;
       c.action = 0;
-      if (d2 > 1.2) return toward(x, z, d2 > 6 ? run * 0.55 : walk);
+      if (d2 > 1.2) return this._toward(c, x, z, d2 > 6 ? run * 0.55 : walk);
       c.yaw = lerpA(c.yaw, yawTo4(m.x - c.x, m.z - c.z), Math.min(1, dt * 3));
-      return [0, 0];
+      return this._velocity(0, 0);
     }
     const d = hyp5(s.x - c.x, s.z - c.z);
     if (c.stepT < 0) {
@@ -66489,10 +66657,10 @@ var Folk = class {
         c.gz = s.z;
         c.stuckT += dt;
         if (c.stuckT > 20 + d / Math.max(walk, 0.5)) {
-          next();
-          return [0, 0];
+          this._advanceErrand(c);
+          return this._velocity(0, 0);
         }
-        return toward(s.x, s.z, s.run ? run * 0.6 : walk * (d > 25 ? 1.4 : 1));
+        return this._toward(c, s.x, s.z, s.run ? run * 0.6 : walk * (d > 25 ? 1.4 : 1));
       }
       c.stepT = s.dur;
       c.stuckT = 0;
@@ -66502,8 +66670,8 @@ var Folk = class {
     c.chore = work || 0;
     c.action = work ? 6 : 0;
     if (s.fx !== void 0) c.yaw = lerpA(c.yaw, yawTo4(s.fx - c.x, s.fz - c.z), Math.min(1, dt * 3));
-    if (c.stepT <= 0) next();
-    return [0, 0];
+    if (c.stepT <= 0) this._advanceErrand(c);
+    return this._velocity(0, 0);
   }
   // what a villager knows of its village, for planning an errand (game/errands.js planErrand)
   _dayOf(c) {
@@ -66780,22 +66948,29 @@ var Folk = class {
   }
   // keeps creatures out of the houses (unless hiding in one) and inside the window
   _keepOut(c) {
-    for (const h of this.houses) {
-      const dx = c.x - h.x, dz = c.z - h.z, R2 = h.reach;
-      if (dx > R2 || dx < -R2 || dz > R2 || dz < -R2 || h.damage > 0.7) continue;
+    const houses = this.houses;
+    let x = c.x, z = c.z;
+    for (let i = 0; i < houses.length; i++) {
+      const h = houses[i];
+      const dx = x - h.x, R2 = h.reach;
+      if (dx > R2 || dx < -R2) continue;
+      const dz = z - h.z;
+      if (dz > R2 || dz < -R2 || h.damage > 0.7) continue;
       if (h.long) {
-        if (boxOut(h, c.x, c.z, 0.4)) {
-          c.x += BOX[0];
-          c.z += BOX[1];
+        if (boxOut(h, x, z, 0.4)) {
+          x += BOX[0];
+          z += BOX[1];
         }
         continue;
       }
       const d = hyp5(dx, dz), r = h.rad + 0.4;
       if (d < r && d > 0.01) {
-        c.x = h.x + dx / d * r;
-        c.z = h.z + dz / d * r;
+        x = h.x + dx / d * r;
+        z = h.z + dz / d * r;
       }
     }
+    c.x = x;
+    c.z = z;
     const m = 30, s = this.map.size;
     if (c.x < m || c.z < m || c.x > s - m || c.z > s - m) {
       if (!c.village) c.gone = true;
@@ -67318,6 +67493,15 @@ function traceMark(name) {
 var movement = params.get("physics") !== "0";
 var canvas = document.getElementById("view");
 var shell = new Shell();
+if (performanceMode) {
+  document.getElementById("start").classList.add("performance");
+  document.getElementById("profile").textContent = "Max performance \xB7 30 FPS target";
+  const check = document.getElementById("phoneCheck");
+  const url = new URL(check.href);
+  url.searchParams.set("performance", "1");
+  if (params.has("million")) url.searchParams.set("million", params.get("million"));
+  check.href = url.href;
+}
 var touch = new TouchControls(document.getElementById("touch"));
 var pacer = new Pacer();
 var events = new EventLog();
@@ -67703,7 +67887,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.ZVY7WQTK.js"),
+    import("./fallback.HQJHDEET.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -67730,6 +67914,23 @@ async function explore(placeId) {
     if (!paused && !document.hidden) compatibility.draw(t, ms);
   });
 }
+function releasePlace() {
+  playing = false;
+  pacer.stop();
+  governor?.saveLevels();
+  stream?.destroy();
+  stream = null;
+  around.collision?.destroy();
+  around.collision = camera.collision = null;
+  engine?.destroy();
+  engine = null;
+  map = null;
+  folk = null;
+  governor = null;
+  powers.setMap(null);
+  impacts = powers.massFlight = powers.groundImpact = powers.strata = null;
+  if (magic) magic.groundImpact = magic.bore = magic.strata = null;
+}
 async function play(placeId) {
   try {
     arcanaUI?.enter(null);
@@ -67740,22 +67941,7 @@ async function play(placeId) {
     shell.loading("Loading", 0.02, "Starting the graphics");
     if (!phoneSuite || !phoneSuite.index) await shell.enterPlay();
     if (glMode) return await explore(placeId);
-    playing = false;
-    if (governor) governor.saveLevels();
-    if (stream) {
-      stream.destroy();
-      stream = null;
-    }
-    around.collision?.destroy();
-    around.collision = camera.collision = null;
-    if (engine) engine.destroy();
-    engine = null;
-    map = null;
-    folk = null;
-    governor = null;
-    powers.setMap(null);
-    impacts = powers.massFlight = powers.groundImpact = powers.strata = null;
-    if (magic) magic.groundImpact = magic.bore = magic.strata = null;
+    releasePlace();
     preloadCloudPack();
     preloadAAAPacks(placeId);
     if (homes) preloadVillage(sameHomes);
@@ -67856,6 +68042,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     const aTag = engine.aaa?.hasWater && engine.aaa?.hasFluidFx ? "phys+forest" : engine.aaa?.hasWater ? "water+forest" : engine.aaa?.hasImpostors && engine.aaa?.folVer >= 3 ? "forest-v3" : engine.aaa?.folVer >= 3 ? "fol-v3" : engine.aaa?.hasFoliage ? "forest-eco" : engine.aaa?.pbrVer >= 3 ? "gnd-v3" : engine.aaa?.hasArt ? "aaa-fnd" : engine.aaa?.hasPbr ? "ai-pbr" : engine.aaaPacksLoaded ? "part2" : "";
     const packTag = cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : "";
     shell.setVersionTag([
+      performanceMode && "Max performance \xB7 30 FPS target",
       packTag,
       !engine.aaa?.hasPbr && "basic ground",
       engine.aaa?.pine && (engine.aaa.pine.canopy ? "snow canopy" : "pine trial"),
@@ -68362,8 +68549,8 @@ function closeGrain() {
   }
 }
 function frame(t, interval) {
-  if (!playing || paused || phoneSuite && document.hidden) return;
-  if (gpu.readback && gpu.readback.busy) return;
+  if (!playing || paused || document.hidden) return;
+  if (gpu.readback?.busy || engine.queueFull) return false;
   const t0 = clock(), real0 = performance.now();
   const dt = Math.min(0.1, Math.max(1e-3, interval / 1e3));
   stat.frames++;
@@ -68534,6 +68721,7 @@ function frame(t, interval) {
   scene.playerDt = dt;
   scene.workSeconds = (swarm && stat.busy.count ? stat.busy.last() : stat.lastTotal) * 1e-3;
   scene.frameTarget = pacer.target * 1e-3;
+  scene.lateAt = lateThreshold(pacer.target, pacer.refresh) * 1e-3;
   cloudPush.update(dt, powers, world, engine, camera, MIST, player);
   world.skyMist = !!powers._sky && powers.active === 6;
   if (!spell && airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
@@ -68821,7 +69009,7 @@ function frame(t, interval) {
   if (traceFrames) traceMark("Biomesss submitted");
   stat.interval.push(interval);
   stat.js.push(js);
-  if (interval > pacer.target + pacer.refresh * 0.5 && stat.frames > 10) stat.late++;
+  if (interval > lateThreshold(pacer.target, pacer.refresh) && stat.frames > 10) stat.late++;
   const tGov = performance.now();
   governor.update(interval, js, Math.max(stat.lastTotal, js), pacer.refresh);
   pageW[7] = performance.now() - tGov;
@@ -68985,7 +69173,7 @@ async function runBenchmark(kind, suite = null) {
     governor,
     ref: () => governor.ref ?? calibration.ref,
     freezeQuality,
-    pictureInfo: () => `scene ${engine.renderW}x${engine.renderH}, canvas ${canvas.width}x${canvas.height}, CSS ${canvas.clientWidth}x${canvas.clientHeight}, ${engine.renderW === canvas.width && engine.renderH === canvas.height ? "1 to 1" : "scaled"}, cloud rays ${engine.marchW}x${engine.marchH}, pace=${+phonePace} fastland=${+mobileLand}` + (testLight && powers.light.power > 0 ? `, Light ${Math.round(100 * powers.light.charge)}%, ${Math.hypot(powers.light.x - player.x, powers.light.z - player.z).toFixed(1)} m away, castshadow=${+(castShadow && !!engine.traveller)} spread=${+wideLight}` : ""),
+    pictureInfo: () => `scene ${engine.renderW}x${engine.renderH}, canvas ${canvas.width}x${canvas.height}, CSS ${canvas.clientWidth}x${canvas.clientHeight}, ${engine.renderW === canvas.width && engine.renderH === canvas.height ? "1 to 1" : "scaled"}, cloud rays ${engine.marchW}x${engine.marchH}, pace=${+phonePace} fastland=${+mobileLand} performance=${+performanceMode}` + (testLight && powers.light.power > 0 ? `, Light ${Math.round(100 * powers.light.charge)}%, ${Math.hypot(powers.light.x - player.x, powers.light.z - player.z).toFixed(1)} m away, castshadow=${+(castShadow && !!engine.traveller)} spread=${+wideLight}` : ""),
     pictureSlot: engine.timer ? engine._tMain : -1,
     // the Costs run: a part's switch, whether a flight has got to where it holds, the steps of sharpness
     setCostPart: (name, on) => {
@@ -69235,13 +69423,9 @@ shell.onMenu = (act2) => {
   } else if (act2 === "quit") {
     arcanaUI?.enter(null);
     magic?.reset();
-    playing = false;
-    pacer.stop();
     sound.pause(true);
-    if (stream) {
-      stream.destroy();
-      stream = null;
-    }
+    bench = pilot2 = null;
+    releasePlace();
     shell.leavePlay();
     shell.showStart(AVAILABLE);
   }
