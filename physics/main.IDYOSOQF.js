@@ -124,6 +124,7 @@ import {
   clamp,
   clarity,
   classicClouds,
+  clearLight,
   closeFlight,
   cloudHistoryWeight,
   columnAir,
@@ -250,7 +251,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.XGKKV47E.js";
+} from "./chunk.IKQZIGNJ.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -6829,7 +6830,9 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
     levels: Math.min(limit2, resSteps.length),
     level: Math.min(limit2 - 1, start),
     // Leave room for a cast even after a long spell of standing still.
-    min: adaptive ? 4 : 0,
+    // A sustained quiet view can earn one more step of grass and cloth
+    // detail. Keep the same starting scale, overload response and floor.
+    min: adaptive ? clearLight ? 3 : 4 : 0,
     loss: adaptive ? [2, 3, 4, 6, 2, 2.5] : cappedDisplay ? [2, 3, 4, 6, 8, 11] : [1, 1.5, 2.5, 4, 6, 9],
     gain: 0.5,
     pixels,
@@ -7006,6 +7009,12 @@ function tuftView(device) {
 
 // src/game/daylight.js
 var keys = ["sunColor", "skyTop", "skyMid", "skyHorizon", "fog"];
+var daylightProfiles = {
+  prairie: [[1, 0.903, 0.723, 3.05], [0.42, 0.65, 0.88, 112e-6]],
+  jungle: [[1, 0.88, 0.65, 3.03], [0.32, 0.64, 0.68, 215e-6]],
+  snow: [[1, 0.905, 0.78, 2.43], [0.49, 0.69, 0.94, 16e-5]],
+  desert: [[1, 0.81, 0.56, 2.72], [0.86, 0.57, 0.365, 124e-6]]
+};
 var low = 0.075;
 var tint = [[1, 1, 1, 0.78], [0.21, 0.33, 0.54], [0.45, 0.44, 0.56], [0.92, 0.59, 0.48], [0.45, 0.44, 0.56]];
 var evening = [[0.94, 0.71, 0.51, 1], [0.062, 0.12, 0.265], [0.18, 0.22, 0.335], [0.6, 0.36, 0.26], [0.2, 0.23, 0.31]];
@@ -7028,6 +7037,7 @@ var Daylight = class {
     this.high = Math.asin(Math.min(1, sky.sunDir[1]));
     this.azimuth = Math.atan2(sky.sunDir[0], -sky.sunDir[2]);
     this.original = keys.map((key2) => sky[key2].slice());
+    this.dayProfile = clearLight && daylightProfiles[biome];
     sky.skyMid = sky.skyMid.slice();
     setSun2(low);
     const bd = BIOME_DUSK[biome], bm = BIOME_MOON[biome];
@@ -7065,6 +7075,12 @@ var Daylight = class {
     for (let i = 0; i < keys.length; i++) {
       const dst = s[keys[i]], a = dark ? this.dusk[i] : this.original[i], b = dark ? this.moon[i] : this.dusk[i];
       for (let j = 0; j < a.length; j++) dst[j] = a[j] + k * ((b[j] ?? a[j]) - a[j]);
+    }
+    if (this.dayProfile && !dark) {
+      for (let j = 0; j < 4; j++) {
+        s.sunColor[j] += (this.dayProfile[0][j] - this.original[0][j]) * (1 - k);
+        s.fog[j] += (this.dayProfile[1][j] - this.original[4][j]) * (1 - k);
+      }
     }
     const light = this.indirect;
     if (light && s.twilight > 0.28) {
@@ -8279,8 +8295,9 @@ function seedHash(i, j, n, k) {
 }
 var CloudSeeds = class {
   // place: the place's cloud figures (main.js CLOUDS): cover, coverK, type, thick, base
-  constructor(place = {}) {
+  constructor(place = {}, sky = null) {
     this.place = place;
+    this.sky = clearLight ? sky : null;
     this.data = new Float32Array((SEED_COUNT + FREE_MAX) * SEED_FLOATS);
     this.nFree = 0;
     this.freed = new Int16Array(SEED_COUNT);
@@ -8488,6 +8505,15 @@ var CloudSeeds = class {
     let s = on * ss(0, 0.3, life);
     r *= 0.6 + 0.4 * life;
     h *= 0.65 + 0.35 * life;
+    if (this.sky) {
+      const daylight = 1 - ss(0, 0.62, this.sky.twilight || 0);
+      const fair = daylight * (1 - ss(0.04, 0.48, Math.max(storm, wet, g, env.squall)));
+      const threshold = 0.25 + 0.21 * mass + 0.24 * (cov - 0.75);
+      const keep = ss(rank - 0.075, rank + 0.075, threshold);
+      s *= 1 - fair * (1 - keep);
+      r *= 1 - fair * (0.19 - 0.11 * mass);
+      h *= 1 - fair * (0.5 - 0.26 * tall);
+    }
     s = (s + g * (1 - s)) * (1 - b);
     if (g > 0) {
       h = Math.max(h, 260 + 420 * g);
@@ -11238,6 +11264,10 @@ struct Frame {
   ${castShadow ? "caster : array<vec4f,9>," : ""}
 }
 @group(0) @binding(0) var<uniform> F : Frame;
+${clearLight ? `// Fade to the existing storm and dusk palettes before nightfall.
+fn clearDay()->f32{
+  return (1.-smoothstep(0.,.62,F.sunDir.w))*(1.-smoothstep(.0,.68,F.skyTop.w));
+}` : ""}
 fn anyLight()->bool{
   return F.lamp.w>0.${sandboxV2 ? " || F.dynPos[0].w>0." : ""};
 }
@@ -11470,7 +11500,7 @@ fn picDitherHdr(px : vec2f) -> vec3f { return 1.0 + picDither(px) * vec3f(1.0 / 
 var SKY = (
   /* wgsl */
   `
-fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflections and for air in front of things)
+fn ${clearLight ? "skyGradient(dir : vec3f, openSky : bool)" : "skyBase(dir : vec3f)"} -> vec3f {
   // the higher the eye, the further below level the land fades into the haze: the horizon's band sinks with it
   // (so that from high up the sky's haze meets the land's where the land is lost, not a grey strip above it)
   let dip = clamp((F.cam.y - F.air.z) / 24000.0, 0.0, 0.06);
@@ -11490,6 +11520,13 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   // the haze low down glows warm toward the sun (it throws the light on forward) and stays cooler and bluer away
   // from it, at any height of the sun
   let band = e7;
+  ${clearLight ? `// A luminous blue horizon grades into deeper blue overhead.
+  // Keep the air on the ground and the forward solar glow separate.
+  if(openSky){
+    let daylight=clearDay()*smoothstep(-.05,.045,up);
+    let clear=mix(vec3f(.43,.90,1.50),vec3f(.046,.305,.98),1.-e5);
+    c=mix(c,clear,daylight*(.89-.18*band*toward*toward));
+  }` : ""}
   c *= mix(vec3f(1.0), mix(vec3f(0.86, 0.93, 1.05), vec3f(1.10, 1.02, 0.90), toward * toward), band * 0.8);
   // the sun low: the horizon toward it glows, the far side darkens and cools (the earth's shadow and the band above it)
   let low = 1.0 - smoothstep(0.0, 0.32, F.sunDir.y);
@@ -11507,6 +11544,7 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   c += source * ((s2 * s) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + (s8 * s4) * (0.16 + 0.10 * low) + (s64 * s4 * s2) * 0.5);
   return c;
 }
+${clearLight ? "fn skyBase(dir : vec3f) -> vec3f { return skyGradient(dir,true); }" : ""}
 fn skyColor(dir : vec3f) -> vec3f {
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
   // the disc, darker toward its rim, and a tight halo round it
@@ -11580,7 +11618,7 @@ fn airAmt(y : f32, dist : f32) -> f32 {
 fn airColor(view : vec3f) -> vec3f {
   let sand = mix(F.pal[11].rgb, vec3f(dot(F.pal[11].rgb, vec3f(0.30, 0.59, 0.11))), 0.6 * F.skyTop.w);
   let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 * (1.0 - 0.7 * F.skyTop.w) + F.skyHorizon.rgb * 0.5) * sand;
-  return mix(skyBase(-view), dust, F.air.x);
+  return mix(${clearLight ? "skyGradient(-view,false)" : "skyBase(-view)"}, dust, F.air.x);
 }
 // The colour of a given amount (a) of it: a thin veil is the blue of the sky scattered toward the eye, given the hue
 // of the place's own haze (the far ridges step back paler and bluer in clear air, dustier in the desert's), a thick
@@ -11660,7 +11698,10 @@ fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
   // more sky in moonlight, while a fully dense column stays solid.
   let moon=smoothstep(.65,1.,F.sunDir.w);
   let gain=clamp(${CRISP},0.,1.)*(1.-smoothstep(4600.,10500.,d0));
-  let scale=1.+gain*(1.-A)*(.75*A-.42-.33*moon);
+  ${clearLight ? `// Narrow the translucent fringe while keeping the core solid.
+  // Coverage and scattered radiance share a single continuous scale.
+  let clearRim=clearDay()*smoothstep(40.,150.,d0)*(.97*A-.53);` : ""}
+  let scale=1.+gain*(1.-A)*(.75*A-.42-.33*moon${clearLight ? "+clearRim" : ""});
   // Roll off bright sunlit folds before the final tone curve clips them.
   let peak=max(0.,c.g-1.6*A);
   return vec4f(c.rgb*(scale/(1.+.12*peak)),1.-A*scale);` : !classicClouds ? `// Match the edge response in flight and at rest. The old
@@ -12823,6 +12864,18 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP ? "->bool" : ""}{
 
 // src/gpu/wgsl/powder.js
 var POWDER_DRAW_BINDING = (grains ? 5 : 4) + (swarm ? 1 : 0);
+var particleSightline = clearLight ? (
+  /* wgsl */
+  `
+fn particleSightline(pos:vec3f)->f32{
+  let axis=F.player.xyz+vec3f(0.,1.,0.)-F.cam.xyz;
+  let delta=pos-F.cam.xyz;
+  let t=clamp(dot(delta,axis)/max(.01,dot(axis,axis)),0.,1.);
+  let off=delta-t*axis;
+  let width=.23+.88*t;
+  return .15+.85*smoothstep(.02,width*width,dot(off,off));
+}`
+) : "";
 var powderStep = longDrift ? driftStep(grainWork) : (
   /* wgsl */
   `
@@ -13020,6 +13073,7 @@ ${FRAME}
 ${sandboxV2 ? SKY : ""}
 ${struct}
 ${flow ? grainPosition : ""}
+${particleSightline}
 @group(1) @binding(0) var<storage,read> parts:array<Particle>;
 ${indirect ? `@group(1) @binding(${POWDER_DRAW_BINDING}) var<storage,read> powderDrawIds:array<u32>;` : ""}
 struct GrainVertex { @builtin(position) clip:vec4f, @location(0) rgba:vec4f }
@@ -13089,7 +13143,13 @@ ${indirect ? `@vertex fn vs(@builtin(vertex_index) vertex:u32)->GrainVertex{
     if(mat==1){tint=mix(F.pal[5].rgb,F.pal[6].rgb,variation);}
   }` : ""}
   let light=F.sunColor.rgb*F.sunColor.a*.75+F.skyTop.rgb*.55+F.skyHorizon.rgb*.23;
-  let shade=(.28+1.26*fract(p.kind))*(.71+.58*variation);
+  ${clearLight ? `// Timing and collision data occupy the low mantissa bits.
+  // Decode colour separately so a landing can't flash a bright pixel.
+  ${flow ? `let stamp=bitcast<u32>(p.kind);
+  let hasRise=${grainContact ? "p.life<32. && " + (wildPhysics ? "" : "p.kind<3. && ") + "(stamp&1024u)!=0u" : "false"};
+  let mask=select(0x7ffu,0x1ffffu,hasRise);
+  let tone=fract(bitcast<f32>((stamp & ~mask) | ((mask+1u)>>1u)));` : "let tone=fract(p.kind);"}
+  let shade=(.41+.96*tone)*(.86+.28*variation);` : "let shade=(.28+1.26*fract(p.kind))*(.71+.58*variation);"}
   ${sandboxV2 ? `let emissive=mat==10;
   var rgb=tint;
   var cs=1.;
@@ -13129,6 +13189,28 @@ ${indirect ? `@vertex fn vs(@builtin(vertex_index) vertex:u32)->GrainVertex{
   var alpha=windowFade*smoothstep(.55,3.2,o.clip.w)*(1.-smoothstep(125.,220.,o.clip.w))*
     smoothstep(0.,2.6,p.life)*select(tail,density,p.life>=36.);` : `let density=select(.16,.095,p.life==4.);
   var alpha=smoothstep(.45,3.,o.clip.w)*smoothstep(0.,.55,p.life)*select(.26,density,p.life>=4.);`}
+  ${clearLight && longDrift ? `// Points rasterize as exactly one pixel. Attenuate unresolved
+  // coverage rather than letting pollen paint an opaque pixel at any
+  // distance. A swept-up plume keeps more weight than resting litter.
+  let swept=p.life>=36.;
+  let speed=dot(p.vel,p.vel);
+  let airborne=smoothstep(.09,4.,speed);
+  let plume=smoothstep(12.,135.,speed);
+  let sizeM=select(.009,.004,mat==1 || mat==7 || mat==11 || mat==12);
+  let footprint=sizeM/max(.0001,o.clip.w*F.misc.w);
+  let resolved=smoothstep(.06,.95,footprint);
+  let loose=mix(.07,.36,airborne)*(.40+.60*resolved);
+  let trail=mix(loose,.49,plume);
+  let cluster=select(.53,.67,p.life==36.);
+  let cover=select(select(trail,.76,mat==10),cluster,swept);
+  alpha*=cover;
+  if(!swept && mat!=10){
+    alpha*=particleSightline(pos)*smoothstep(.8,4.6,o.clip.w);
+  }
+  // Keep individual highlights below the level of the larger material
+  // cards. Retain the cast's hue, including reflected light at night.
+  let peak=max(rgb.r,max(rgb.g,rgb.b));
+  rgb/=1.+select(.36,.11,mat==10)*max(0.,peak-.44);` : ""}
   ${sandboxV2 ? `if(cb.a>0.){alpha*=(1.-cb.a);}
   if(mat==10){o.rgba=vec4f(rgb*alpha,0.);return o;}` : ""}
   o.rgba=vec4f(rgb*alpha,alpha);
@@ -21568,8 +21650,13 @@ fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
   var albedo=v.tangent.rgb*v.tangent.rgb;
   var surface=vec4f(.5,.5,.82,0.);
   if(B.motion.w<.5) {
-    albedo=${pilot ? "textureSampleBias(colourMap,materialSampler,v.uv,-0.38)" : "textureSample(colourMap,materialSampler,v.uv)"}.rgb;
-    surface=textureSample(surfaceMap,materialSampler,v.uv);
+    ${clearLight ? `// The traveller can be less than 50 pixels tall on a phone.
+    // Filter cloth stitching and specular normals to the camera distance.
+    let small=smoothstep(3.5,10.,distance(F.cam.xyz,B.origin.xyz));
+    albedo=textureSampleBias(colourMap,materialSampler,v.uv,.48*small).rgb;
+    surface=textureSampleBias(surfaceMap,materialSampler,v.uv,.9*small);
+    surface=vec4f(mix(surface.rg,vec2f(.5),.48*small),max(surface.b,.46*small),surface.a);` : `albedo=${pilot ? "textureSampleBias(colourMap,materialSampler,v.uv,-0.38)" : "textureSample(colourMap,materialSampler,v.uv)"}.rgb;
+    surface=textureSample(surfaceMap,materialSampler,v.uv);`}
   }
   let baseN=normalize(v.normal);
   let t=normalize(v.tangent.xyz-dot(v.tangent.xyz,baseN)*baseN+vec3f(0.00001));
@@ -21599,6 +21686,9 @@ fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
   var col=fabric*(indirect+bounce+sun*(.08+.90*L));
   col+=sun*Fh*min(1.9,spec*L*.44)+sky*f0*(.12+.36*metal);
   col+=edge*sky*(.062+.14*rough)*(.42+.58*light);
+  ${clearLight ? `// Only the sunward silhouette catches transmitted light.
+  let rim=smoothstep(.04,.86,dot(n,S)+.28)*(1.-smoothstep(.02,.68,F.sunDir.w));
+  col+=sun*rim*edge*(vec3f(.19)+fabric*.24);` : ""}
   // Hands illuminate nearby folds. The glow follows the bones through turns and release.
   ${lantern ? "col=localLit(col,fabric,localSkyAt(v.world.xz),n.y);" : ""}
   if(B.glow.w>.001) {
@@ -27750,7 +27840,7 @@ fn highLayers(r : ptr<function, Ray>) {
   let dN = f32(textureDimensions(tDetail).x);
   let lod = log2(max(t * (*r).pix / 48.0, 1.0)) + select(2.0 + log2(max(dN / 32.0, 1.0)), 1.1, ${CLOUD_LUT} > 0.5);
   let wm = textureSampleLevel(tWeather, sRep, (P - R.drB.zw) / (WTILE * 1.3) + vec2f(0.74, 1.22), 2.0 + lod * 0.5);
-  let cov = clamp((wm.g - 0.38) * 1.6 + F.sky[2].z * 0.25, 0.0, 1.0);
+  let cov = clamp((wm.g - 0.38) * 1.6 + F.sky[2].z * 0.25${clearLight ? " - .14 * clearDay()" : ""}, 0.0, 1.0);
   let along = dot(P, wd) - R.drC.x; let across = dot(P, vec2f(-wd.y, wd.x)) - R.drC.y;
   let n = textureSampleLevel(tDetail, sRep, vec3f(along / 16000.0, across / 3000.0, 0.3), lod);
   // (seen edge on near the horizon a thin sheet is all haze)
@@ -29080,10 +29170,15 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
     let lowSun = (1.0 - smoothstep(0.12, 0.44, F.sunDir.y)) * (1.0 - smoothstep(0.55, 0.90, F.sunDir.w));
     let litWarm = mix(vec3f(1.06, 1.02, 0.94), vec3f(1.20, 0.98, 0.78), lowSun);
     let shdCool = mix(vec3f(0.84, 0.91, 1.10), vec3f(0.78, 0.86, 1.14), lowSun);
-    let dirTint = mix(shdCool, litWarm, litK);
+    ${clearLight ? `// Reuse the existing slope, altitude and shadow samples. White
+    // sunlit crests pick up blue skylight in their folds. Leave the
+    // heavy columns and the lightning inside them at their storm values.
+    let fair=clearDay()*(1.-smoothstep(1.,1.22,ms.x));
+    let crestLight=mix(vec3f(.94,1.04,1.21),vec3f(1.08,1.19,1.36),litK);` : ""}
+    let dirTint = mix(shdCool, litWarm, litK)${clearLight ? " * mix(vec3f(1.),crestLight,fair)" : ""};
     let bellyMask = (1.0 - smoothstep(0.0, 0.38, hf)) * smoothstep(0.25, -0.45, N.y) * max(F.sunDir.y, 0.08);
     let gBounce = mix(vec3f(1.0), clamp(F.pal[5].rgb * 1.30 + vec3f(0.32), vec3f(0.84), vec3f(1.18)), bellyMask * 0.35);
-    let ambTint = mix(shdCool * vec3f(1.01, 1.01, 1.00), vec3f(1.04, 1.04, 1.03), clamp(0.5 + 0.5 * N.y, 0.0, 1.0)) * gBounce;
+    let ambTint = mix(shdCool * vec3f(1.01, 1.01, 1.00), vec3f(1.04, 1.04, 1.03), clamp(0.5 + 0.5 * N.y, 0.0, 1.0)) * gBounce${clearLight ? " * (1.+vec3f(.11,.17,.22)*fair)" : ""};
     (*r).C += k * ((relDir * dirTint * sunFac * mix(1.0, ao, ${knob("aod", 0.72)}) + relAmb * ambTint * skyFac * ao) - relDir - relAmb);
   } else {
     let dN = f32(textureDimensions(tDetail).x);
@@ -29444,7 +29539,7 @@ struct ShOut { @location(2) shade : vec4f }
   // the land stood half in sunshine (the investigator "clouds", round 2: the ground beside the figure under a storm
   // 186, 152, 116, as in the open; a real storm leaves the land a few hundredths of the sun). A fair heap's shade is
   // as it was.)
-  let T = mix(mix(${SHADE_FLOOR}, ${STORM_FLOOR}, heavySh), 1.0, exp(-1.4 * od));
+  let T = mix(mix(${SHADE_FLOOR}${clearLight ? " + .065 * clearDay()" : ""}, ${STORM_FLOOR}, heavySh), 1.0, exp(-1.4 * od));
   o.shade = vec4f(T, T, T, 1.0);
   return o;
 }
@@ -29596,6 +29691,29 @@ fn billows(c:vec4f,dir:vec3f) -> vec4f {
   let a=clamp(1.-c.a,0.,1.);
   if(a<.005 || dir.y < -.04){return c;}
   let wind=F.cam.xz+F.world.xy-F.sky[2].xy;
+  ${clearLight ? `// Match the repeat of the 32 km wind offset. Keep the two scales
+  // attached to the same drifting volume through camera and window moves.
+  let strength=clearDay()*smoothstep(-.025,.08,dir.y);
+  if(strength<.001){return c;}
+  let p=dir*1.94+vec3f(wind.x,F.cam.y,wind.y)/1024.;
+  let body=textureSampleLevel(tBillow,sBillow,p,.45);
+  let folds=textureSampleLevel(tBillow,sBillow,p.zxy*2.+vec3f(.31,.57,.15),.88);
+  // Vary the boundary at full image resolution without creating a new
+  // cloud where the volume is empty or punching holes in an opaque core.
+  let rim=a*(1.-a);
+  let density=clamp((body.r-.49)*4.12+(folds.r-.5)*2.32,-1.05,1.05);
+  let edge=a+rim*(density-.09);
+  let alpha=mix(a,smoothstep(.055,.91,edge),.89*strength);
+  let slope=.72*(1.-2.*body.gba)+.28*(1.-2.*folds.bag);
+  let lightSide=clamp(dot(slope,F.sunDir.xyz)*1.25+.17*density,-.45,.36);
+  let radiance=dot(c.rgb,vec3f(.25,.65,.10))/a;
+  let shade=1.-smoothstep(.57,3.25,radiance);
+  let belly=(1.-smoothstep(.02,.6,dir.y))*a;
+  let forward=max(dot(dir,F.sunDir.xyz),0.);
+  let silver=rim*(.31+.95*forward*forward*forward);
+  let source=vec3f(1.+lightSide+silver)-shade*vec3f(.20,.105,.025)-belly*vec3f(.43,.31,.16);
+  let tint=mix(vec3f(1.),max(source,vec3f(.18))/(1.+.21*max(radiance-1.85,0.)),strength);
+  return vec4f(c.rgb*(alpha/a)*tint,1.-alpha);` : `
   let p=dir*3.36+vec3f(wind.x,F.cam.y,wind.y)/512.;
   let b=textureSampleLevel(tBillow,sBillow,p,1.);
   let k=smoothstep(-.04,.16,dir.y)*(1.-.48*F.skyTop.w);
@@ -29607,7 +29725,7 @@ fn billows(c:vec4f,dir:vec3f) -> vec4f {
   let luma=dot(c.rgb,vec3f(.27,.62,.11))/a;
   let shadow=1.-smoothstep(.77,1.84,luma);
   let light=1.+k*(glint*(.86+.5*rim)+.36*rim-.026-shadow*vec3f(.147,.085,.018));
-  return vec4f(c.rgb*(opacity/a)*light,1.-opacity);
+  return vec4f(c.rgb*(opacity/a)*light,1.-opacity);`}
 }` : ""}
 struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
@@ -29753,7 +29871,23 @@ fn nightSky(rd:vec3f)->vec3f {
     let silver=smoothstep(.65,1.,F.sunDir.w)*rim*halo;
     cl=vec4f(cl.rgb+vec3f(.76,.84,1.)*silver,cl.a);
   }` : ""}
-  let col = fogBanks(timeSky(${twilight ? "nightSky" : "skyColor"}(dir) * cl.a + cl.rgb), -dir, 2500.0);
+  ${edgeLight && clearLight ? `// Fine upper ice streaks ride a separate plane far above the
+  // cumulus layer. Stretch existing volume detail along the upper wind.
+  // Keep the wisps behind the 3D weather, with no per-frame random terms.
+  var skyColour=${twilight ? "nightSky" : "skyColor"}(dir);
+  let high=clearDay()*cl.a*smoothstep(.04,.23,dir.y);
+  if(high>.035){
+    let pos=F.world.xy+F.cam.xz-F.sky[2].xy+dir.xz*(max(1.,7600.-F.cam.y)/(dir.y+.16));
+    // Patchy moisture bends and breaks up the high layer. Both spatial
+    // periods divide the wind wrap, so a long flight stays continuous.
+    let vapour=textureSampleLevel(tBillow,sBillow,vec3f(pos/16384.,.685),1.52).r;
+    let jet=vec3f(pos.x/16384.,pos.y/4096.+.13*vapour,.37+.32*vapour);
+    let ice=textureSampleLevel(tBillow,sBillow,jet,.84);
+    let thin=smoothstep(.46,.86,ice.r)*smoothstep(.23,.69,vapour)*(.062+.072*ice.b);
+    let sunlight=vec3f(1.48,1.59,1.82)+.25*max(dot(dir,F.sunDir.xyz),0.);
+    skyColour=mix(skyColour,sunlight,thin*high);
+  }
+  let col=fogBanks(timeSky(skyColour*cl.a+cl.rgb),-dir,2500.);` : `let col = fogBanks(timeSky(${twilight ? "nightSky" : "skyColor"}(dir) * cl.a + cl.rgb), -dir, 2500.0);`}
   // (dithered against banding: the picture holds some six bits a channel, and a storm's grey sky showed them as
   // contours; picDitherHdr in common.js)
   return vec4f(col * picDitherHdr(v.pos.xy), 1.0);
@@ -35218,7 +35352,16 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       farS = vec2f(farS.x * giCav, farS.y * mix(1.0, giCav, 0.45));
     }
   }
-  var col = c * (sunC * direct * farS.y + (skyLUse * skyShare + bounce) * open * farS.x * cav);
+  ${clearLight && breeze ? `// The distant sward shares the sway, sunlight and shelter of the
+  // individual stems. Ground in shadow gets skylight, never a gold rim.
+  let sunShare = direct * farS.y;
+  let meadowMix = canopy * (1.-smoothstep(.05,.65,F.sunDir.w))*(1.-gloom);
+  let crestLight = ${fast ? "smoothstep(.12,.51,length(fieldLean))" : "smoothstep(.12,.51,length(floraLean(xz+F.world.xy, flWind(xz,wv), F.drift.xy)))"};
+  let warmEdge = meadowMix * crestLight;
+  let diffuseSky = (skyLUse*skyShare+bounce)*open*farS.x*cav;
+  let grassSky = diffuseSky * (vec3f(1.)+meadowMix*vec3f(-.24,-.08,.21));
+  let grassSun = c + warmEdge * vec3f(.095,.058,.006);
+  var col = c*grassSky + grassSun*sunC*sunShare;` : "var col = c * (sunC * direct * farS.y + (skyLUse * skyShare + bounce) * open * farS.x * cav);"}
   // a sheen where the light skims the sand, glints off single grains near by, and a hard shine on wet ground and glass
   let hv = normalize(view + sunDir);
   let nh = max(dot(n, hv), 0.0);
@@ -38139,6 +38282,12 @@ fn shadePlant(v : VOut) -> vec4f {
   let skyL = mix(F.pal[5].rgb * 0.18 + F.skyHorizon.rgb * 0.12, F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20, 0.5 + 0.5 * N.y);
   let bounce = sunC * vec3f(0.65, 0.44, 0.24) * 0.07 * (0.6 + 0.4 * (1.0 - max(N.y, 0.0)));
   var col = (alb * (sunC * (nl * lit * hotSpot(view, sunDir) + sss) + skyL + bounce) + sunC * spec) * (formAO * microAO);
+  ${clearLight ? `// Diffuse skylight reaches sheltered foliage. Transmitted light
+  // warms only the outer, directly illuminated surface of the leaf.
+  let reach=clamp(nl*lit,0.,1.);
+  let leafDay=clearDay()*sssMask;
+  col*=vec3f(1.)+leafDay*mix(vec3f(-.19,-.085,.17),vec3f(.07,.032,-.078),reach);
+  col+=alb*sunC*vec3f(.28,.19,.05)*(leafDay*back*lit*formAO*microAO);` : ""}
   ${lantern ? "col=localLit(col,alb*formAO*microAO,localSkyAt(v.wpos.xz),N.y);" : ""}
   col += sunLamp(v.wpos,N,alb,false)*microAO;
   let fireG = max(v.leaf.w - 100.0, 0.0);
@@ -38804,7 +38953,11 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
     let sunC = F.sunColor.rgb * F.sunColor.a;
     let nl = clamp(dot(N, F.sunDir.xyz) * 0.70 + 0.34, 0.06, 1.0);
     let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * N.y);
-    ${lantern ? `let crown=alb*(v.sL.rgb*(nl+v.sL.w*.55)+skyL+sunC*vec3f(.08,.046,.024));
+    ${lantern ? `${clearLight ? `// Match distant leaves to the same cool sky and lit tips.
+    let leafDay=clearDay()*(1.-v.eD.w);
+    let exposed=clamp(nl*v.sL.g*.38,0.,1.);
+    let crown=alb*(v.sL.rgb*(nl+v.sL.w*.55)+skyL+sunC*vec3f(.08,.046,.024))*
+      (vec3f(1.)+leafDay*mix(vec3f(-.16,-.048,.16),vec3f(.2,.10,-.042),exposed));` : "let crown=alb*(v.sL.rgb*(nl+v.sL.w*.55)+skyL+sunC*vec3f(.08,.046,.024));"}
     let col=(localLit(crown,alb,v.cB.w,N.y)+alb*v.tw.rgb)*ao;` : `
     let col = alb * (v.sL.rgb * (nl + v.sL.w * 0.55) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10 + v.tw.rgb) * ao;`}
     ${veil ? `// Refine visible edges only. Flat regions and tiny trees
@@ -41187,6 +41340,7 @@ var Plants = class {
 var meadow_shapes_default = { tall: [[89, -21, 126, -27, 262, 25, 995, -1577], [9, 1, 22, 35, -4, 171, 995, 2920], [-33, -101, -36, -138, 28, -260, 995, 126], [34, 113, 48, 106, 63, 279, 976, 2228], [-94, -87, -105, -75, -199, -232, 976, -1365], [-66, 5, -60, 21, -219, 98, 976, -2919], [72, -75, 84, -63, -50, 19, 976, -3001], [-11, -48, -39, -50, -28, -169, 902, 228], [104, 70, 129, 91, 267, 47, 901, -2035], [101, -125, 121, -134, 257, -174, 899, 240], [-107, 111, -122, 103, -201, 210, 863, -2608], [19, -84, 26, -92, 61, -118, 609, 1050], [-144, 18, -158, 9, -202, -2, 601, 1716], [-13, 121, -32, 125, -60, 151, 520, 420]], thin: [[-44, -78, -113, -85, -210, -128, 1005, -397], [57, -62, 73, -129, 129, -219, 1005, 1309], [16, 46, 47, 111, 61, 218, 1004, -2521], [42, -162, 79, -223, 158, -294, 990, 1597], [48, 136, 89, 164, 166, 474, 881, -2992], [-140, -5, -194, 23, -283, 39, 846, -997], [28, -238, 16, -292, 22, -375, 779, 829], [-101, 158, -112, 213, -152, 286, 779, -1885], [101, 51, 151, 67, 216, 111, 734, 2931], [-13, -95, -4, -73, 5, -27, 708, -210], [-109, -134, -154, -147, -216, -189, 683, -225], [-54, -23, -210, 81, -437, 208, 446, -1346], [43, 6, 231, 8, 490, 32, 446, 2395], [-16, -125, -172, -230, -375, -392, 446, -162], [-10, 108, 6, 283, -2, 438, 402, -2370], [57, 74, 111, 99, 453, 335, 397, 2957], [20, 156, 38, 178, 78, 363, 376, -2481], [-49, 73, -43, 101, -85, 285, 374, -2043], [-59, 15, -101, 58, -348, 224, 367, -1409], [32, -111, -10, -154, -191, -391, 365, 180], [77, -30, 110, -64, 291, -210, 288, 3022], [-109, -37, -143, -34, -416, -61, 270, -631], [-109, 137, -116, 152, -205, 241, 266, -1306], [-115, -83, -130, -77, -249, -77, 253, -525]], cup: [-303, 179, -15, -216, 182, -105, -202, 189, -273, -59, 188, -263, 21, 186, -206, 113, 187, -251, 241, 186, -242, 228, 177, -34, 304, 172, 68, 294, 166, 219, 122, 167, 216, 35, 162, 333, -88, 163, 324, -162, 169, 192, -315, 172, 152] };
 
 // src/gpu/meadow-forms.js
+var bladeNormals = meadowTone || clearLight && breeze;
 function stemLeaves(m, detail, sunflower2) {
   if (detail === 2) return;
   const n = sunflower2 ? detail ? 3 : 5 : detail ? 1 : 3;
@@ -41234,22 +41388,23 @@ function fieldBlades(m, level, wild2 = false) {
     const layout3 = i % 2 ? meadow_shapes_default.thin : meadow_shapes_default.tall;
     const [x, z, mx, mz, tx, tz, h, az] = layout3[i * 5 % layout3.length];
     const width = (breeze && wild2 ? [0.033, 0.041, 0.052] : sward && wild2 ? [0.029, 0.038, 0.052] : wild2 ? [0.024, 0.032, 0.043] : [0.023, 0.036, 0.077])[level] * (i % 2 ? 0.84 : 1.1);
-    const u = Math.cos(az * 1e-3) * width, v = Math.sin(az * 1e-3) * width;
+    const nx = Math.cos(az * 1e-3), nz = Math.sin(az * 1e-3);
+    const u = nx * width, v = nz * width;
     const height = breeze && wild2 ? 0.33 + h * 72e-5 : sward && wild2 ? 0.28 + h * 86e-5 : 0.23 + h * 82e-5;
     const twist = meadowLight && ribbons ? 0.78 * Math.sin(i * 2.4 + 0.7) : 0;
     const point = (a2, b2, t, w, s, seed = 0) => {
       const skew = twist * t * w;
       const turn2 = twist * t;
-      const inv = meadowTone ? 1 / (width * Math.sqrt(1 + turn2 * turn2)) : 0;
+      const inv = bladeNormals ? 1 / Math.sqrt(1 + turn2 * turn2) : 0;
       return m.vert(
         a2 * 136e-5 + u * w - v * skew,
         t * height,
         b2 * 136e-5 + v * w + u * skew,
         s,
         seed,
-        (-v - u * turn2) * inv,
+        (-nz - nx * turn2) * inv,
         0,
-        (u - v * turn2) * inv,
+        (nx - nz * turn2) * inv,
         i,
         t
       );
@@ -41298,7 +41453,7 @@ function fieldSpray(m, level, outer, wild2 = false) {
     const source = (i % 2 ? meadow_shapes_default.thin : meadow_shapes_default.tall)[i];
     const height = (sward && wild2 ? 0.46 : 0.36) + 0.62 * source[6] * 1e-3;
     const w = width * (0.85 + 0.09 * (i % 4));
-    const vert = (ox, t, oz, across) => m.vert(ox, t, oz, across, 0, meadowTone ? -v : 0, 0, meadowTone ? u : 1, i, t);
+    const vert = (ox, t, oz, across) => m.vert(ox, t, oz, across, 0, bladeNormals ? -v : 0, 0, bladeNormals ? u : 1, i, t);
     m.tri(
       vert(x - w * u, 0, z - w * v, -1),
       vert(x + w * u, 0, z + w * v, 1),
@@ -41713,6 +41868,66 @@ function tuft(span, wide, counts) {
   };
 }
 var BUILD2 = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, fields ? 0.092 : 0.075, [10, 6, 4]), tuft(RINGS[1].cell, fields ? 0.255 : 0.22, [8, 5, 3])];
+var clearMeadow = clearLight && breeze;
+var meadowSun = (
+  /* wgsl */
+  `
+  let back=max(dot(-view,sunDir),0.);
+  let scatter=back*back*back;
+  let footprint=distance(i0.xyz,F.cam.xyz)*F.misc.w;
+  let day=airM.w*(1.-wilt);
+  let skyL=F.skyTop.rgb*.88+F.skyHorizon.rgb*.20;
+  var diffuse=.46+.42*max(sunDir.y,0.);
+  var skyWeight=.50;
+  var pigment=c;
+  var detail=0.;
+  if(kind==4){
+    // Both sides transmit sunlight. Rotate the blade's stored normal by
+    // its tuft angle and project the sun onto the wind-bent ribbon.
+    let face=vec2f(ca*hl0.z-sa*a2.y,sa*hl0.z+ca*a2.y);
+    let sun=sunDir.xz-lean*(t*sunDir.y);
+    let roll=min(1.,abs(dot(face,sun)));
+    let flank=clamp(dot(vec2f(face.y,-face.x),sun)*hl0.x,-1.,1.);
+    let resolved=1.-smoothstep(.006,.032,footprint);
+    let bend=clamp(.6+dot(lean,sunDir.xz)*.72,0.,1.);
+    let shoulder=clamp(a2.w,0.,1.);
+    let upper=shoulder*shoulder;
+    // Preserve the larger band of moving light as isolated blades blur.
+    // Subpixel blades approach the average illumination of their tuft.
+    let fold=mix(F.grass[0].w*(.38*roll+.096*flank-.23),
+                 .53*(roll-.42)+.15*flank,day);
+    // Reuse the crest driving the painted hillside. Distant tufts keep
+    // the wave but lose the hard contrast between single tips and roots.
+    let crest=smoothstep(.12,.51,length(i1.xy))*(.70+.30*i3.y);
+    let lift=crest*(1.-i1.z)*(1.-i2.x);
+    let crown=mix(.31,upper,resolved);
+    let edge=upper*(.11+.14*bend+.29*scatter);
+    diffuse+=resolved*fold+t*t*(.087*bend+.58*scatter);
+    diffuse+=day*(resolved*(edge-.24*(1.-shoulder))+.16*(lift-.36));
+    // Cool lower leaves and warm, translucent seed heads. Keep the
+    // original pigment for the lamp, scorch and frost responses.
+    let fresh=day*(1.-i3.x);
+    pigment*=vec3f(1.)+fresh*mix(vec3f(-.61,-.17,.34),vec3f(-.19,.06,.12),shoulder);
+    let honey=day*crown*(.065+.44*lift)*(.58+.42*i3.y);
+    pigment=mix(pigment,vec3f(.74,.465,.086),honey);
+    skyWeight=.34-day*resolved*(1.-shoulder)*.09;
+    detail=1.-smoothstep(.004,.022,footprint);
+  }else if(part==1){
+    // As the head recedes, filter the throat-to-rim contrast to the
+    // same mean. A fading head needs less detail than a full one.
+    let radius=max(.001,head);
+    let ridge=1.-smoothstep(.085*radius,.36*radius,footprint);
+    let rim=clamp(a2.w,0.,1.);
+    let facing=clamp(dot(hl,sunDir),-1.,1.);
+    let facingRim=rim*(.22+.24*facing+.18*scatter);
+    diffuse+=.65*scatter+day*(.064+ridge*(facingRim-.085));
+    skyWeight=.74;
+    detail=mix(1.,ridge,day);
+  }
+  let sunlit=pigment*sunC*(i1.w*max(0.,diffuse));
+  let ambient=skyL*skyWeight+sunC*vec3f(.68,.44,.22)*(.07-.044*day);
+  var col=sunlit+c*ambient;`
+);
 var FLOWER_DRAW = (
   /* wgsl */
   `
@@ -41856,7 +42071,7 @@ struct VOut {
       c = tint * (0.80 + 0.30 * r2) * mix(0.68, 1.10, a2.w);
       ${breeze ? `let edge=smoothstep(.23,1.,a2.w);
       c=mix(c*vec3f(.82,.52,.47),tint*(.93+.23*r2)+vec3f(.067,.034,.026),edge);
-      c=mix(c,vec3f(1.,.82,.65),.126*edge);` : meadow ? `c = mix(c,vec3f(0.97,0.78,0.61),0.17*smoothstep(0.52,1.0,a2.w));
+      c=mix(c,vec3f(1.,.82,.65),.126*edge${clearMeadow ? "*(1.-.72*airM.w)" : ""});` : meadow ? `c = mix(c,vec3f(0.97,0.78,0.61),0.17*smoothstep(0.52,1.0,a2.w));
       c *= 0.76+0.25*a2.w+0.12*r;` : ""}
     } else if (part == 2) { c = F.flora[3].rgb * (0.85 + 0.3 * a2.w); }
   } else if (kind == ${GRASS_KIND}) {
@@ -41929,10 +42144,10 @@ struct VOut {
       c*=1.+hl0.x*.22;
     }
   }` : ""}
-  // ---- light: realistic sunlit blades (subtle backlit translucency toward sun ONLY, NO radioactive yellow flood!)
+  // ---- Sunlight and diffuse skylight
   let sunC = F.sunColor.rgb * F.sunColor.a; let sunDir = F.sunDir.xyz;
   let view = normalize(F.cam.xyz - world);
-  var through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.65 * f32(part == 1);
+  ${clearMeadow ? meadowSun : `var through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.65 * f32(part == 1);
   if (kind == ${GRASS_KIND}) { through = pow(max(dot(-view, sunDir), 0.0), 2.6) * 0.58 * t * t; }
   ${meadowTone ? `var bladeSheen=0.;
   if(kind==4){
@@ -41947,7 +42162,7 @@ struct VOut {
     bladeSheen+=resolved*(.38*min(1.,abs(roll))+.096*flank-.23);
   }` : breeze ? `let bladeSheen=select(0.,.087*t*t*clamp(.6+dot(lean,sunDir.xz)*.72,0.,1.),kind==4);` : `let bladeSheen = select(0.0, pow(max(dot(normalize(view + sunDir), normalize(vec3f(lean.x, 1.0, lean.y))), 0.0), 18.0) * 0.16 * t, kind == ${GRASS_KIND});`}
   let skyL = (F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20) * select(1.0, 0.68, kind == ${GRASS_KIND});
-  var col = c * (sunC * (0.46 + 0.42 * max(sunDir.y, 0.0) + through + bladeSheen) * i1.w + skyL * (0.50 + 0.24 * f32(part == 1)) + sunC * vec3f(0.68, 0.44, 0.22) * 0.07);
+  var col = c * (sunC * (0.46 + 0.42 * max(sunDir.y, 0.0) + through + bladeSheen) * i1.w + skyL * (0.50 + 0.24 * f32(part == 1)) + sunC * vec3f(0.68, 0.44, 0.22) * 0.07);`}
   ${meadow ? `if (kind==2 || kind==3) {
     let distant=smoothstep(18.0,62.0,distance(i0.xyz,F.cam.xyz));
     col *= 1.0 - distant * select(0.50,${fields ? "0.18" : "0.40"},part==1);
@@ -41961,7 +42176,7 @@ struct VOut {
   o.airA = airA.rgb;
   let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
   o.uv = vec4f(across, t, select(0.0, -1.0, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
-  ${breeze ? `if(kind==4){o.uv.w=1.-smoothstep(.005,.029,distance(F.cam.xyz,i0.xyz)*F.misc.w);}` : ""}
+  ${clearMeadow ? "o.uv.w=detail;" : breeze ? `if(kind==4){o.uv.w=1.-smoothstep(.005,.029,distance(F.cam.xyz,i0.xyz)*F.misc.w);}` : ""}
   ${sward ? `if(part==3 && (kind==2 || kind==3)){
     o.uv=vec4f(hl0.xz,1.,1.-smoothstep(4.,13.,distance(F.cam.xyz,world)));
   }` : ""}
@@ -42004,7 +42219,7 @@ struct VOut {
     return vec4f(v.color*mix(1.0,seed,v.uv.w)+v.airA,1.0);
   }` : ""}
   // ---- Mode 0: Sculpted 3D Petals & Stems (velvety cupped gradient from dark throat to sunlit translucent rim)
-  let petalGrad = select(1.0, 0.80 + 0.28 * smoothstep(-0.6, 0.9, v.uv.x), v.uv.w > 0.5);
+  let petalGrad = ${clearMeadow ? "mix(1.,.80+.28*smoothstep(-.6,.9,v.uv.x),v.uv.w)" : "select(1.0, 0.80 + 0.28 * smoothstep(-0.6, 0.9, v.uv.x), v.uv.w > 0.5)"};
   return vec4f(v.color * petalGrad + v.airA, 1.0);
 }
 `
@@ -42034,7 +42249,12 @@ struct Inst { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
   let dist = distance(F.cam.xyz, world);
   let view = (F.cam.xyz - world) / max(dist, 1e-4);
   // the cloud's shadow takes the sun's share of the light
-  let m0 = mix(0.48, 1.0, cloudShadow(world));
+  let cover = cloudShadow(world);
+  let m0 = mix(0.48, 1.0, cover);
+  ${clearMeadow ? `// A spare component in the existing air record carries direct
+  // daylight. A dark canopy, low sun or storm softens the glints.
+  let daylight=smoothstep(.02,.26,F.sunDir.y)*(1.-smoothstep(.22,.76,F.sunDir.w));
+  let beam=daylight*cover*(1.-.72*F.skyTop.w)*smoothstep(.38,.96,p.b.w);` : ""}
   // the haze
   let t = airTau(world.y, dist);
   let T = hazeThrough(t);
@@ -42048,9 +42268,9 @@ struct Inst { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
   // dim light at the edge. Keep HDR haze and signed sky phase in halfs.
   let pool=lampGrass(p.a.xyz)*T*(1.-cb.a);
   let phase=localSkyAt(p.a.xz);
-  air[i] = vec4u(pack4x8unorm(vec4f(M,1.)),pack4x8unorm(vec4f(sqrt(max(pool,vec3f(0.))*.25),0.)),
+  air[i] = vec4u(pack4x8unorm(vec4f(M,${clearMeadow ? "beam" : "1."})),pack4x8unorm(vec4f(sqrt(max(pool,vec3f(0.))*.25),0.)),
     pack2x16float(A.xy),pack2x16float(vec2f(A.z,phase)));` : `
-  air[i] = vec4u(pack2x16float(M.xy), pack2x16float(vec2f(M.z,1.)), pack2x16float(A.xy), pack2x16float(vec2f(A.z,0.)));`}
+  air[i] = vec4u(pack2x16float(M.xy), pack2x16float(vec2f(M.z,${clearMeadow ? "beam" : "1."})), pack2x16float(A.xy), pack2x16float(vec2f(A.z,0.)));`}
 }
 `
 );
@@ -42916,7 +43136,7 @@ var VIB = (GRADE ? knob2("vib", 0.08) : 0).toFixed(4);
 var CON = (GRADE ? knob2("con", 0.1) : 0).toFixed(4);
 var TONE = (GRADE ? knob2("tone", 0.75) : 0).toFixed(4);
 var VIG = (GRADE ? knob2("vig", 0.14) : 0).toFixed(4);
-var GLARE = (GRADE ? knob2("glare", 1) : 0).toFixed(4);
+var GLARE = (GRADE ? knob2("glare", clearLight ? 0.58 : 1) : 0).toFixed(4);
 var SHAFTS_ON = GRADE && knob2("shafts", 1) > 0;
 var SHAFT_K = knob2("shafts", 1).toFixed(4);
 var GLOW_ON = GRADE && knob2("glow", 1) > 0;
@@ -43104,7 +43324,17 @@ ${colorFunctions}
     let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0));
     let k = -amp * U.grade.z;
     let r = (lo + k * (n + s + w + e)) / ((1.0 + 4.0 * k) * max(lo, 1e-4));
-    c0 *= clamp(r, 0.55, 1.45);
+    ${clearLight ? `// A blade edge has neighbours on both sides of its luminance,
+    // while a lone pollen glint or a subpixel highlight does not.
+    // Reuse the four taps. Never give a one-pixel peak extra contrast.
+    let outerMin = min(min(n,s),min(w,e));
+    let outerMax = max(max(n,s),max(w,e));
+    let peak = clamp(lo,outerMin,outerMax)-lo;
+    let speck = smoothstep(.018,.115,abs(peak));
+    let edge = smoothstep(.014,.09,outerMax-outerMin);
+    let clean = 1. + (.58 * peak / max(lo,.12));
+    let detail = 1.+edge*clamp(r-1.,-.22,.25);
+    c0 *= mix(detail,clamp(clean,.65,1.35),speck);` : "c0 *= clamp(r, 0.55, 1.45);"}
   }
   // the sun's glare where it shows: a bright core round its disc and a wide soft veil, both in its colour, laid over
   // whatever stands near it on the screen (light scattered in the eye and the air close by), before the tone curve
@@ -43149,6 +43379,18 @@ ${colorFunctions}
   let depth = (.092 * low + .048 * moon) * smoothstep(.015, .165, value);
   o = mix(o, vec3f(value), .24 * moon) * (1. - depth);
   o *= vec3f(1.) + vec3f(-.065, -.008, .085) * moon;` : ""}
+  ${clearLight && GRADE ? `// Restore colour separation lost in the highlight rolloff and
+  // dark foliage. Shape luminance once so petals keep their hue.
+  let y=dot(o,LUMA);
+  let span=max(o.r,max(o.g,o.b))-min(o.r,min(o.g,o.b));
+  let colour=1. + (.37-.25*smoothstep(.17,.58,span))*smoothstep(.025,.23,y);
+  let mid=y*(1.-y);
+  let body=y+mid*(1.12*(y-.408)+.012);
+  let cool=1.-smoothstep(.20,.48,y);
+  let gold=smoothstep(.40,.75,y);
+  let balance=mid*(vec3f(-.152,.008,.182)*cool+vec3f(.084,.028,-.074)*gold);
+  let daylight=vec3f(body)+(o-vec3f(y))*colour+balance;
+  o=mix(clamp(daylight,vec3f(0.),vec3f(1.)),o,U.band.w);` : ""}
   o = mix(o, vec3f(dot(o, vec3f(0.2126, 0.7152, 0.0722))), U.grade.w * side);   // the Sword's stopped time: grey
   // struck: the rim of the picture flushes red for a moment
   let rim = smoothstep(0.25, 0.75, length((v.uv - 0.5) * vec2f(1.0, 1.3)));
@@ -51389,6 +51631,7 @@ ${FRAME}
 ${PARTICLE_STRUCT}
 ${SKY}
 ${PART_CARD}
+${particleSightline}
 @group(1) @binding(0) var<storage, read> parts : array<Particle>;
 @group(1) @binding(1) var<storage, read_write> cards : array<PartCard>;
 ${grains ? grainList : ""}
@@ -51546,6 +51789,22 @@ ${dense ? "fn prepareCard(ii:u32){" : `@compute @workgroup_size(64) fn main(@bui
     shape = 0.0; size=vec2f(max(0.009,px*1.04));
     col=vec4f(1.32,0.87,0.32,0.78);
   }` : ""}
+  ${clearLight ? `// A minimum pixel size keeps loose petals visible, but it must
+  // not make distant or landed fragments as opaque as a nearby blossom.
+  let chaff=kind==3 || kind==11 || kind==15;
+  if(!carried && (chaff || kind==1 || kind==2)){
+    fade*=particleSightline(pt.pos);
+    if(chaff${swarm ? " && !tuft" : ""}){
+      let moving=smoothstep(.015,.8,dot(pt.vel,pt.vel));
+      let detail=smoothstep(.28,1.85,min(lk.size.x,lk.size.y)/max(.0001,px));
+      fade*=mix(.40,1.,moving)*mix(.40,1.,detail);
+    }
+  }
+  if(kind==12 && own>=.33 && own<=.66){
+    // Give Bloom's glow a softer shoulder on the same four corners.
+    size*=1.24;
+    fade*=.79;
+  }` : ""}
   ${scatter ? `let pressure=F.misc.z;
   if (pressure > 0.001) {
     // Reduce the area of overlapping soft effects first. Keep the
@@ -51630,7 +51889,12 @@ ${dense ? "fn prepareCard(ii:u32){" : `@compute @workgroup_size(64) fn main(@bui
     }
     shape = 0.0;
   } else if (shape == 1.0 || shape == 5.0${PLANT_MOTION ? " || shape == 7.0 || shape == 8.0" : ""}) {    // tumbling
-    ${PLANT_MOTION ? `let spin = select(own, fract(own * 391.0), shape == 7.0);
+    ${clearLight ? `// An absolute time multiplied by a speed cutoff used to jump
+    // the face to a different angle whenever a leaf touched the ground.
+    let spin=${PLANT_MOTION ? "select(own,fract(own*391.),shape==7.)" : "own"};
+    let turn=F.cam.w*(2.+spin*5.)+spin*9.;
+    let flutter=.98*sin(turn)+.48*sin(.71*turn);
+    let a=spin*40.+flutter*smoothstep(.008,.53,dot(pt.vel,pt.vel));` : PLANT_MOTION ? `let spin = select(own, fract(own * 391.0), shape == 7.0);
     let a = F.cam.w * (2.0 + spin * 5.0) * step(0.2, length(pt.vel)) + spin * 40.0;` : "let a = F.cam.w * (2.0 + own * 5.0) * step(0.2, length(pt.vel)) + own * 40.0;"}
     let c = cos(a); let s = sin(a);
     let r2 = right * c + up * s; up = (up * c - right * s) * (0.35 + 0.65 * abs(cos(a * 0.7 + own * 9.0))); right = r2;
@@ -51710,6 +51974,7 @@ ${dense ? "fn prepareCard(ii:u32){" : `@compute @workgroup_size(64) fn main(@bui
       let tint=fract(own*997.);
       shown=vec4f(shown.rgb*mix(vec3f(.81,.57,.39),vec3f(1.22,1.,.73),tint),min(1.,shown.a*1.54));
     }` : ""}
+    ${clearLight ? "shown.a=shown.a/(1.+.32*shown.a);" : ""}
   }` : ""}
   cards[ii] = PartCard(vec4f(right * size.x, shape), vec4f(up * size.y, -fxPhase), shown);
   ${dense ? markCard : ""}
@@ -51759,9 +52024,12 @@ ${grains ? grainDraw(dense) : ""}
   let fw = fwidth(v.uv);
   let sh = i32(v.shape + 0.5);
   ${swarm ? `if(sh==9){
-    let lod=max(0.,log2(max(fw.x,fw.y)*64.)-.99);
+    let lod=max(0.,log2(max(fw.x,fw.y)*64.)${clearLight ? "+.18" : "-.99"});
     let flecks=textureSampleLevel(tTufts,sFol,v.uv*.5+.5,i32(v.phase),lod);
-    return vec4f(v.color.rgb*flecks.rgb*1.72,flecks.a)*v.color.a;
+    ${clearLight ? `// Each mip already contains area-averaged, premultiplied
+    // flecks. Filter at their actual footprint and taper coarse quad edges.
+    let wisp=1.-smoothstep(.43,1.,dot(v.uv,v.uv));
+    return vec4f(v.color.rgb*flecks.rgb*1.64,flecks.a)*(v.color.a*wisp);` : "return vec4f(v.color.rgb*flecks.rgb*1.72,flecks.a)*v.color.a;"}
   }` : ""}
   ${hasFx ? `if (sh >= 10) {
     let layer = clamp(sh - 10, 0, 3);
@@ -51794,6 +52062,7 @@ ${grains ? grainDraw(dense) : ""}
   }` : ""}
   var a = 1.0;
   let r = length(v.uv);
+  ${clearLight ? "let fineCoverage=1.-.44*smoothstep(.53,1.35,max(fw.x,fw.y));" : ""}
   if (sh == 1) {                                // a leaf, a blade or a chunk: a diamond
     let d = 1.5 * abs(v.uv.x) + abs(v.uv.y);
     a = clamp((1.0 - d) / max(1.5 * fw.x + fw.y, 1e-4) + 0.5, 0.0, 1.0);
@@ -51804,10 +52073,14 @@ ${grains ? grainDraw(dense) : ""}
     let q = axis*axis*(1.35+0.86*v.uv.y)+v.uv.y*v.uv.y;` : `let k = 0.75 + 0.5 * step(0.0, v.uv.y);
     let q = v.uv.x * v.uv.x + v.uv.y * v.uv.y * k;`}
     a = clamp((1.0 - q) / max(2.0 * (abs(v.uv.x) * fw.x + abs(v.uv.y) * k * fw.y), 1e-4) + 0.5, 0.0, 1.0);
+    ${clearLight && meadow ? "a*=fineCoverage;" : ""}
     ${meadow ? "return vec4f(v.color.rgb * (0.80 + 0.18*smoothstep(0.0,0.42,abs(axis)) - 0.16*v.uv.y) * v.color.a * a, v.color.a * a);" : ""}
   }
   // a dandelion's seed: a soft round tuft with a thin stalk hanging from it
-  else if (sh == 6) { a = max(smoothstep(0.62, 0.25, length(v.uv - vec2f(0.0, 0.32))), step(abs(v.uv.x), 0.07) * step(v.uv.y, 0.3) * step(-0.95, v.uv.y) * 0.8); }
+  else if (sh == 6) { ${clearLight ? `let width=max(.025,.5*fw.x);
+    let stem=1.-smoothstep(.07-width,.07+width,abs(v.uv.x));
+    let tip=1.-smoothstep(.25,.62,length(v.uv-vec2f(0.,.32)));
+    a=max(tip,stem*.8*clamp(.07/width,0.,1.)*smoothstep(-.95,-.63,v.uv.y)*(1.-smoothstep(.14,.3,v.uv.y)));` : "a = max(smoothstep(0.62, 0.25, length(v.uv - vec2f(0.0, 0.32))), step(abs(v.uv.x), 0.07) * step(v.uv.y, 0.3) * step(-0.95, v.uv.y) * 0.8);"} }
   ${PLANT_MOTION ? `else if (sh == 7) { // a snapped fork with a tapered stem
     let x = v.uv.x; let y = v.uv.y;
     let stem = abs(x + 0.33 * max(y, 0.0)) - (0.195 - 0.08 * y);
@@ -51820,7 +52093,8 @@ ${grains ? grainDraw(dense) : ""}
   }` : ""}
   else if (sh == 2) { a = (1.0 - abs(v.uv.x)) * (1.0 - v.uv.y * v.uv.y); }
   else if (sh == 3) { a = smoothstep(1.0, 0.75, r) * (0.75 + 0.5 * smoothstep(0.9, 0.2, distance(v.uv, vec2f(-0.3, 0.35)))); }
-  else { a = smoothstep(1.0, 0.35, r); }
+  else { ${clearLight ? "let soft=max(0.,1.-r*r); a=soft*soft;" : "a = smoothstep(1.0, 0.35, r);"} }
+  ${clearLight ? "if(v.color.a>0. && sh!=2){a*=fineCoverage;}" : ""}
   if (v.color.a == 0.0) { return vec4f(v.color.rgb * a, 0.0); }        // glow: adds light
   return vec4f(v.color.rgb * v.color.a * a, v.color.a * a);
 }
@@ -54044,7 +54318,7 @@ async function prewarmEngine(gpu2, placeId, initialSchedule = 2, altCache = null
         }));
       }
       const profile = aaa.skyProfile;
-      const edgeLight = !!(skyfix && profile && cloudNoise.packVer >= 4);
+      const edgeLight = !!((skyfix || clearLight) && profile && cloudNoise.packVer >= 4);
       const skyLayout = profile ? layout(device, "atmosphere", [L.tex(0, "f", "float", "3d"), ...edgeLight ? [L.tex(1, "f", "float", "3d"), L.samp(2, "f")] : []]) : null;
       sub3.push(renderPipeline(device, "sky", profile ? [lFrame, skyLayout] : [lFrame], profile ? skyPass(true, edgeLight) : SKY_PASS, {
         targets: [{ format: hdrFormat }],
@@ -54391,7 +54665,7 @@ var Engine = class {
     this._seen = (x, z, s) => this.lod._visibleNode(x, z, s);
     const profile = aaa.skyProfile;
     this.sRepTri = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat" });
-    const edgeLight = !!(skyfix && profile && cloudNoise.packVer >= 4);
+    const edgeLight = !!((skyfix || clearLight) && profile && cloudNoise.packVer >= 4);
     const skyLayout = profile ? layout(device, "atmosphere", [
       L.tex(0, "f", "float", "3d"),
       ...edgeLight ? [L.tex(1, "f", "float", "3d"), L.samp(2, "f")] : []
@@ -55116,7 +55390,7 @@ var Engine = class {
     p[3] = (h - 0.5) / this.ch;
     p[4] = (sky.exposure || 0.72) * exposureScale(twilight2) * (1 + 0.9 * (scene2.fx ? scene2.fx.flash : 0));
     p[5] = scene2.hurt || 0;
-    this.sharpen ??= ((q) => q === null ? 0.07 : +q || 0)(typeof location !== "undefined" ? new URLSearchParams(location.search).get("sharpen") : null);
+    this.sharpen ??= ((q) => q === null ? clearLight ? 0.135 : 0.07 : +q || 0)(typeof location !== "undefined" ? new URLSearchParams(location.search).get("sharpen") : null);
     const sharpMix = phonePace ? ss4(1, 0.86, RES_STEPS[this.resLevel]) : this.resLevel >= 5 ? ss4(0.9, 0.5, w / this.cw) : 0;
     p[6] = !bypass && this.sharpen > 0 ? this.sharpen * sharpMix : 0;
     this._swordSeam(scene2.world.sword, cam, scene2.player, p);
@@ -55983,7 +56257,7 @@ var Engine = class {
     const cloudy = wsky.cloudiness === void 0 ? 0.5 : wsky.cloudiness, squall = wsky.squall || 0;
     if (!sd || sd.place !== cl || Math.abs(cloudy - sd.env.cloudiness) > 0.05 || Math.abs(squall - sd.env.squall) > 0.1) {
       if (!sd || sd.place !== cl) {
-        sd = this.cloudSeeds = new CloudSeeds(cl);
+        sd = this.cloudSeeds = new CloudSeeds(cl, scene2.sky);
         new CloudBodies(sd);
         this._bodiesSent = 0;
       }
@@ -67887,7 +68161,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.HQJHDEET.js"),
+    import("./fallback.XK4BH4XN.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
