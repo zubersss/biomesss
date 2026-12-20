@@ -1,4 +1,4 @@
-// node_modules/three/build/three.core.js
+// ../biomesss/node_modules/three/build/three.core.js
 var REVISION = "187";
 var PCFShadowMap = 1;
 var VSMShadowMap = 3;
@@ -12385,7 +12385,7 @@ if (typeof window !== "undefined") {
   }
 }
 
-// node_modules/three/build/three.module.js
+// ../biomesss/node_modules/three/build/three.module.js
 var alphahash_fragment = "#ifdef USE_ALPHAHASH\n	if ( diffuseColor.a < getAlphaHashThreshold( vPosition ) ) discard;\n#endif";
 var alphahash_pars_fragment = "#ifdef USE_ALPHAHASH\n	const float ALPHA_HASH_SCALE = 0.05;\n	float hash2D( vec2 value ) {\n		return fract( 1.0e4 * sin( 17.0 * value.x + 0.1 * value.y ) * ( 0.1 + abs( sin( 13.0 * value.y + value.x ) ) ) );\n	}\n	float hash3D( vec3 value ) {\n		return hash2D( vec2( hash2D( value.xy ), value.z ) );\n	}\n	float getAlphaHashThreshold( vec3 position ) {\n		float maxDeriv = max(\n			length( dFdx( position.xyz ) ),\n			length( dFdy( position.xyz ) )\n		);\n		float pixScale = 1.0 / ( ALPHA_HASH_SCALE * maxDeriv );\n		vec2 pixScales = vec2(\n			exp2( floor( log2( pixScale ) ) ),\n			exp2( ceil( log2( pixScale ) ) )\n		);\n		vec2 alpha = vec2(\n			hash3D( floor( pixScales.x * position.xyz ) ),\n			hash3D( floor( pixScales.y * position.xyz ) )\n		);\n		float lerpFactor = fract( log2( pixScale ) );\n		float x = ( 1.0 - lerpFactor ) * alpha.x + lerpFactor * alpha.y;\n		float a = min( lerpFactor, 1.0 - lerpFactor );\n		vec3 cases = vec3(\n			x * x / ( 2.0 * a * ( 1.0 - a ) ),\n			( x - 0.5 * a ) / ( 1.0 - a ),\n			1.0 - ( ( 1.0 - x ) * ( 1.0 - x ) / ( 2.0 * a * ( 1.0 - a ) ) )\n		);\n		float threshold = ( x < ( 1.0 - a ) )\n			? ( ( x < a ) ? cases.x : cases.y )\n			: cases.z;\n		return clamp( threshold , 1.0e-6, 1.0 );\n	}\n#endif";
 var alphamap_fragment = "#ifdef USE_ALPHAMAP\n	diffuseColor.a *= texture2D( alphaMap, vAlphaMapUv ).g;\n#endif";
@@ -13681,7 +13681,7 @@ var DATA = new Uint16Array([
   1183
 ]);
 
-// node_modules/three-mesh-bvh/src/core/Constants.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/Constants.js
 var CENTER = 0;
 var AVERAGE = 1;
 var SAH = 2;
@@ -13707,7 +13707,7 @@ var DEFAULT_OPTIONS = {
   [SKIP_GENERATION]: false
 };
 
-// node_modules/three-mesh-bvh/src/utils/ArrayBoxUtilities.js
+// ../biomesss/node_modules/three-mesh-bvh/src/utils/ArrayBoxUtilities.js
 function arrayToBox(nodeIndex32, array, target) {
   target.min.x = array[nodeIndex32];
   target.min.y = array[nodeIndex32 + 1];
@@ -13750,7 +13750,7 @@ function computeSurfaceArea(bounds) {
   return 2 * (d0 * d1 + d1 * d2 + d2 * d0);
 }
 
-// node_modules/three-mesh-bvh/src/core/utils/nodeBufferUtils.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/utils/nodeBufferUtils.js
 function IS_LEAF(n16, uint16Array) {
   return uint16Array[n16 + 15] === IS_LEAFNODE_FLAG;
 }
@@ -13774,7 +13774,7 @@ function BOUNDING_DATA_INDEX(n32) {
   return n32;
 }
 
-// node_modules/three-mesh-bvh/src/core/build/computeBoundsUtils.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/build/computeBoundsUtils.js
 function getBounds(primitiveBounds, offset, count, target, centroidTarget) {
   let minx = Infinity;
   let miny = Infinity;
@@ -13829,7 +13829,7 @@ function getBounds(primitiveBounds, offset, count, target, centroidTarget) {
   centroidTarget[5] = cmaxz;
 }
 
-// node_modules/three-mesh-bvh/src/core/build/splitUtils.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/build/splitUtils.js
 var BIN_COUNT = 8;
 var SWEEP_COUNT = 8;
 var binCounts = /* @__PURE__ */ new Int32Array(BIN_COUNT);
@@ -13995,7 +13995,7 @@ function getAverage(primitiveBounds, offset, count, axis) {
   return avg / count;
 }
 
-// node_modules/three-mesh-bvh/src/core/build/sortUtils.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/build/sortUtils.js
 function partition(buffer, stride, primitiveBounds, offset, count, split) {
   let left = offset;
   let right = offset + count - 1;
@@ -14030,7 +14030,7 @@ function partition(buffer, stride, primitiveBounds, offset, count, split) {
   }
 }
 
-// node_modules/three-mesh-bvh/src/core/build/buildTree.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/build/buildTree.js
 var MAX_POINTER = Math.pow(2, 32);
 var _nodeBounds = /* @__PURE__ */ new Float32Array(6);
 var _centroidBounds = /* @__PURE__ */ new Float32Array(6);
@@ -14123,7 +14123,7 @@ function buildPackedTree(bvh, options) {
   });
 }
 
-// node_modules/three-mesh-bvh/src/utils/PrimitivePool.js
+// ../biomesss/node_modules/three-mesh-bvh/src/utils/PrimitivePool.js
 var PrimitivePool = class {
   constructor(getNewPrimitive) {
     this._getNewPrimitive = getNewPrimitive;
@@ -14142,7 +14142,7 @@ var PrimitivePool = class {
   }
 };
 
-// node_modules/three-mesh-bvh/src/core/utils/BufferStack.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/utils/BufferStack.js
 var _BufferStack = class {
   constructor() {
     this.float32Array = null;
@@ -14172,7 +14172,7 @@ var _BufferStack = class {
 };
 var BufferStack = /* @__PURE__ */ new _BufferStack();
 
-// node_modules/three-mesh-bvh/src/core/cast/shapecast.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/cast/shapecast.js
 var _box1;
 var _box2;
 var boxStack = [];
@@ -14294,7 +14294,7 @@ function shapecastTraverse(nodeIndex32, geometry, intersectsBoundsFunc, intersec
   }
 }
 
-// node_modules/three-mesh-bvh/src/core/cast/bvhcast.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/cast/bvhcast.js
 var _bufferStack1 = /* @__PURE__ */ new BufferStack.constructor();
 var _bufferStack2 = /* @__PURE__ */ new BufferStack.constructor();
 var _boxPool = /* @__PURE__ */ new PrimitivePool(() => new Box3());
@@ -14565,7 +14565,7 @@ function _traverse(node1Index32, node2Index32, matrix2to1, matrix1to2, intersect
   return result;
 }
 
-// node_modules/three-mesh-bvh/src/core/BVHTraversalHelper.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/BVHTraversalHelper.js
 var BVHTraversalHelper = new class {
   constructor() {
     let buffer = null;
@@ -14645,10 +14645,10 @@ var BVHTraversalHelper = new class {
   }
 }();
 
-// node_modules/three-mesh-bvh/src/utils/Revision.generated.js
+// ../biomesss/node_modules/three-mesh-bvh/src/utils/Revision.generated.js
 var REVISION2 = "0.10.1";
 
-// node_modules/three-mesh-bvh/src/core/BVH.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/BVH.js
 var _tempBox = /* @__PURE__ */ new Box3();
 var _tempBuffer = /* @__PURE__ */ new Float32Array(6);
 if (typeof window !== "undefined") {
@@ -14899,12 +14899,12 @@ var BVH = class {
   }
 };
 
-// node_modules/three-mesh-bvh/src/utils/BufferUtils.js
+// ../biomesss/node_modules/three-mesh-bvh/src/utils/BufferUtils.js
 function isSharedArrayBufferSupported() {
   return typeof SharedArrayBuffer !== "undefined";
 }
 
-// node_modules/three-mesh-bvh/src/core/build/geometryUtils.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/build/geometryUtils.js
 function getVertexCount(geo) {
   return geo.index ? geo.index.count : geo.attributes.position.count;
 }
@@ -14991,7 +14991,7 @@ function getRootPrimitiveRanges(geo, range, stride) {
   return ranges;
 }
 
-// node_modules/three-mesh-bvh/src/core/GeometryBVH.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/GeometryBVH.js
 function generateIndirectBuffer(ranges, useSharedArrayBuffer) {
   const lastRange = ranges[ranges.length - 1];
   const useUint32 = lastRange.offset + lastRange.count > 2 ** 16;
@@ -15081,7 +15081,7 @@ var GeometryBVH = class extends BVH {
   }
 };
 
-// node_modules/three-mesh-bvh/src/math/SeparatingAxisBounds.js
+// ../biomesss/node_modules/three-mesh-bvh/src/math/SeparatingAxisBounds.js
 var SeparatingAxisBounds = class {
   constructor() {
     this.min = Infinity;
@@ -15139,7 +15139,7 @@ SeparatingAxisBounds.prototype.setFromBox = /* @__PURE__ */ (function() {
   };
 })();
 
-// node_modules/three-mesh-bvh/src/math/MathUtilities.js
+// ../biomesss/node_modules/three-mesh-bvh/src/math/MathUtilities.js
 var closestPointLineToLine = /* @__PURE__ */ (function() {
   const dir1 = /* @__PURE__ */ new Vector3();
   const dir2 = /* @__PURE__ */ new Vector3();
@@ -15257,7 +15257,7 @@ var sphereIntersectTriangle = /* @__PURE__ */ (function() {
   };
 })();
 
-// node_modules/three-mesh-bvh/src/math/ExtendedTriangle.js
+// ../biomesss/node_modules/three-mesh-bvh/src/math/ExtendedTriangle.js
 var componentKeys = ["x", "y", "z"];
 var ZERO_EPSILON = 1e-15;
 var ZERO_EPSILON_SQR = ZERO_EPSILON * ZERO_EPSILON;
@@ -15750,7 +15750,7 @@ ExtendedTriangle.prototype.distanceToTriangle = /* @__PURE__ */ (function() {
   };
 })();
 
-// node_modules/three-mesh-bvh/src/math/OrientedBox.js
+// ../biomesss/node_modules/three-mesh-bvh/src/math/OrientedBox.js
 var OrientedBox = class {
   constructor(min, max, matrix) {
     this.isOrientedBox = true;
@@ -16017,7 +16017,7 @@ OrientedBox.prototype.distanceToBox = /* @__PURE__ */ (function() {
   };
 })();
 
-// node_modules/three-mesh-bvh/src/utils/ExtendedTrianglePool.js
+// ../biomesss/node_modules/three-mesh-bvh/src/utils/ExtendedTrianglePool.js
 var ExtendedTrianglePoolBase = class extends PrimitivePool {
   constructor() {
     super(() => new ExtendedTriangle());
@@ -16025,7 +16025,7 @@ var ExtendedTrianglePoolBase = class extends PrimitivePool {
 };
 var ExtendedTrianglePool = /* @__PURE__ */ new ExtendedTrianglePoolBase();
 
-// node_modules/three-mesh-bvh/src/core/cast/closestPointToPoint.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/cast/closestPointToPoint.js
 var temp = /* @__PURE__ */ new Vector3();
 var temp1 = /* @__PURE__ */ new Vector3();
 function closestPointToPoint(bvh, point, target = {}, minThreshold = 0, maxThreshold = Infinity) {
@@ -16066,7 +16066,7 @@ function closestPointToPoint(bvh, point, target = {}, minThreshold = 0, maxThres
   return target;
 }
 
-// node_modules/three-mesh-bvh/src/utils/ThreeRayIntersectUtilities.js
+// ../biomesss/node_modules/three-mesh-bvh/src/utils/ThreeRayIntersectUtilities.js
 var IS_GT_REVISION_169 = parseInt(REVISION) >= 169;
 var IS_LT_REVISION_161 = parseInt(REVISION) <= 161;
 var _vA = /* @__PURE__ */ new Vector3();
@@ -16203,7 +16203,7 @@ function intersectTri(geometry, materialOrSide, ray, tri, intersections, near, f
   return null;
 }
 
-// node_modules/three-mesh-bvh/src/utils/TriangleUtilities.js
+// ../biomesss/node_modules/three-mesh-bvh/src/utils/TriangleUtilities.js
 function setTriangle(tri, i, index, pos) {
   const ta = tri.a;
   const tb = tri.b;
@@ -16227,7 +16227,7 @@ function setTriangle(tri, i, index, pos) {
   tc.z = pos.getZ(i2);
 }
 
-// node_modules/three-mesh-bvh/src/core/utils/iterationUtils.generated.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/utils/iterationUtils.generated.js
 function intersectTris(bvh, materialOrSide, ray, offset, count, intersections, near, far) {
   const { geometry, _indirectBuffer } = bvh;
   for (let i = offset, end = offset + count; i < end; i++) {
@@ -16264,7 +16264,7 @@ function iterateOverTriangles(offset, count, bvh, intersectsTriangleFunc, contai
   return false;
 }
 
-// node_modules/three-mesh-bvh/src/core/cast/refit.generated.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/cast/refit.generated.js
 function refit(bvh, nodeIndices = null) {
   if (nodeIndices && Array.isArray(nodeIndices)) {
     nodeIndices = new Set(nodeIndices);
@@ -16363,7 +16363,7 @@ function refit(bvh, nodeIndices = null) {
   }
 }
 
-// node_modules/three-mesh-bvh/src/core/utils/intersectUtils.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/utils/intersectUtils.js
 function intersectsNodeBounds(nodeIndex32, array, ray, near, far) {
   let tmin, tmax, tymin, tymax, tzmin, tzmax;
   const invdirx = 1 / ray.direction.x, invdiry = 1 / ray.direction.y, invdirz = 1 / ray.direction.z;
@@ -16406,7 +16406,7 @@ function intersectsNodeBounds(nodeIndex32, array, ray, near, far) {
   return tmin <= far && tmax >= near;
 }
 
-// node_modules/three-mesh-bvh/src/core/utils/iterationUtils_indirect.generated.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/utils/iterationUtils_indirect.generated.js
 function intersectTris_indirect(bvh, materialOrSide, ray, offset, count, intersections, near, far) {
   const { geometry, _indirectBuffer } = bvh;
   for (let i = offset, end = offset + count; i < end; i++) {
@@ -16444,7 +16444,7 @@ function iterateOverTriangles_indirect(offset, count, bvh, intersectsTriangleFun
   return false;
 }
 
-// node_modules/three-mesh-bvh/src/core/cast/raycast.generated.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/cast/raycast.generated.js
 function raycast(bvh, root, materialOrSide, ray, intersects, near, far) {
   BufferStack.setBuffer(bvh._roots[root]);
   if (intersectsNodeBounds(0, BufferStack.float32Array, ray, near, far)) {
@@ -16472,7 +16472,7 @@ function _raycast(nodeIndex32, bvh, materialOrSide, ray, intersects, near, far) 
   }
 }
 
-// node_modules/three-mesh-bvh/src/core/cast/raycastFirst.generated.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/cast/raycastFirst.generated.js
 var _xyzFields = ["x", "y", "z"];
 function raycastFirst(bvh, root, materialOrSide, ray, near, far) {
   BufferStack.setBuffer(bvh._roots[root]);
@@ -16526,7 +16526,7 @@ function _raycastFirst(nodeIndex32, bvh, materialOrSide, ray, near, far) {
   }
 }
 
-// node_modules/three-mesh-bvh/src/core/cast/intersectsGeometry.generated.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/cast/intersectsGeometry.generated.js
 var boundingBox = /* @__PURE__ */ new Box3();
 var triangle = /* @__PURE__ */ new ExtendedTriangle();
 var triangle2 = /* @__PURE__ */ new ExtendedTriangle();
@@ -16611,7 +16611,7 @@ function _intersectsGeometry(nodeIndex32, bvh, otherGeometry, geometryToBvh, cac
   }
 }
 
-// node_modules/three-mesh-bvh/src/core/cast/closestPointToGeometry.generated.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/cast/closestPointToGeometry.generated.js
 var tempMatrix = /* @__PURE__ */ new Matrix4();
 var obb3 = /* @__PURE__ */ new OrientedBox();
 var obb22 = /* @__PURE__ */ new OrientedBox();
@@ -16750,7 +16750,7 @@ function closestPointToGeometry(bvh, otherGeometry, geometryToBvh, target1 = {},
   return target1;
 }
 
-// node_modules/three-mesh-bvh/src/core/cast/refit_indirect.generated.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/cast/refit_indirect.generated.js
 function refit_indirect(bvh, nodeIndices = null) {
   if (nodeIndices && Array.isArray(nodeIndices)) {
     nodeIndices = new Set(nodeIndices);
@@ -16853,7 +16853,7 @@ function refit_indirect(bvh, nodeIndices = null) {
   }
 }
 
-// node_modules/three-mesh-bvh/src/core/cast/raycast_indirect.generated.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/cast/raycast_indirect.generated.js
 function raycast_indirect(bvh, root, materialOrSide, ray, intersects, near, far) {
   BufferStack.setBuffer(bvh._roots[root]);
   if (intersectsNodeBounds(0, BufferStack.float32Array, ray, near, far)) {
@@ -16881,7 +16881,7 @@ function _raycast2(nodeIndex32, bvh, materialOrSide, ray, intersects, near, far)
   }
 }
 
-// node_modules/three-mesh-bvh/src/core/cast/raycastFirst_indirect.generated.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/cast/raycastFirst_indirect.generated.js
 var _xyzFields2 = ["x", "y", "z"];
 function raycastFirst_indirect(bvh, root, materialOrSide, ray, near, far) {
   BufferStack.setBuffer(bvh._roots[root]);
@@ -16935,7 +16935,7 @@ function _raycastFirst2(nodeIndex32, bvh, materialOrSide, ray, near, far) {
   }
 }
 
-// node_modules/three-mesh-bvh/src/core/cast/intersectsGeometry_indirect.generated.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/cast/intersectsGeometry_indirect.generated.js
 var boundingBox2 = /* @__PURE__ */ new Box3();
 var triangle3 = /* @__PURE__ */ new ExtendedTriangle();
 var triangle22 = /* @__PURE__ */ new ExtendedTriangle();
@@ -17021,7 +17021,7 @@ function _intersectsGeometry2(nodeIndex32, bvh, otherGeometry, geometryToBvh, ca
   }
 }
 
-// node_modules/three-mesh-bvh/src/core/cast/closestPointToGeometry_indirect.generated.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/cast/closestPointToGeometry_indirect.generated.js
 var tempMatrix2 = /* @__PURE__ */ new Matrix4();
 var obb5 = /* @__PURE__ */ new OrientedBox();
 var obb24 = /* @__PURE__ */ new OrientedBox();
@@ -17163,7 +17163,7 @@ function closestPointToGeometry_indirect(bvh, otherGeometry, geometryToBvh, targ
   return target1;
 }
 
-// node_modules/three-mesh-bvh/src/utils/GeometryRayIntersectUtilities.js
+// ../biomesss/node_modules/three-mesh-bvh/src/utils/GeometryRayIntersectUtilities.js
 function convertRaycastIntersect(hit, object, raycaster) {
   if (hit === null) {
     return null;
@@ -17174,7 +17174,7 @@ function convertRaycastIntersect(hit, object, raycaster) {
   return hit;
 }
 
-// node_modules/three-mesh-bvh/src/core/MeshBVH.js
+// ../biomesss/node_modules/three-mesh-bvh/src/core/MeshBVH.js
 var _obb = /* @__PURE__ */ new OrientedBox();
 var _ray = /* @__PURE__ */ new Ray();
 var _direction = /* @__PURE__ */ new Vector3();

@@ -113,9 +113,9 @@ import {
   weatherOn,
   wideLight,
   windProfile
-} from "./chunk.ILZWXXUD.js";
+} from "./chunk.CMUB7WNU.js";
 
-// node_modules/bvh.js/build/index.js
+// ../biomesss/node_modules/bvh.js/build/index.js
 function E(e, t, i) {
   i[0] = e[0] > t[0] ? t[0] : e[0], i[1] = e[1] < t[1] ? t[1] : e[1], i[2] = e[2] > t[2] ? t[2] : e[2], i[3] = e[3] < t[3] ? t[3] : e[3], i[4] = e[4] > t[4] ? t[4] : e[4], i[5] = e[5] < t[5] ? t[5] : e[5];
 }
@@ -576,7 +576,7 @@ function B(e, t) {
   return t[0] = i.x, t[1] = n.x, t[2] = i.y, t[3] = n.y, t[4] = i.z, t[5] = n.z, t;
 }
 
-// node_modules/@three.ez/instanced-mesh/build/index.js
+// ../biomesss/node_modules/@three.ez/instanced-mesh/build/index.js
 var Lt = class {
   /**
    * This object is instantiated automatically by setting `createEntities` to `true` in the `InstancedMesh2` constructor parameters.
@@ -2395,7 +2395,7 @@ function avatar(scene, asset) {
   };
 }
 
-// node_modules/quarks.core/dist/quarks.core.esm.js
+// ../biomesss/node_modules/quarks.core/dist/quarks.core.esm.js
 var _lut = ["00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "0a", "0b", "0c", "0d", "0e", "0f", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "1a", "1b", "1c", "1d", "1e", "1f", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "2a", "2b", "2c", "2d", "2e", "2f", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "3a", "3b", "3c", "3d", "3e", "3f", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "4a", "4b", "4c", "4d", "4e", "4f", "50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "5a", "5b", "5c", "5d", "5e", "5f", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "6a", "6b", "6c", "6d", "6e", "6f", "70", "71", "72", "73", "74", "75", "76", "77", "78", "79", "7a", "7b", "7c", "7d", "7e", "7f", "80", "81", "82", "83", "84", "85", "86", "87", "88", "89", "8a", "8b", "8c", "8d", "8e", "8f", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99", "9a", "9b", "9c", "9d", "9e", "9f", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "aa", "ab", "ac", "ad", "ae", "af", "b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9", "ba", "bb", "bc", "bd", "be", "bf", "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "ca", "cb", "cc", "cd", "ce", "cf", "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9", "da", "db", "dc", "dd", "de", "df", "e0", "e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "e9", "ea", "eb", "ec", "ed", "ee", "ef", "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "fa", "fb", "fc", "fd", "fe", "ff"];
 var _seed = 1234567;
 var DEG2RAD = Math.PI / 180;
@@ -8144,7 +8144,7 @@ function loadPlugin(plugin) {
   }
 }
 
-// node_modules/three.quarks/dist/three.quarks.esm.js
+// ../biomesss/node_modules/three.quarks/dist/three.quarks.esm.js
 var MeshSurfaceEmitter = class _MeshSurfaceEmitter {
   get geometry() {
     return this._geometry;
@@ -11044,7 +11044,7 @@ function weather(scene, land) {
   };
 }
 
-// node_modules/postprocessing/build/index.js
+// ../biomesss/node_modules/postprocessing/build/index.js
 var fullscreenGeometry = /* @__PURE__ */ (() => {
   const vertices = new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]);
   const uvs = new Float32Array([0, 0, 2, 0, 0, 2]);
@@ -16251,9 +16251,12 @@ function landscape(scene, map, light) {
       outgoingLight=mix(outgoingLight,diffuseColor.rgb*illumination,abs(signedDay)*.94);
       if(orbLight.w>0.){
         vec3 d=orbLight.xyz-surfacePoint.xyz;
-        float u=dot(d,d)/max(1.,orbLight.w*orbLight.w);
+        float d2=dot(d,d);
+        float u=d2/max(1.,orbLight.w*orbLight.w);
         float f=max(0.,1.-u);
-        outgoingLight+=diffuseColor.rgb*vec3(1.,.76,.45)*(.28*orbState.x*f*f/(1.+4.*u));
+        // Add only a little bounced light to the direct point light.
+        // A wider cast should still leave distant trees in shadow.
+        outgoingLight+=diffuseColor.rgb*vec3(1.,.94,.84)*(.09*sqrt(orbState.x)*f*f/(1.+3.8*u+.012*d2));
         if(surfacePoint.w>.005 && d.y>0. && f>0.){
           vec3 viewDir=normalize(cameraPosition-surfacePoint.xyz);
           vec2 rip=sin(surfacePoint.xz*vec2(3.7,9.)+orbState.y*vec2(.9,-1.3));
@@ -16262,7 +16265,7 @@ function landscape(scene, map, light) {
           vec3 miss=d-ray*t;
           float radius=.33+.046*t;
           float spot=1./(1.+dot(miss,miss)/(radius*radius));
-          outgoingLight+=vec3(1.,.75,.42)*sqrt(orbState.x)*spot*spot*f*f*
+          outgoingLight+=vec3(1.,.96,.89)*sqrt(orbState.x)*spot*spot*f*f*
             smoothstep(.005,.16,surfacePoint.w)*(.72+3.*pow(1.-clamp(viewDir.y,0.,1.),5.));
         }
       }
@@ -16319,7 +16322,7 @@ function explore({ canvas, map, asset, around, player, camera, touch, shell }) {
   const fill = dawn ? new HemisphereLight(12770303, 12294004, 1.35) : new HemisphereLight(15398399, 11707268, 1.6);
   scene.add(sun, sun.target, fill);
   const hour = new URLSearchParams(location.search).get("hour");
-  const skies = [12113375, 10908785, 2635860].map((x) => new Color(x));
+  const skies = [11258325, 9791334, 1912134].map((x) => new Color(x));
   const background = new Color().copy(scene.background);
   const keys = [16772296, 16751461, 8826111].map((x) => new Color(x));
   let target = twilight ? hour === "night" ? 2 : hour === "dusk" ? 1 : 0 : 0, value = target, lastTap = -Infinity;
@@ -16329,15 +16332,15 @@ function explore({ canvas, map, asset, around, player, camera, touch, shell }) {
     scene.background.copy(background);
     scene.fog.color.copy(scene.background);
     sun.color.lerpColors(keys[a], keys[a + 1], k2);
-    sun.intensity = 1.85 - 0.69 * value;
-    fill.intensity = 1.35 - 0.53 * value;
+    sun.intensity = (1.85 - 0.69 * value) * (0.92 - 0.08 * value);
+    fill.intensity = (1.35 - 0.53 * value) * (0.9 - 0.12 * value);
   }
   if (twilight) grade();
   const globe = lightPower ? new SunLight() : null;
   let point, bulb;
   if (globe) {
-    point = new PointLight(16756313, 0, 12);
-    bulb = new Mesh(new IcosahedronGeometry(0.24, 1), new MeshBasicMaterial({ color: 16768395 }));
+    point = new PointLight(16774889, 0, 12);
+    bulb = new Mesh(new IcosahedronGeometry(0.24, 1), new MeshBasicMaterial({ color: 16775922 }));
     scene.add(point, bulb);
     touch.setSel(LIGHT);
   }
