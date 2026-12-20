@@ -1,17 +1,30 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-globalThis.location={search:'?dawn=1&v=1220'};
+globalThis.location={search:'?dawn=1&v=1234'};
 const {weatherShader}=await import('../../src/gpu/wgsl/weather.js');
 const {gradePalette}=await import('../../src/gpu/palette.js');
 const {LANTERN}=await import('../../src/gpu/wgsl/lantern.js');
 
-test('orb uses the amber emitter with or without the solar atlas',()=>{
+test('orb uses the warm white emitter with or without the solar atlas',()=>{
   for(const atlas of [true,false]){
     const shade=weatherShader(null,512,atlas);
     assert.match(shade,/let heart=/);
+    assert.match(shade,/let warm=lampTint\(\)/);
     assert.doesNotMatch(shade,/let arches=/);
   }
   assert.match(LANTERN,/lampTint\(\)\*trail/);
+  assert.match(LANTERN,/mix\(vec3f\(1\.,\.89,\.74\),vec3f\(1\.,\.95,\.88\)/);
+});
+test('distant leaves keep RGB light and mobile water reflects spells even with no orb',async()=>{
+  const [{TREE_FAR},{phoneWater}]=await Promise.all([
+    import('../../src/gpu/plants.js'), import('../../src/gpu/wgsl/mobile-land.js')
+  ]);
+  assert.match(TREE_FAR,/o\.tw = vec4f\(lampFill\(C\), 0\.\)/);
+  assert.match(TREE_FAR,/alb\*v\.tw\.rgb/);
+  assert.doesNotMatch(TREE_FAR,/lampFill\(C\)\.r\b|lampTint\(\)\*v\.tr\.w/);
+  assert.match(phoneWater,/dynLightsMirror\(v\.world,filmRay,filmFres\)/);
+  assert.match(phoneWater,/dynLightsMirror\(v\.world,rd,waveFres\)/);
+  assert.doesNotMatch(phoneWater,/F\.lamp\.w>0\./);
 });
 test('tone lookup keeps the endpoints and ordered greys with quieter midtones',()=>{
   for(const map of ['prairie','snow','jungle','desert']){

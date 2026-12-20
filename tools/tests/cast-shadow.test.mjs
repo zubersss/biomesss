@@ -7,7 +7,8 @@ globalThis.location={search:'?dawn=1'};
 const {TravellerMotion,TRAVELLER_FLOATS}=await import('../../src/game/traveller.js');
 const {FRAME_FLOATS,FRAME}=await import('../../src/gpu/wgsl/common.js');
 const {SunLight}=await import('../../src/game/light.js');
-const casterStart=868+16; // visibility mask, local sky, four grain bank offsets
+const casterStart=868+16+16; // visibility mask, local sky, four Gather and four Whirl offsets
+assert.match(FRAME,/whirlStep : array<vec4f,4>/);
 assert.equal(FRAME_FLOATS,casterStart+SHADOW_FLOATS);
 assert.match(FRAME,/caster : array<vec4f,9>/);
 assert.match(FRAME,/vis\*=travellerShade/);

@@ -56,7 +56,9 @@ function route(query){
 }
 const stable=route('');
 assert.equal(stable.least,65536);
-assert.equal(route('poolfit=0').least,16384);
+// The fallback policy also counts late frames per 90, so two isolated
+// misses no longer drop three quarters of the field (build 1233).
+assert.equal(route('poolfit=0').least,65536);
 // Genuine pressure can still halve the pool. A trial restores full
 // density after the GPU has room again, even at a low thermal estimate.
 let firstDrop=0;

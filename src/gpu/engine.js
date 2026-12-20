@@ -10,8 +10,10 @@ import { TerrainLOD, GRID } from './terrainlod.js';
 import { PortalView } from './portal.js';
 import { Sim } from './sim.js';
 import { timeShown } from '../game/powers.js';
+import { STAR, WALL, BOLT, FORK, BEAM, RUPTURE, DOME, BLUE, CRIMSON } from '../game/arcana.js';
+import { SunLight } from '../game/light.js';
 import { bendParams, bendAtPoint, bendMost } from '../game/bendwarp.js';
-import { STORM_SLOTS, STORM_FLOATS } from './wgsl/sim.js';
+import { STORM_SLOTS, STORM_FLOATS, SIM_WHIRLS } from './wgsl/sim.js';
 import { FRAME_FLOATS, GRAIN_FRAME, DYN_FRAME, CLOUD_DIP } from './wgsl/common.js';
 import { WeatherBudget,weatherOn,windProfile } from '../core/weather.js';
 import { WindWake, STRIDE as WAKE_STRIDE } from '../core/wake.js';
@@ -35,7 +37,7 @@ import { Plants } from './plants.js';
 import { Flowers } from './flowers.js';
 import { DEVILS, HOLE, DEVIL_VERTS } from './wgsl/devils.js';
 import { STREAKS, STREAK_SEG, STREAK_N } from './wgsl/streaks.js';
-import { POST, GLOW, BLUR, SHAFTS_ON, GLOW_ON } from './wgsl/post.js';
+import { POST, GLOW, BLUR, SHAFTS_ON, GLOW_ON, exposureScale } from './wgsl/post.js';
 import { buildFigure, FIGURE, SWING_KEYS, SWING_KEYS_VEC4, Robe } from './figure.js';
 import { Traveller, travellerAsset } from './traveller.js';
 import { SwordFx } from './swordfx.js';
@@ -235,6 +237,7 @@ export async function prewarmEngine(gpu, placeId, initialSchedule = 2, altCache 
 
 export class Engine {
   constructor(gpu) {
+    if (sandboxV2 && lantern) this.spellShadow = new SunLight();
     this.gpu = gpu; this.device = gpu.device;
     this.resLevel = cappedDisplay ? startResolution : 2;
     this.plantReach = 1;              // how far grass and scrub are drawn, as a share of their full reach
@@ -844,7 +847,9 @@ export class Engine {
     u[60] = w; u[61] = h; u[62] = 1 / w; u[63] = 1 / h;
     u[64] = this.lod.range0; u[65] = 0.7; u[66] = this.lod.hc; u[67] = 0;
     u[68] = scene.player.x; u[69] = scene.player.y; u[70] = scene.player.z; u[71] = scene.player.yaw;
-    const visiblePool = this.scatter ? this.scatter.update(this.sim,scene) : this.sim.particleCount;
+    const pool = this.sim.particleBudget, requested = this.sim.particleCount;
+    const visiblePool = pool.update(requested, this.scatter ? this.scatter.update(this.sim,scene) : requested, scene.playerDt || scene.dt || 1/30);
+    u[251] = pool.edge;  // F.flora[6].w, last visible particle slot before workgroup rounding
     u[72] = smoothClouds || stillClouds ? depthPhase(this.frameNo) : this.frameNo;
     u[73] = scene.dt; u[74] = this.scatter ? this.scatter.pressure : 0; u[75] = 2 * Math.tan(cam.fov / 2) / h;
     // the camera's right and up, for cards that face the eye (rows of the view matrix)
@@ -892,6 +897,7 @@ export class Engine {
     u[248] = this.flowers.mid2[0]; u[249] = this.flowers.mid2[1]; u[250] = this.flowers.fade2;
     if(sward){u[244]=u[248]=cam.x;u[245]=u[249]=cam.z;}
     u[252] = this.flowers.mid3[0]; u[253] = this.flowers.mid3[1]; u[254] = this.flowers.fade3; u.set(this.grass, 256);
+    u[255] = BANK_DRAW_CAP * (this.sim.powderScale ?? 1);
     u.set(this.farView, 368);
     u.set(this.worldPos, 380);
     u[416] = this.farShape ?? 1;
@@ -917,11 +923,21 @@ export class Engine {
     if(lightPower && scene.light?.power>0 && this.parts.lamp!==false){
       scene.light.write(u,this.frameUBO.u32,this.weatherCount);
       this.weatherCount+=10;
-    }else if(lightPower && (scene.arcana?.count || scene.arcana?.flash?.life>0 || scene.arcana?.burst?.life>0) && this.parts.lamp!==false){
+    }else if(!sandboxV2 && lightPower && (scene.arcana?.count || scene.arcana?.flash?.life>0 || scene.arcana?.burst?.life>0) && this.parts.lamp!==false){
       const spill=scene.arcana.spill(this.sim.map);
       if(spill)spill.write(u,this.frameUBO.u32,this.weatherCount);
     }
-    if(sandboxV2)this._packDynLights(u,scene);
+    if(sandboxV2){
+      this._packDynLights(u,scene);
+      // Reuse the terrain visibility grid for the lead spell while the
+      // orb is idle. Keep the lamp itself off to avoid a second warm light.
+      if(this.spellShadow){
+        if(u[603]<=0 && u[DYN_FRAME+3]>0){
+          this.spellShadow.traceSource(this.sim.map,u[DYN_FRAME],u[DYN_FRAME+1],u[DYN_FRAME+2],scene.dt);
+          this.frameUBO.u32.set(this.spellShadow.visibility,608);
+        }else this.spellShadow.fresh=true;
+      }
+    }
     u.set(bp, 424);                 // (the bend: see above)
     u.set(cam.viewProj, 460);       // (picVP: the clouds' picture is read through the main eye)
     if (skyFit && phonePace) fitSky(this,w,h,this.skyBudget?.update(scene));
@@ -933,17 +949,20 @@ export class Engine {
     this._skyUniforms(u, scene, hwv, hhv, cwv, chv);
 
     const p = this.postUBO.data;
-    const nightLift = sandboxV2 ? 1 + 0.24 * ss(0.45, 1.0, sky.twilight || 0) : 1;
-    p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch; p[4] = (sky.exposure || 0.72) * nightLift * (1 + 0.9 * (scene.fx ? scene.fx.flash : 0)); p[5] = scene.hurt || 0;
+    const twilight = sky.twilight || 0;
+    p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch;
+    p[4] = (sky.exposure || 0.72) * exposureScale(twilight) * (1 + 0.9 * (scene.fx ? scene.fx.flash : 0));
+    p[5] = scene.hurt || 0;
     this.sharpen ??= (q => q === null ? 0.07 : +q || 0)(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sharpen') : null);
     // Use the existing contrast-limited filter only on reduced pictures.
     const sharpMix = phonePace ? ss(1, .86, RES_STEPS[this.resLevel]) :
       this.resLevel >= 5 ? ss(.9, .5, w / this.cw) : 0;
     p[6] = !bypass && this.sharpen > 0 ? this.sharpen * sharpMix : 0;
     this._swordSeam(scene.world.sword, cam, scene.player, p);
+    p[15] = ss(.65, 1, twilight);
     this._sunGlare(sky, cam, w, h, p);
     this._glowAndBeams(sky, cam, w, h, p);
-    p[31]=this.aaa.radiance?1:0;
+    p[31]=this.aaa.natural?1:0;
     device.queue.writeBuffer(this.postUBO, 0, p);
 
     const pl = scene.player, fu = this.figUBO.data;
@@ -953,7 +972,8 @@ export class Engine {
     this.traveller?.step(this, scene, fu);
     if (castShadow && u[603]>0) writeCaster(u, this.parts.figure && this.traveller?.motion, pl.yaw);
     if(this.grainFlow)this.sim.powderClock.presentation(u,GRAIN_FRAME,this.sim.steps,
-      this.parts.sim ? scene.world.particleBall : null);
+      this.parts.sim ? scene.world.particleBall : null,
+      this.parts.sim ? scene.world.whirls : null, this.sim.ubo.data, SIM_WHIRLS);
     device.queue.writeBuffer(this.frameUBO, 0, u);
     // Prepare both views from the same animation sample.
     const portals = scene.world && scene.world.portals; this.portal.prepare(portals, u, cam, w, h);
@@ -1193,8 +1213,25 @@ export class Engine {
   // (0 extra texture slots; zero heap allocation).
   _packDynLights(u, scene) {
     let n = 0;
+    if (this.parts?.lamp === false) {
+      u.fill(0, DYN_FRAME, DYN_FRAME + 64);
+      return;
+    }
     const add = (x, y, z, radius, r, g, b, power) => {
-      if (n >= 8 || !(radius > 0.5) || !(power > 0.02)) return;
+      if (n >= 8 || !(radius > 0.5) || !(power > 0.002)) return;
+      // The same impact can appear as a flash, an arc and a heat brush.
+      // Share one slot and smoothly hand off to the fading fire.
+      for (let i = 0; i < n; i++) {
+        const p = DYN_FRAME + i * 4, c = p + 32;
+        const dx = x - u[p], dy = y - u[p+1], dz = z - u[p+2];
+        if (dx*dx + dy*dy + dz*dz > 3.24) continue;
+        const weight = power / (power + u[c+3]);
+        u[p] += weight * dx; u[p+1] += weight * dy; u[p+2] += weight * dz;
+        u[p+3] += weight * (1 / radius - u[p+3]);
+        u[c] += weight * (r - u[c]); u[c+1] += weight * (g - u[c+1]); u[c+2] += weight * (b - u[c+2]);
+        u[c+3] = Math.max(power, u[c+3]);
+        return;
+      }
       const po = DYN_FRAME + n * 4, co = DYN_FRAME + 32 + n * 4;
       u[po] = x; u[po + 1] = y; u[po + 2] = z; u[po + 3] = 1 / radius;
       u[co] = r; u[co + 1] = g; u[co + 2] = b; u[co + 3] = power;
@@ -1204,24 +1241,29 @@ export class Engine {
     if (ar) {
       const b = ar.burst;
       if (b && b.life > 0) {
-        const k = b.life / 0.68, pw = 6.5 * b.power * k * k;
-        if (b.sky || b.wet) add(b.x, b.y + 1.5, b.z, Math.max(14, b.r * 2.8), 0.45, 0.78, 1.35, pw);
-        else add(b.x, b.y + 1.8, b.z, Math.max(16, b.r * 3.0), 1.35, 0.68, 0.22, pw);
+        const k = b.life / 0.68, pw = 4.5 * b.power * k * k;
+        if (b.sky || b.wet) add(b.x, b.y + 1.5, b.z, Math.max(14, b.r * 2.8), 0.62, 0.82, 1.10, pw);
+        else add(b.x, b.y + 1.5, b.z, Math.max(16, b.r * 3.0), 1, 0.83, 0.62, pw);
       }
       const fl = ar.flash;
       if (fl && fl.life > 0) {
         const k = fl.life / 0.38;
-        add(fl.x, fl.y + 1.0, fl.z, Math.max(10, fl.r * 1.4), 1.25, 0.85, 0.45, fl.power * k * k * 1.4);
+        add(fl.x, fl.y + 1.0, fl.z, Math.max(10, fl.r * 1.4), 1, 0.88, 0.73, fl.power * k * k);
       }
-      for (let i = 0; i < Math.min(ar.count || 0, 24) && n < 5; i++) {
+      for (let i = 0; i < ar.count && n < 5; i++) {
         const e = ar.effects[i];
-        if (!e || e.alpha < 0.08) continue;
-        // STAR=1, WALL=7, BEAM=2, BOLT=3, DOME=5, RUPTURE=10, FORK=11
-        if (e.type === 1) add(e.x, e.y, e.z, 16 + e.r * 5.5, 1.35, 0.78, 0.25, 1.8 + e.r * 0.9);
-        else if (e.type === 7) add(e.x, e.y + 1.8, e.z, 14 + e.r * 1.6, 1.30, 0.48, 0.14, 2.2 * e.alpha);
-        else if (e.type === 3 || e.type === 11) add(e.x + (e.dx || 0) * 0.5, e.y + (e.dy || 0) * 0.5, e.z + (e.dz || 0) * 0.5, 22, 0.45, 0.80, 1.45, 2.6 * e.alpha);
-        else if (e.type === 2) add(e.x + (e.dx || 0) * 0.85, e.y + (e.dy || 0) * 0.85, e.z + (e.dz || 0) * 0.85, 16, 1.35, 0.24, 0.20, 2.2 * e.alpha);
-        else if (e.type === 10) add(e.x, e.y + 1.0, e.z, Math.max(10, e.r * 4.5), 0.52, 0.65, 1.35, 1.5 * e.alpha);
+        if (!e || e.alpha <= 0) continue;
+        // Scatter a less saturated version of the emitter colour. Direction
+        // is a unit vector on stars and walls, a displacement on ribbons.
+        const blue = e.tint === BLUE, red = e.tint === CRIMSON;
+        const r = blue ? .48 : 1, g = blue ? .76 : red ? .34 : .83, b = blue ? 1.1 : red ? .28 : .62;
+        if (e.type === STAR) add(e.x, e.y, e.z, 12 + e.r * 5.5, r, g, b, (.65 + .63 * e.r) * e.alpha);
+        else if (e.type === WALL) add(e.x, e.y + 1.4, e.z, 12 + e.r * 1.6, 1, .61, .31, 2.2 * e.alpha);
+        else if (e.type === BOLT || e.type === FORK || e.type === BEAM) {
+          const t = e.type === BEAM ? .85 : .5;
+          add(e.x + e.dx*t, e.y + e.dy*t, e.z + e.dz*t, 16, r, g, b, 1.7 * e.alpha);
+        } else if (e.type === RUPTURE) add(e.x, e.y + 1, e.z, Math.max(10, e.r * 4.5), r, g, b, 1.25 * e.alpha);
+        else if (e.type === DOME) add(e.x, e.y + 1, e.z, Math.max(10, e.r * 4.5), r, g, b, 1.25 * e.alpha);
       }
     }
     const br = scene.world?.brushes;
@@ -1234,10 +1276,12 @@ export class Engine {
           // Fireballs (mode=2), active fire bursts & held flame
           const isBall = Math.abs(mode - 2) < 0.3;
           const rad = isBall ? Math.max(12, r * 6.5) : Math.max(10, Math.min(48, r * 2.2));
-          const pw = isBall ? 2.4 : Math.min(3.2, 0.6 + s / 2200);
-          add(x, y + (isBall ? 0.5 : 1.6), z, rad, 1.35, 0.56, 0.14, pw);
+          const pw = isBall ? 2.1 : Math.min(2.6, s / 1850);
+          // A swept fire wall writes opposite ends of its segment here.
+          const cx = isBall ? x : .5 * (x + br[k+8]), cz = isBall ? z : .5 * (z + br[k+9]);
+          add(cx, y + (isBall ? 0 : 1.6), cz, rad, 1, 0.58, 0.27, pw);
         } else if (kind === 6) {
-          add(x, y + 2.0, z, Math.max(18, r * 4.5), 0.62, 0.84, 1.45, Math.min(4.0, 1.5 + s * 2.0));
+          add(x, y + 2.0, z, Math.max(18, r * 4.5), 0.62, 0.84, 1.15, Math.min(3.5, s * 3.0));
         }
       }
     }

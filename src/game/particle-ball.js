@@ -19,6 +19,7 @@ export class ParticleBall {
   reset(){
     this.data.fill(0);
     this.discontinuous=false;
+    this.returning=false;
     this.driftSeconds=DRIFT_SECONDS;
     this.elapsed = 0;
     this.vx = this.vz = 0;
@@ -49,13 +50,17 @@ export class ParticleBall {
     const x=a[0],y=a[1],z=a[2],live=a[3]>0;
     let slot=-1;
     for(let i=0;i<96;i+=12){
-      if(b[i+3]===4 && b[i+7]===2 && b[i+6]>0){slot=i;break;}
+      if(b[i+3]!==4 || b[i+7]!==2 || b[i+6]<=0)continue;
+      if(i && powers.pulses[i/12-1]?.tag==='throw' && powers.pulses[i/12-1].detached)continue;
+      slot=i;break;
     }
     if(slot!==-1){
       const r=b[slot+2],strength=clamp(b[slot+6]/32,.08,1);
       const thrown=slot!==0 && powers.pulses[slot/12-1]?.tag==='throw';
       const mode=thrown?BALL_THROW:BALL_HELD;
       if(!live || a[6]!==mode){
+        this.returning=live && mode===BALL_HELD &&
+          Math.hypot(x-b[slot],z-b[slot+1]) < r*(1.6+clamp(b[slot+11],0,1));
         this.elapsed=0;
         this.vx=this.vz=0;
         if(mode===BALL_HELD){this.fireHeat=0;this.waterMass=0;this.iceMass=0;}
@@ -67,6 +72,17 @@ export class ParticleBall {
       const height=floor+1.52*radius+.62;
       a[1]=thrown && powers.massFlight ? powers.pulses[slot/12-1].cy
         : thrown && live ? Math.max(floor+radius+.2,y+(height-y)*Math.min(1,dt*5)) : height;
+      if(this.returning){
+        // Ease an in-range recapture back to the hand. Keep translations
+        // small enough that all four staggered banks follow the same arc.
+        const distance=Math.hypot(a[0]-x,a[1]-y,a[2]-z);
+        if(distance<.05 || distance>r*3.5)this.returning=false;
+        else{
+          const k=Math.min(1-Math.exp(-10*dt),38*dt/distance);
+          a[0]=x+(a[0]-x)*k;a[2]=z+(a[2]-z)*k;
+          a[1]=Math.max(y+(a[1]-y)*k,powers._height(a[0],a[2])+radius+.2);
+        }
+      }
       a[4]=thrown?radius*2.15:Math.min(79,r*(1.6+clamp(b[slot+11],0,1)));
       a[5]=strength;a[6]=mode;a[7]=1;
       // Track elemental material gathered into the orb (molten meteor, glacier bomb, tidal boulder).

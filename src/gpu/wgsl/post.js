@@ -7,6 +7,18 @@ import { bypass, directPicture, sandboxV2 } from '../../core/mobile.js';
 const QS = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
 const knob = (name, def) => { const v = QS && QS.get(name); return (v !== null && v !== '' && isFinite(+v) ? +v : def); };
 const GRADE = !bypass && knob('grade', 1) > 0;
+// Both display curves share this exposure and shadow response. Keep the
+// older preview and the ungraded path available for matched comparisons.
+const deepGrade = sandboxV2 && GRADE && knob('deepgrade', 1) > 0;
+export function exposureScale(twilight) {
+  if (!sandboxV2) return 1;
+  if (!deepGrade) {
+    const t = Math.max(0, Math.min(1, (twilight - .45) / .55));
+    return 1 + .24 * t * t * (3 - 2 * t);
+  }
+  // The daylight clock has zero slope as it passes through dusk.
+  return twilight <= .65 ? .92 + .04 * (twilight / .65) : .96 - .075 * ((twilight - .65) / .35);
+}
 const VIB = (GRADE ? knob('vib', 0.08) : 0).toFixed(4), CON = (GRADE ? knob('con', 0.10) : 0).toFixed(4);
 const TONE = (GRADE ? knob('tone', 0.75) : 0).toFixed(4), VIG = (GRADE ? knob('vig', 0.14) : 0).toFixed(4);
 const GLARE = (GRADE ? knob('glare', 1) : 0).toFixed(4);
@@ -97,7 +109,7 @@ fn tonemap1(x : f32) -> f32 {
 }
 const LUMA = vec3f(0.2126, 0.7152, 0.0722);
 // Naturalistic filmic cinema grade: subtle shadows-cool / sunlit-warm split, disciplined saturation (NO neon greens!),
-// and tasteful 30% blend of the Colab biome 3D LUT for mood without blowing out colors.
+// and a stronger blend when the adapted biome table is present.
 fn look(o : vec3f, uv : vec2f) -> vec3f {
   let d = uv - 0.5;
   let vig = 1.0 - ${VIG} * smoothstep(0.28, 1.05, dot(d, d) * 2.0);
@@ -109,7 +121,7 @@ fn look(o : vec3f, uv : vec2f) -> vec3f {
   let shade = 1.0 - smoothstep(0.0, 0.46, l2);
   let light = smoothstep(0.42, 0.76, l2) * (1.0 - smoothstep(0.84, 0.99, l2));
   c *= 1.0 + ${TONE} * (shade * vec3f(-0.025, -0.004, 0.032) + light * vec3f(0.022, 0.004, -0.026));
-  // Subtle atmospheric blend of the Colab biome 3D LUT (30% keeps natural AgX realism while honoring biome cinema mood)
+  // Blend the decoded biome table after the display transform.
   if (${GRADE ? '1.0' : '0.0'} > 0.5 && textureDimensions(tLut3D).x >= 16u) {
     let lutN = f32(textureDimensions(tLut3D).x);
     let coord = (clamp(o, vec3f(0.0), vec3f(1.0)) * (lutN - 1.0) + 0.5) / lutN;
@@ -131,7 +143,7 @@ export const POST = /* wgsl */`
 ${DITHER}
 // uv scale x, y (part of the texture in use), uv max x, y | exposure, hurt (0..1), sharpen, grey 0..1 (the Sword's stopped
 // time) | the Sword's seam on the screen: its line n.uv = c (n.x, n.y, c; n = 0: no line, the whole screen) and the shift
-// along it (uv) | the rift's two ends as places t0, t1 along the line, and the half-width of the band that shears (uv)
+// along it (uv) | the rift's two ends, the half-width of the band that shears (uv), and moonlight 0..1
 // (The Space power's bend is not drawn here: the world itself is drawn bent, see game/bendwarp.js.)
 // | the sun on the screen: its place (uv, 0..1 down the screen), how far it is inside the screen (0..1; 0: behind the
 // eye or off it), its disc's light in the picture as drawn when nothing hides it | the sun's colour x its strength, and
@@ -230,6 +242,15 @@ ${colorFunctions}
   }
   var o = ${bypass ? 'pow(clamp(c0,vec3f(0.),vec3f(1.)),vec3f(1./2.2))' : 'tonemap(c0)'};
   ${bypass ? '' : 'o = look(o, v.uv);'}
+  ${deepGrade ? `// Shape shadows by luminance so hue survives the darker grade. Ease
+  // out near black to retain detail in bark and hair. In dim moonlight
+  // reduce chroma, leaving bright petals, spells and reflections alone.
+  let value = dot(o, LUMA);
+  let low = 1. - smoothstep(.17, .72, value);
+  let moon = U.band.w * low;
+  let depth = (.092 * low + .048 * moon) * smoothstep(.015, .165, value);
+  o = mix(o, vec3f(value), .24 * moon) * (1. - depth);
+  o *= vec3f(1.) + vec3f(-.065, -.008, .085) * moon;` : ''}
   o = mix(o, vec3f(dot(o, vec3f(0.2126, 0.7152, 0.0722))), U.grade.w * side);   // the Sword's stopped time: grey
   // struck: the rim of the picture flushes red for a moment
   let rim = smoothstep(0.25, 0.75, length((v.uv - 0.5) * vec2f(1.0, 1.3)));

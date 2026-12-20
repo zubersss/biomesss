@@ -59,18 +59,22 @@ export const compactCards=/* wgsl */`
 // Weight the card sizes by the number of particles in this frame's
 // field. Leave a few large, legible petals in front of the finer ones.
 export const limitOverlap=/* wgsl */`
-  if(carried || (debris && (fieldCount>0u || particleCounts[u32(kind)]>1800u))){
+  if(carried || (debris && (fieldCount>0u || particleCounts[u32(kind)]>1200u))){
     let share=select(.77,3.1,fract(f32(ii)*.7548777)<.10);
     let budget=share*(1.-.45*F.misc.z)*F.viewport.x*F.viewport.y/max(8300.,visibleTarget);
     let limit=budget*px*px;
     let area=4.*size.x*size.y;
-    if(area>limit){ size*=sqrt(limit/area); }
+    if(area>limit){
+      let amount=select(max(fieldWeight, smoothstep(1200.,2200.,f32(particleCounts[u32(kind)]))),1.,carried);
+      size*=mix(1.,sqrt(limit/area),amount);
+    }
   }
 `;
 // Camera-stable thinning. All the hidden grains still orbit, follow a
 // throw and separate. A close pass shows more individual trajectories.
 export const cardDetail=/* wgsl */`
   let fieldCount=particleCounts[0];
+  let fieldWeight=smoothstep(0.,1300.,f32(fieldCount));
   let debris=kind<=3 || kind==11 || kind==15;
   ${swarm?`let inWind=debris && (inWhirl(pt.pos.xz,F.whirls[0]) || inWhirl(pt.pos.xz,F.whirls[3]));
   let grouped=(debris || kind==14) && (carried || inWind);
@@ -84,13 +88,15 @@ export const cardDetail=/* wgsl */`
     let n=max(fieldCount,particleCounts[1]+particleCounts[2]+particleCounts[3]+particleCounts[11]+particleCounts[15]);
     visibleTarget=select(14200.,5600.+8700.*packedDetail+1300.*flying,carried)*(1.-.35*F.misc.z);
     // Keep the incoming streams legible against the dense core.
-    let stream=fieldCount>8000u && (ii&7u)==6u && ii<24576u && !carried;
+    let stream=(ii&7u)==6u && ii<24576u && !carried;
+    let feed=smoothstep(5400.,9400.,f32(fieldCount));
     ${swarm?`// ScatterBudget has already shortened this dispatch under
     // pressure. Account for it once and keep a fixed screen budget.
     let prefix=1.-.32*F.misc.z;
     visibleTarget=select(5300.+1700.*packedDetail,3700.+1400.*packedDetail,grouped)*(1.-.23*F.misc.z);
-    let ratio=select(visibleTarget/max(1.,f32(n)*prefix),.83,stream && !grouped);`:
-    'let ratio=select(visibleTarget/max(1.,f32(n)),.88,stream);'}
+    let baseRatio=visibleTarget/max(1.,f32(n)*prefix);
+    let ratio=mix(baseRatio,max(baseRatio,.83),select(0.,feed,stream && !grouped));`:
+    'let baseRatio=visibleTarget/max(1.,f32(n)); let ratio=mix(baseRatio,max(baseRatio,.88),select(0.,feed,stream));'}
     let rank=fract(f32(ii)*.41421356);
     visibility=1.-smoothstep(ratio*.9,ratio*1.1,rank);
     if(visibility<.025){return;}
@@ -110,12 +116,20 @@ export const grainCollect=(dense)=>/* wgsl */`
     // on the moving edge and the wake, away from the camera.
     ${swarm?`if(grouped){
       lod=(1.-smoothstep(19.,reach,centre.w))*(.088-.032*pressure);
-    }else if(fieldCount>0u || particleCounts[u32(kind)]>900u){lod*=.047;}`:'if(carried){lod*=mix(.045,.16,flying);}'}
+    }else{
+      // Avoid erasing the fine debris across the entire scene when the
+      // very first grain enters a Whirl or Gather.
+      let crowd=max(fieldWeight,smoothstep(450.,1150.,f32(particleCounts[u32(kind)])));
+      lod*=mix(1.,.047,crowd);
+    }`:'if(carried){lod*=mix(.045,.16,flying);}'}
     lod*=smoothstep(3.,12.,centre.w);`:''}
     if (rank<lod && max(abs(centre.x),abs(centre.y)) < 1.08*centre.w) {
       let first=atomicAdd(&extraGrains[1],${GRAIN_BATCH}u);
       if(first<${GRAIN_LIMIT*GRAIN_BATCH}u) {
-        atomicStore(&extraGrains[5u+first/${GRAIN_BATCH}u],ii);
+        // Store the fade beside the source index, so all nine children
+        // vanish smoothly at the distance and load cutoffs.
+        let weight = 1.-smoothstep(.76*lod,lod,rank);
+        atomicStore(&extraGrains[5u+first/${GRAIN_BATCH}u],ii | (u32(weight*255.+.5)<<24u));
         // Projected area estimate in the existing counter's units.
         let diam=clamp(size.x/max(px,.0001)*.8,1.5,5.3);
         let copies=select(9.,6.,plant);
@@ -131,7 +145,9 @@ export const grainCollect=(dense)=>/* wgsl */`
 export const grainDraw=(dense)=>/* wgsl */`
 @group(1) @binding(4) var<storage,read> grainIds:array<u32>;
 fn grainVertex(vi:u32, instance:u32) -> VOut {
-  let parent=grainIds[5u+instance/${GRAIN_BATCH}u];
+  let entry=grainIds[5u+instance/${GRAIN_BATCH}u];
+  let parent=entry&0xffffffu;
+  let opacity=f32(entry>>24u)/255.;
   let j=instance%${GRAIN_BATCH}u;
   let pt=parts[parent];
   let card=cards[parent];
@@ -171,7 +187,7 @@ fn grainVertex(vi:u32, instance:u32) -> VOut {
     shape=card.side.w;
   }
   let tint=mix(.72,1.28,rnd.z);
-  let alpha=card.color.a*select(.71,.54,plant${swarm?' && !packed':''})*(1.-smoothstep(29.,64.,distance(F.cam.xyz,pos)));
+  let alpha=card.color.a*opacity*select(.71,.54,plant${swarm?' && !packed':''})*(1.-smoothstep(29.,64.,distance(F.cam.xyz,pos)));
   var o:VOut;
   o.pos=toClip(pos+side*corner.x+up*corner.y);
   o.uv=corner;

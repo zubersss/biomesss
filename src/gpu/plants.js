@@ -2742,7 +2742,10 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     o.sL = vec4f(sunC * litC * hot, through);
     o.fA = vec4f(hz0, cell.x); o.fB = vec4f(hz1, cell.y);
     o.eD = vec4f(ax.x, ax.y, alive, coldSnow);
-    o.tr = vec4f(S.x, smoothstep(45.0, 120.0, S.y), clamp(X.x * 1.3, 0.0, 1.0), lampFill(C).r);
+    o.tr = vec4f(S.x, smoothstep(45.0, 120.0, S.y), clamp(X.x * 1.3, 0.0, 1.0), 0.);
+    // The trunk geometry uses tw only in the procedural path. Carry all
+    // three light channels here so a cool cast stays cool on distant leaves.
+    o.tw = vec4f(lampFill(C), 0.);
     ${lantern?'o.cB.w=localSkyAt(C.xz);':''}
     return o;
   }
@@ -2883,8 +2886,8 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
     let nl = clamp(dot(N, F.sunDir.xyz) * 0.70 + 0.34, 0.06, 1.0);
     let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * N.y);
     ${lantern?`let crown=alb*(v.sL.rgb*(nl+v.sL.w*.55)+skyL+sunC*vec3f(.08,.046,.024));
-    let col=(localLit(crown,alb,v.cB.w,N.y)+alb*lampTint()*v.tr.w)*ao;`:`
-    let col = alb * (v.sL.rgb * (nl + v.sL.w * 0.55) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10 + vec3f(1.,.57,.225)*v.tr.w) * ao;`}
+    let col=(localLit(crown,alb,v.cB.w,N.y)+alb*v.tw.rgb)*ao;`:`
+    let col = alb * (v.sL.rgb * (nl + v.sL.w * 0.55) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10 + v.tw.rgb) * ao;`}
     ${veil?`// Refine visible edges only. Flat regions and tiny trees
     // keep the interpolated colour, saving the fragment texture reads.
     var sheet=v.veil;

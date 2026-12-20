@@ -540,6 +540,11 @@ async function play(placeId) {
       player.place(x,map.solidAt(x,z),z,1.41);
       camera.pitch=.095;
     }
+    else if (m.id === 'jungle' && params.get('at') === 'woods' && !params.has('bench')) {
+      // The same stand as the jungle performance route, under the canopy.
+      player.place(1717, map.solidAt(1717, 2002), 2002, 1.8);
+      camera.yaw=1.8; camera.pitch=.04;
+    }
     else if (m.id === 'snow' && ['pines','canopy'].includes(params.get('at')) && !params.has('bench')) {
       player.place(1010, map.solidAt(1010, 2240), 2240, .6);
       camera.yaw = .6;

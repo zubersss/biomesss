@@ -102,7 +102,7 @@ struct Sim {
   flora3 : vec4f,                // and for the tall grass, which has the finest cells
   fogs : array<vec4f, 8>,        // puffs of fog the mist power has laid: x, z, radius, how thick 0..1 where it touches the ground (0: none;
                                  // below nought: a clearing in a bank of fog)
-  more : vec4f,                  // 1 while there is anywhere: x the time power, y a bolt or a ring of force, z bloom, w fog
+  more : vec4f,                  // x time, y a bolt or ring of force, z first active Bloom brush (one-based), w fog
   portal : array<vec4f, 2>,      // the space power's doorways: entrance x, z, the radius of the disk at its foot that is carried (PORTAL_DISK x
                                  // the doorway's half-width), how far open 0..1 | the entrance's facing, the exit's (yaw); the exit's
                                  // offset from the entrance in whole cells x, z (what falls into the one comes out of the other)
@@ -2077,6 +2077,9 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
 export const GLASS_GRIT = 0.9;
 export const PARTICLE_STRUCT = /* wgsl */`
 struct Particle { pos : vec3f, life : f32, vel : vec3f, kind : f32 }
+// Green motes use .34 to .64 of kind 12. Reconstruct their age on the
+// draw side without allocating another word in every particle.
+fn bloomLife(own:f32)->f32 { return 2. + 2. * clamp((own-.34)/.30, 0., 1.); }
 ${packing ? latitude : ''}
 // How big a particle of each kind is: half-size in metres, the fewest pixels it may be drawn at, and the most,
 // as a share of the picture's height. Drawing and counting both use this, so they cannot disagree.
@@ -2111,6 +2114,9 @@ fn particleLook(kind : i32, life : f32${PLANT_MOTION ? ', own : f32' : ''}) -> L
 //   - each frame the particles add up how much of the picture their cards cover; the game reads that back
 //     and closes the gate on new puffs as the total nears a few screens' worth.
 export const BIG_POOL = 512, BLOB_POOL = 3072;
+// Four workgroups within even the smallest tier stay available for a
+// Growth stroke after a full-field Whirl or a throw. No new allocation.
+const bloomSlots = `i >= ${BIG_POOL+BLOB_POOL}u && i < ${BIG_POOL+BLOB_POOL+256}u`;
 // A close flyby has a smaller wake than the coarse air grid resolves.
 // Sample one trailing fan for the stems, petal loss and debris. The
 // existing flight probe falls to zero at 14 m and while walking.
@@ -2365,6 +2371,42 @@ const PARTICLE_ENTRY = PARTICLE_HEADER + /* wgsl */`
 `;
 const PARTICLE_START = PARTICLE_ENTRY + (particleCarry ? carriedSlot : '');
 
+// Give even a narrow Growth stroke a few samples along its advancing edge.
+// Skip open water. The general field pass still covers faraway growth.
+const BLOOM_BIRTH = /* wgsl */`
+    if (${bloomSlots}) {
+      if (U.more.z <= 0.) { return; }
+      let brush = U.brushes[u32(U.more.z)-1u];
+      if (brush.p.z <= 140.) {
+        let h = pcg(seed ^ 0xbc2d9u);
+        let angle = f32(h & 65535u) * (6.283185/65536.);
+        let reach = .2 + .70 * sqrt(f32(h >> 16u)/65536.);
+        let offset = reach * min(brush.p.z, 56.);
+        let pickSeed = pcg(h);
+        let at = mix(brush.e.xy, brush.p.xy, f32(pickSeed & 65535u)/65536.) + vec2f(cos(angle),sin(angle))*offset;
+        if (all(at > vec2f(0.)) && all(at < vec2f(size)) && distance(at,cam.xz)<116.) {
+          let floorAt = surface(at);
+          let density = textureSampleLevel(tB,sLin,at/size,0.).x;
+          // A few motes still trace the rim over a meadow already in bloom.
+          let rim = .48 * smoothstep(.46,.72,reach);
+          let open = (1.-smoothstep(.03,.10,floorAt.y))*mix(1.,rim,smoothstep(.24,.66,density));
+          let force = sqrt(min(1.,brush.d.z)) * (1.-smoothstep(60.,140.,brush.p.z));
+          let chance = .065 * open * force * max(.55,U.rainAt.z) * min(1.5,dt*30.);
+          if (f32(pickSeed >> 16u) < chance*65536.) {
+            let r = f32(pcg(pickSeed))/4294967296.;
+            let own = .34+.30*r;
+            let flow = textureSampleLevel(tWind,sLin,at/size,0.).xy;
+            pt.pos = vec3f(at.x,floorAt.x+.09+.33*r,at.y);
+            pt.vel = vec3f(flow.x*.2,.65+.53*r,flow.y*.2);
+            pt.kind = 12.+own; pt.life = bloomLife(own);
+            parts[i] = pt;
+          }
+        }
+      }
+      return;
+    }
+`;
+
 const PARTICLE_BIRTH = /* wgsl */`
   if (pt.life <= 0.0) {
     // ---- may be born: look at one random spot
@@ -2373,6 +2415,7 @@ const PARTICLE_BIRTH = /* wgsl */`
     // everything is born at once, as in a downpour), and the looks, a dozen texture reads and the powers' loops
     // apiece, cost half. A group of 64 runs as one on the GPU: lanes that skipped one by one would save nothing.)
     if ((((i >> 6u) + u32(U.b.w)) & 1u) != 0u) { return; }
+    ${BLOOM_BIRTH}
     seed = pcg(seed); let r1 = f32(seed) / 4294967296.0; seed = pcg(seed); let r2 = f32(seed) / 4294967296.0;
     seed = pcg(seed); let r3 = f32(seed) / 4294967296.0 * 0.5; seed = pcg(seed); let r4 = f32(seed) / 4294967296.0;
     seed = pcg(seed); let r5 = f32(seed) / 4294967296.0; seed = pcg(seed); let r6 = f32(seed) / 4294967296.0;
@@ -2520,11 +2563,11 @@ const PARTICLE_BIRTH = /* wgsl */`
         // the newer powers show themselves: sparks where a bolt strikes (and all over water it strikes), motes of bloom
         else if (b.p.w == 6.0) { sparks += b.d.z * ((1.0 - smoothstep(0.0, b.p.z, distance(q, b.p.xy))) * 12.0 + step(0.05, sf.y) * areaOf(distance(q, b.p.xy), 28.0) * 2.5); }
         // (per square metre fewer the wider it is: a whole field of them read as a pale disc laid on the land)
-        else if (b.p.w == 9.0) { motes += f * b.d.z * 0.1 * clamp(12.0 / max(b.p.z, 1.0), 0.02, 1.0); }
+        else if (b.p.w == 9.0) { motes += f * b.d.z * 0.035 * clamp(12.0 / max(b.p.z, 1.0), 0.02, 1.0); }
       }
       // (motes of growth only where it is still growing: they glitter at the spreading front and die away as the flowers
       // fill in; left on over a field in full bloom they read as a pale disc laid on the land)
-      if (motes > 0.0) { motes *= (1.0 - smoothstep(0.3, 0.5, textureSampleLevel(tB, sLin, uv, 0.0).x)) * (1.0 - step(0.05, sf.y)); }
+      if (motes > 0.0) { motes *= (1.0 - smoothstep(0.24, 0.66, textureSampleLevel(tB, sLin, uv, 0.0).x)) * (1.0 - smoothstep(.03,.10,sf.y)) * min(1.5,dt*30.); }
       // A ring of force raises dust. Gravity lifts whole blades.
       ${IMPACTS ? 'let blow = min(front.z, 1.0);' : 'if (U.more.y > 0.0) { dusty += shockAt(q).z * 0.5; }'}
       let grassHere = textureSampleLevel(tGr, sLin, uv, 0.0).x;
@@ -2786,6 +2829,7 @@ const PARTICLE_BIRTH = /* wgsl */`
         // (smoke's own number: 0.5 and over where the crowns burn, dark; under, a grass fire's white-grey smoke)
         if (kind == 9) { own = select(r6 * 0.49, 0.5 + r6 * 0.49, xx.y > 0.2 && s.w > 0.5); }
         if (kind == 12) { let pk = r2 * w[12]; own = select(select(0.67 + r6 * 0.32, 0.34 + r6 * 0.3, pk < (sparks + motes) * U.rainAt.z), r6 * 0.32, pk < sparks * U.rainAt.z); }
+        if (kind == 12 && own >= .33 && own <= .66) { life = bloomLife(own); }
         // (a strike, a bolt's or a fireball's burst, on bare ground throws up clods with its sparks (from build 1062): a
         // fifth of them there are clods of earth and stones, one in five still glowing, flung up and out; they fall back,
         // bounce and lie a moment. Until then a strike threw up only sparks, as if it struck nothing)
@@ -3080,7 +3124,8 @@ const PARTICLE_COUNT = /* wgsl */`
 }
 `;
 
-export const PARTICLE_CARRY = particleCarry ? PARTICLE_ENTRY + carryStep + PARTICLE_COUNT : '';
+export const PARTICLE_CARRY = particleCarry ? PARTICLE_ENTRY +
+  `  if (pt.life <= 0. && ${bloomSlots}) {return;}\n` + carryStep + PARTICLE_COUNT : '';
 export const PARTICLES = PARTICLE_START + PARTICLE_BIRTH + PARTICLE_MOVE +
   '  pt.life = max(life, 0.0);\n' + PARTICLE_COUNT;
 
@@ -3101,6 +3146,7 @@ export function basicParticles() {
   return PARTICLE_START + /* wgsl */`
   if (pt.life <= 0.0) {
     if ((((i >> 6u) + u32(U.b.w)) & 1u) != 0u) { return; }
+    ${BLOOM_BIRTH}
     let r = f32(seed) / 4294967296.0;
     let a = f32(pcg(seed)) * (6.283185 / 4294967296.0);
     let q = cam.xz + U.camDir.xz * 15.0 + vec2f(cos(a), sin(a)) * (48.0 * sqrt(r));
@@ -3136,7 +3182,8 @@ export function basicParticles() {
   let fall=select(select(select(1.,3.7+2.*own,grit),.36+1.12*own,chaff),select(9.,-1.2,kind==5),kind==4 || kind==5);
   let drag=select(3.,1.12+1.36*fract(own*39.),chaff || grit || kind==2);`:
   'let fall = select(select(1.0, 9.0, kind == 4), -1.2, kind == 5);'}
-  let flow = vec3f(air.x + grav.y, air.w - fall*grav.x, air.y + grav.w);
+  let sink = select(fall,-.3,kind==12 && own>=.33 && own<=.66);
+  let flow = vec3f(air.x + grav.y, air.w - sink*grav.x, air.y + grav.w);
   let v = mix(pt.vel, flow, clamp(dt*${swarm?'drag':'3.0'}, 0.0, 1.0));
   let pos = pt.pos + v*dt;
   let life = select(max(0.0, pt.life-dt), 0.0, pos.y < surface(pos.xz).x || distance(pos.xz, cam.xz) > 120.0);
@@ -3417,7 +3464,10 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let b = textureSampleLevel(tB, sLin, uv, 0.0);
   // the thicker they grow here, the likelier this cell has one (the giants: from about half thickness up, every cell;
   // the small flowers stay sparse even where they grow thickest, the grass between them shows)
-  if (${giant ? 'smoothstep(0.0, 0.45, b.x)' : 'b.x * ' + blossomDensity} <= 0.01 + 0.98 * r3) { flowers[slot] = o; return; }
+  if (${giant ? 'smoothstep(0.0, 0.45, b.x)' : 'b.x * ' + blossomDensity} <= 0.01 + 0.98 * r3) {
+    o.a = vec4f(q.x, 0., q.y, 0.);
+    flowers[slot] = o; return;
+  }
   let s = textureSampleLevel(tS, sLin, uv, 0.0);
   let e = textureSampleLevel(tE, sLin, uv, 0.0);
   let v = textureSampleLevel(tV, sLin, uv, 0.0);
@@ -3446,6 +3496,13 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let gap=distance(q,U.cam.xz+lane*u);
   scale*=mix(smoothstep(.50,1.30,gap)*smoothstep(.35,1.34,distance(q,U.cam.xz)),1.,high);`:''}
   if (scale <= 0.02) { flowers[slot] = o; return; }
+  // The growth field advances every fourth frame. Sprout each newly
+  // occupied cell over several pictures, even after the brush is released.
+  // Only reuse history for this exact stem when the camera grid scrolls.
+  let previous = flowers[slot].a;
+  if (all(previous.xz == q)) {
+    scale = min(scale, previous.w + (2.4 + 1.3*r1)*U.a.x);
+  }
   // pulled out by the lift, they hang at their own height; pressed by heavy gravity they lie flat while it lasts, and after
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
   let heavy = heavyAt(q).x;
@@ -3538,7 +3595,10 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let over = gS.y;                // (how far Bloom's Overgrowth has raised it past the map's own: canes up to some 4 m)
   // (thin only where it is very short: everywhere else every cell has its clump. Overgrown, a third of the clumps go:
   // each cane covers some five times the pixels of a meadow's blade, and the phone pays for the pixels)
-  if (max(smoothstep(0.02, 0.10, tallHere), vil.y) <= r3 || r3 < 0.32 * smoothstep(0.35, 0.9, over)) { grass[slot] = o; return; }
+  if (max(smoothstep(0.02, 0.10, tallHere), vil.y) <= r3 || r3 < 0.32 * smoothstep(0.35, 0.9, over)) {
+    ${near ? 'o.a = vec4f(q.x, 0., q.y, 0.);' : ''}
+    grass[slot] = o; return;
+  }
   let s = textureSampleLevel(tS, sLin, uv, 0.0);
   let x = textureSampleLevel(tX, sLin, uv, 0.0);
   let e = textureSampleLevel(tE, sLin, uv, 0.0);
@@ -3638,6 +3698,10 @@ ${near ? `  // round the player's feet it is pushed aside and trodden down a lit
   dry = mix(dry, 0.06 + 0.12 * r3, 0.85 * over);           // (overgrowth is lush and dark green)
   ${fields ? 'dry = clamp(dry * dry * 1.18 + 0.05 - 0.18 * s.x, 0.0, 1.0);' : ''}
   dry = mix(dry, 0.9 + 0.1 * r3, vil.y);
+  ${near ? `let previous = grass[slot].a;
+  if (all(previous.xz == q)) {
+    tall = min(tall, previous.w + (2.6 + 1.5*r2)*U.a.x);
+  }` : ''}
   o.a = vec4f(q.x, y, q.y, tall);
   o.b = vec4f(lean, flat, lit);
   o.c = vec4f(${rooted ? 'laid' : '1.0'}, clamp(x.x, 0.0, 1.0), 0.0, s.w);

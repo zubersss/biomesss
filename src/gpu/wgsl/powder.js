@@ -4,7 +4,7 @@
 import {longDrift,lantern,grainMotion,grainWork,grainFlow,grainContact,wildPhysics,sandboxV2,grains,swarm} from '../../core/mobile.js';
 import {FRAME,SKY} from './common.js';
 import {driftStep,CLOCK_HZ} from './drift.js';
-import {BASE_POOL,BANKS,BANK_SIZE,RESIDENT,DRAW_BANK,SAMPLE_ADVANCE,BANK_DRAW_CAP,BANK_DRAW_STRIDE} from '../powder-clock.js';
+import {BASE_POOL,BANKS,BANK_SIZE,RESIDENT,DRAW_BANK,SAMPLE_ADVANCE,BANK_DRAW_CAP,BANK_DRAW_STRIDE,pointRank} from '../powder-clock.js';
 export const POWDER_DRAW_BINDING=(grains?5:4)+(swarm?1:0);
 
 // Uses the particle stage's existing terrain and power bindings. Life
@@ -209,9 +209,12 @@ ${flow?grainPosition:''}
 @group(1) @binding(0) var<storage,read> parts:array<Particle>;
 ${indirect?`@group(1) @binding(${POWDER_DRAW_BINDING}) var<storage,read> powderDrawIds:array<u32>;`:''}
 struct GrainVertex { @builtin(position) clip:vec4f, @location(0) rgba:vec4f }
-${indirect?`@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) bank:u32)->GrainVertex{
-  let i=powderDrawIds[bank*${BANK_DRAW_STRIDE}u+4u+vertex];
-  let windowFade=1.;
+${pointRank}
+${indirect?`@vertex fn vs(@builtin(vertex_index) vertex:u32)->GrainVertex{
+  let bank=vertex/${BANK_DRAW_STRIDE}u;
+  let i=powderDrawIds[vertex];
+  let limit=max(1.,F.flora[7].w);
+  let windowFade=1.-smoothstep(.76*limit,limit,f32(pointRank(i-${BASE_POOL}u)));
   let age=${flow?'(1.+F.grainStep[bank].w)*clamp(F.misc.y,0.,.045)*f32('+BANKS+'u)':`f32((u32(F.misc.x)+${BANKS}u-bank)%${BANKS}u)*clamp(F.misc.y,0.,.045)`};
 `:longDrift?`@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) tick:u32)->GrainVertex{
   let bank=vertex%${BANKS}u;
@@ -229,7 +232,13 @@ ${indirect?`@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_in
   let p=parts[i];
   var o:GrainVertex;
   if(p.life<=0.){o.clip=vec4f(2.,2.,2.,1.);return o;}
-  ${longDrift?`${flow?'let pos=grainPosition(p,F.grainStep[bank],age);':grainMotion?`// A constrained grain's velocity spans its previous bank interval.
+  ${longDrift?`${flow?`var pos=grainPosition(p,F.grainStep[bank],age);
+  if(p.life==36.){
+    let a=F.whirls[0]; let b=F.whirls[3];
+    let other=b.w>1. && (a.w<=1. || distance(p.pos.xz,b.xy)*a.z<distance(p.pos.xz,a.xy)*b.z);
+    let travel=select(F.whirlStep[bank].xy,F.whirlStep[bank].zw,other);
+    pos+=vec3f(travel.x,0.,travel.y);
+  }` :grainMotion?`// A constrained grain's velocity spans its previous bank interval.
   // Reconstruct the last chord in quarters. Projecting that chord ahead
   // would overshoot a turn and snap back on the next bank update.
   // Linear throws (44) keep direct prediction, preserving launch speed.

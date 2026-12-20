@@ -1706,7 +1706,7 @@ export class Powers {
     // throws still arrive on the original beat.
     const seconds=THROW.life+(surge ? .8*clamp((mt-.8)/.2,0,1) : 0);
     const p = this._pulse(seconds, x, z, r, 4, 0, 0, s, 2, y, mt, undefined, undefined, 0, true, false, true);
-    p.tag = 'throw'; p.vx = dx * v; p.vz = dz * v;
+    p.tag = 'throw'; p.detached = false; p.vx = dx * v; p.vz = dz * v;
     this.massFlight?.launch(this,p);
     const w = this._pulse(seconds, x, z, r * THROW.wide, 1, dx, dz, v * THROW.wind, 0, y, 0.5, undefined, undefined, 0, true, false, true);
     w.tag = 'throwWind'; w.vx = p.vx; w.vz = p.vz;
@@ -2194,6 +2194,10 @@ export class Powers {
               shot.t=0;
               const gust=this._tagged('throwWind');
               if(gust)gust.t=0;
+            }else if(shot){
+              // The distant projectile can still land. Its pulse must not
+              // take the new load away from the player on release.
+              shot.detached=true;
             }
           }
           if (mt >= GATHER.great) this.form = mt >= 1 ? 'Great gather: full' : 'Great gather';

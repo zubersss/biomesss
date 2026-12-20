@@ -1,5 +1,5 @@
 import {FRAME} from './common.js';
-import {lightPower,motes,lantern,firefly,sandboxV2} from '../../core/mobile.js';
+import {lightPower,motes,lantern,firefly} from '../../core/mobile.js';
 import {MOTE_FLOATS} from '../../core/motes.js';
 
 import {MAX_WAKES} from '../../core/wake.js';
@@ -202,7 +202,7 @@ struct WeatherVertex {
     let fade=groundCut*smoothstep(0.,.14,min(fall,1.-fall))*smoothstep(.6,2.2,length(d));
     rgba=vec4f(.72,.85,1.,fade*select(.34,.79,snow)*(1.-smoothstep(6.,9.,length(d))));
   }
-  ${local?`if(F.lamp.w>0.${sandboxV2?'||F.dynPos[0].w>0.':''}){rgba=vec4f(rgba.rgb+lampFill(p)*.3,rgba.a);}`:''}
+  ${local?`if(anyLight()){rgba=vec4f(rgba.rgb+lampFill(p)*.3,rgba.a);}`:''}
   o.pos=toClip(p);
   o.shape=vec2f(side,v);
   o.light=rgba;
@@ -214,19 +214,19 @@ struct WeatherVertex {
     let d2=dot(i.shape,i.shape);
     let amt=${lantern?'(-i.light.w)/(1.+.16*max(0.,-i.light.w-1.))':'-i.light.w'};
     if(i.light.x>.5){
-      return vec4f(${firefly?'vec3f(1.7,.47,.06)':'vec3f(2.9,1.5,.4)'}*amt*max(0.,1.-d2),0.);
+      return vec4f(${firefly?'lampTint()*.91':'vec3f(2.9,1.5,.4)'}*amt*max(0.,1.-d2),0.);
     }
     let d=sqrt(d2);
     ${firefly?`
-    // A tiny warm heart and a soft amber aura. Keep the cast radius,
+    // A white core with the same gentle warmth as its spill. Keep the radius,
     // direction and shadow field steady as the luminous centre breathes.
     let pulse=1.+.035*sin(i.light.y*2.3)+.022*sin(i.light.y*3.7);
     let heart=1.-smoothstep(.038,.136,d);
     let feather=1.-smoothstep(.015,.31,d);
     let halo=max(0.,1.-d)/(1.+36.*d2);
     let gain=amt/(1.+.65*amt);
-    let warm=vec3f(1.,.146,.017)*(.73*halo+1.24*feather);
-    return vec4f((warm+vec3f(2.15,.72,.16)*heart)*gain*pulse,heart*min(1.,amt));
+    let warm=lampTint()*(.33*halo+.76*feather);
+    return vec4f((warm+vec3f(2.4,2.32,2.18)*heart)*gain*pulse,heart*min(1.,amt));
     `:star && fxN?`
     // Emission and extinction are integrated offline for each frame.
     // Only the orb uses these taps. Use the existing weather binding.

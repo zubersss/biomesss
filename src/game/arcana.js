@@ -10,7 +10,7 @@ export const SIGIL=0, SHIELD=1, STAR=2, RUPTURE=3, FLARE=4;
 export const WALL=5, BOLT=6, BEAM=7, SLASH=8, RIPOSTE=9, DOME=10, EMBERS=11, PRISM=12;
 export const FORK=13, SPRAY=14;
 export const DUST=15;
-const WARM=0, BLUE=1, CRIMSON=2;
+export const WARM=0, BLUE=1, CRIMSON=2;
 const gesture={guard:3,door:9,loop:9,keep:7,shear:4,sun:11,bolt:5,lance:8,wave:1};
 // Held casts share this neutral input with Powers. Existing fields, time,
 // particles and sword events keep advancing without a second pad press.

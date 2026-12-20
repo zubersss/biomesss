@@ -367,7 +367,7 @@ struct VOut {
 }
 @vertex fn vs(@location(0) a0 : vec3f, @location(1) hl0 : vec3f, @location(2) a2 : vec4f,
               @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f,
-              @location(7) airM : vec4f, @location(8) airA : vec4f) -> VOut {
+              @location(7) airM : vec4f, @location(8) airA : vec4f${lantern?', @location(9) spill : vec4f':''}) -> VOut {
   var o : VOut;
   var scale = i0.w;
   let code = i32(a2.x + 0.5); let part = code % 4;
@@ -602,7 +602,7 @@ struct VOut {
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
   ${lantern?`// The light at the rooted clump stays still as the tips move.
   let wax = c+vec3f(.064,0.,.035)*c.g;
-  let litCol = localLit(col,c,airA.w,.65) * airM.rgb + wax*lampTint()*airM.w;`:
+  let litCol = localLit(col,c,airA.w,.65) * airM.rgb + wax*(4.*spill.rgb*spill.rgb);`:
     'let litCol = (col+c*lampFill(world)) * airM.rgb;'}
   o.color = litCol;
   o.airA = airA.rgb;
@@ -694,11 +694,14 @@ struct Inst { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
   let cb = cloudsBetween(world, dist);
   let M = m0 * T * (1.0 - cb.a);
   let A = hz * (1.0 - cb.a) + cb.rgb;
-  ${lantern?`// Reuse the spare half-floats. Air attenuates the orb, but the
-  // cloud shadow only belongs to the directional light.
-  let pool=lampGrass(p.a.xyz)*T.g*(1.-cb.a);
-  let phase=localSkyAt(p.a.xz);`:''}
-  air[i] = vec4u(pack2x16float(M.xy), pack2x16float(vec2f(M.z, ${lantern?'pool':'1.0'})), pack2x16float(A.xy), pack2x16float(vec2f(A.z, ${lantern?'phase':'0.0'})));
+  ${lantern?`// Use the same 16 bytes per clump. Transmittance is bounded by
+  // one, leaving a full word for RGB spill. Square-root encoding retains
+  // dim light at the edge. Keep HDR haze and signed sky phase in halfs.
+  let pool=lampGrass(p.a.xyz)*T*(1.-cb.a);
+  let phase=localSkyAt(p.a.xz);
+  air[i] = vec4u(pack4x8unorm(vec4f(M,1.)),pack4x8unorm(vec4f(sqrt(max(pool,vec3f(0.))*.25),0.)),
+    pack2x16float(A.xy),pack2x16float(vec2f(A.z,phase)));`:`
+  air[i] = vec4u(pack2x16float(M.xy), pack2x16float(vec2f(M.z,1.)), pack2x16float(A.xy), pack2x16float(vec2f(A.z,0.)));`}
 }
 `;
 
@@ -711,6 +714,12 @@ function inView(p, x0, z0, s, y0, y1) {
   }
   return true;
 }
+
+const airLayout = {arrayStride:16, stepMode:'instance', attributes:[
+  {shaderLocation:7, offset:0, format:lantern?'unorm8x4':'float16x4'},
+  {shaderLocation:8, offset:8, format:'float16x4'},
+  ...(lantern?[{shaderLocation:9,offset:4,format:'unorm8x4'}]:[])
+]};
 
 export class Flowers {
   constructor(engine) {
@@ -731,7 +740,7 @@ export class Flowers {
           { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
           { arrayStride: 64, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }, { shaderLocation: 4, offset: 16, format: 'float32x4' },
             { shaderLocation: 5, offset: 32, format: 'float32x4' }, { shaderLocation: 6, offset: 48, format: 'float32x4' }] },
-          { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 7, offset: 0, format: 'float16x4' }, { shaderLocation: 8, offset: 8, format: 'float16x4' }] }],
+          airLayout],
         targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' }).catch(() => {}),
       computePipeline(device, 'flowers air', [lAirFrame, lAir], FLOWER_AIR).catch(() => {}),
     ]);
@@ -762,7 +771,7 @@ export class Flowers {
           { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
           { arrayStride: 64, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }, { shaderLocation: 4, offset: 16, format: 'float32x4' },
             { shaderLocation: 5, offset: 32, format: 'float32x4' }, { shaderLocation: 6, offset: 48, format: 'float32x4' }] },
-          { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 7, offset: 0, format: 'float16x4' }, { shaderLocation: 8, offset: 8, format: 'float16x4' }] }],
+          airLayout],
         targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' }),
       computePipeline(device, 'flowers air', [this.lAirFrame, this.lAir], FLOWER_AIR),
     ]);

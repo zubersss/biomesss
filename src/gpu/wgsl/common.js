@@ -4,7 +4,7 @@ import { lightPower, castShadow, wideLight, classicClouds, smoothClouds, twiligh
 import { LANTERN } from './lantern.js';
 import { CASTER, SHADOW_FLOATS } from '../lamp-shadow.js';
 export const GRAIN_FRAME = lantern ? 868 : lightPower ? 864 : 608;
-export const DYN_FRAME = GRAIN_FRAME + (grainFlow ? 16 : 0);
+export const DYN_FRAME = GRAIN_FRAME + (grainFlow ? 32 : 0);
 export const FRAME_FLOATS = DYN_FRAME + (sandboxV2 ? 64 : 0) + (castShadow ? SHADOW_FLOATS : 0);
 // How much crisper the near clouds' outlines are drawn (cloudCrisp, below): 1 in the game; a test may set it from the
 // page's address, ?cl_crisp=, to compare (as the cloud body's own figures, cloudbody.js knob).
@@ -115,13 +115,26 @@ struct Frame {
   lampInfo : vec4f,  // radius, charge, age, first instance
   ${lightPower?'lampMask : array<vec4u,64>,':''}
   ${lantern?'zone : vec4f,':''}
-  ${grainFlow?'grainStep : array<vec4f,4>,':''}
+  ${grainFlow?'grainStep : array<vec4f,4>, whirlStep : array<vec4f,4>,':''}
   ${sandboxV2?'dynPos : array<vec4f,8>, dynCol : array<vec4f,8>,':''}
   ${castShadow?'caster : array<vec4f,9>,':''}
 }
 @group(0) @binding(0) var<uniform> F : Frame;
+fn anyLight()->bool{
+  return F.lamp.w>0.${sandboxV2?' || F.dynPos[0].w>0.':''};
+}
 ${sandboxV2?`// Unified 8-slot colored dynamic world lights (fireballs, firenados, arcana, lightning, rifts, molten craters).
 // Zero extra texture slots; fast early-out when slot 0 is inactive.
+// Use the same finite source and smooth cutoff for materials and scatter.
+// The orb owns the single terrain shadow grid whenever it is active.
+fn dynFalloff(i:i32,d:vec3f,d2:f32,u:f32)->f32{
+  let edge=1.-u;
+  var att=edge*edge/(1.+2.*u+.078*d2);
+  ${lantern?`if(i==0 && F.lamp.w<=0. && d2<lampGrid*lampGrid){
+    att*=lampBounce(lampMaskAt(d),d2);
+  }`:''}
+  return att;
+}
 fn dynLightsAt(world:vec3f, normal:vec3f, base:vec3f)->vec3f{
   if(F.dynPos[0].w<=0.){return vec3f(0.);}
   var acc=vec3f(0.);
@@ -133,15 +146,14 @@ fn dynLightsAt(world:vec3f, normal:vec3f, base:vec3f)->vec3f{
     let d2=dot(d,d);
     let u=d2*lp.w*lp.w;
     if(u>=1.){continue;}
-    let edge=1.-u;
     let lc=F.dynCol[i];
-    let att=lc.w*edge*edge/(1.+d2*lp.w*lp.w*5.5+d2*0.035);
+    let att=lc.w*dynFalloff(i,d,d2,u);
     let dir=d*inverseSqrt(max(d2,.04));
     let ndl=clamp(dot(dir,normal)*.78+.22,0.,1.);
-    let hv=normalize(dir+vdir);
+    let hv=normalize(dir+vdir+.0001);
     let nh=max(0.,dot(normal,hv));
     let nh4=nh*nh*nh*nh;
-    acc+=(base*(.28+.72*ndl)+vec3f(.045*nh4*nh4))*lc.rgb*att;
+    acc+=(base*(.16+.84*ndl)+vec3f(.018*nh4*nh4))*lc.rgb*att;
   }
   return acc/(1.+.22*max(acc.r,max(acc.g,acc.b)));
 }
@@ -155,9 +167,8 @@ fn dynLightsFill(world:vec3f)->vec3f{
     let d2=dot(d,d);
     let u=d2*lp.w*lp.w;
     if(u>=1.){continue;}
-    let edge=1.-u;
     let lc=F.dynCol[i];
-    acc+=lc.rgb*(lc.w*edge*edge/(1.+d2*lp.w*lp.w*4.5+d2*0.03));
+    acc+=lc.rgb*(lc.w*dynFalloff(i,d,d2,u));
   }
   return acc/(1.+.28*max(acc.r,max(acc.g,acc.b)));
 }
@@ -175,9 +186,8 @@ fn dynLightsMirror(world:vec3f, ray:vec3f, fres:f32)->vec3f{
     let miss=d-ray*t;
     let w=0.8+0.12*t;
     let sp=1./(1.+dot(miss,miss)/(w*w));
-    let edge=1.-u;
     let lc=F.dynCol[i];
-    acc+=lc.rgb*(lc.w*edge*edge*sp*sp*(.18+.82*fres)*1.4);
+    acc+=lc.rgb*(lc.w*dynFalloff(i,d,d2,u)*sp*sp*(.18+.82*fres)*1.4);
   }
   return acc/(1.+.25*max(acc.r,max(acc.g,acc.b)));
 }`:`

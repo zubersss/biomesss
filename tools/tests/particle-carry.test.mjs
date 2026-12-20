@@ -23,8 +23,36 @@ function setup(enabled=true){
   };
   const release=()=>{cast.released=true;cast.down=false;tick();};
   const flick=()=>Object.assign(cast,{dx:1,dy:0,hasDir:true,mag:1,peak:1});
-  return {p,a,cast,tick,release,flick,input};
+  return {p,a,cast,tick,release,flick,input,aim};
 }
+test('a distant throw can land without retaking the second Gather on release',()=>{
+  const {p,a,cast,tick,flick,release,aim}=setup();
+  tick(45);flick();tick();release();
+  const shot=p.pulses.find(q=>q.tag==='throw'&&q.t>0);
+  aim.x+=120;
+  Object.assign(cast,{pressed:true,down:true,heldMs:0,dx:0,hasDir:false,mag:0,peak:0});
+  tick(18);
+  assert.equal(a[6],BALL_HELD);
+  assert.ok(shot.t>0 && shot.detached);
+  release();tick(3);
+  assert.equal(a[6],BALL_DRIFT);
+  assert.ok(Math.abs(a[0]-aim.x)<1);
+});
+
+test('a nearby shot returns to the new Gather gradually without losing its banks',()=>{
+  const {p,a,cast,tick,flick,release,aim}=setup();
+  tick(45);flick();tick();release();tick(3);
+  const old=a[0];
+  aim.x=old+10;
+  // Begin at the first held frame, after the tap threshold.
+  Object.assign(cast,{pressed:true,down:true,heldMs:260,dx:0,hasDir:false,mag:0,peak:0});
+  tick();
+  assert.equal(a[6],BALL_HELD);
+  assert.ok(a[0]>old && a[0]-old<2);
+  assert.ok(!p.particleBall.discontinuous);
+  tick(28);assert.ok(Math.abs(a[0]-aim.x)<.1);
+  assert.ok(!p.pulses.some(q=>q.t>0 && (q.tag==='throw'||q.tag==='throwWind')));
+});
 test('longer holds carry the walking tornado further and extend a stationary Whirl',()=>{
   function cast(frames,launch){
     const {p,input,tick,flick,release}=setup();

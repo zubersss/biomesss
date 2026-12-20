@@ -123,7 +123,12 @@ ${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin
               col = vec4f(pc * (0.82 + 0.36 * fract(r * 7.3)), select(1.0, 0.85, ci == 3)); }
     // a spark of a bolt (blue-white), a mote of bloom (green-gold) or a glint at the rim of a hole of space (violet): glows
     case 12 { lit = 0.0; col = select(vec4f(0.45, 0.95, 0.20, 0.0) * 0.5, vec4f(1.3, 1.5, 2.6, 0.0) * 0.8, own < 0.33);
-              if (own > 0.66) { col = vec4f(1.0, 0.55, 2.2, 0.0) * 0.6; } fade = smoothstep(0.0, 0.25, pt.life); }
+              if (own > 0.66) { col = vec4f(1.0, 0.55, 2.2, 0.0) * 0.6; }
+              fade = smoothstep(0.0, 0.25, pt.life);
+              if (own >= .33 && own <= .66) {
+                // Gradual emergence and decay for Bloom. Bolt sparks still flash instantly.
+                fade = smoothstep(0.,.24,bloomLife(own)-pt.life) * smoothstep(0.,.58,pt.life);
+              } }
     // a chunk of rock; a red-hot one glows, darker as it cools
     case 13 { shape = 1.0; if (own < 0.5) { col = vec4f(0.20, 0.18, 0.16, 1.0); } else { lit = 0.0; col = vec4f(mix(vec3f(0.6, 0.08, 0.01), vec3f(2.2, 0.7, 0.12), clamp(pt.life / 3.0, 0.0, 1.0)), 0.0) * 0.7; } }
     // a droplet of a raindrop's splash (from build 1058; a geyser's drop until then, which nothing made any more)
@@ -217,6 +222,11 @@ ${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin
     if(fade<.008){cards[ii].rise=hidden;return;}
   }` : ''}
   ${dense ? 'fade*=visibility;' : ''}
+  // Cards near the dispatch boundary retire before their slots are
+  // dropped. The reverse transition brings them back at zero opacity.
+  let poolEdge = F.flora[6].w;
+  if (poolEdge > 0.) { fade *= 1. - smoothstep(.8*poolEdge,poolEdge,f32(ii)); }
+  if (!carried) { fade *= 1. - smoothstep(98.,120.,distance(pt.pos.xz,F.cam.xz)); }
   col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
   if (fade <= 0.0) { cards[ii].rise = hidden; return; }
   var right = F.camRight.xyz; var up = F.camUp.xyz;
@@ -282,7 +292,7 @@ ${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin
   // (a fair heap's shade at 0.38 of the light, as the land and plants under it since build 1065, common.js airBetween)
   if (lit > 0.5) { let cs = cloudShadowQuick(pt.pos); light *= mix(mix(0.38, 0.18, 1.0 - smoothstep(0.08, 0.34, cs)), 1.0, cs); }
   if (kind == 11) { light += F.sunColor.rgb * F.sunColor.a * 0.35 * pow(max(dot(normalize(pt.pos - F.cam.xyz), F.sunDir.xyz), 0.0), 3.0); }      // the sun shines through a petal
-  ${wideLight?`if(lit>.5 && F.lamp.w>0.){
+  ${wideLight?`if(lit>.5 && anyLight()){
     let fill=lampFill(pt.pos);
     light+=fill/(1.+fill.x*.28);
   }`:''}

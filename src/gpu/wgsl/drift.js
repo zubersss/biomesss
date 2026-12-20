@@ -1,7 +1,7 @@
 // The mobile kernel runs one bank per frame. Each grain owns its position,
 // velocity, material, light and remaining life. States above 30 seconds
 // denote a moving constraint. The first few slots can also recycle as pollen.
-import { BASE_POOL, BANKS, BANK_SIZE, RESIDENT, BANK_DRAW_CAP, BANK_DRAW_STRIDE } from '../powder-clock.js';
+import { BASE_POOL, BANKS, BANK_SIZE, RESIDENT, BANK_DRAW_CAP, BANK_DRAW_STRIDE, pointRank } from '../powder-clock.js';
 import { grainMotion, grainFlow, grainContact, wildPhysics, sandboxV2, columns } from '../../core/mobile.js';
 
 // ringForce only exists in the simulation's ?impact=1 variant.
@@ -142,15 +142,17 @@ ${flow?`fn grainStamp(kind:f32,dt:f32,hit:bool)->f32{
   let ticks=min(1023u,u32(round(max(0.,dt)*${CLOCK_HZ}.)));
   return bitcast<f32>((bitcast<u32>(kind)&0xfffff800u) | ticks | select(0u,1024u,hit));
 }`:''}
-${BANK_DRAW_CAP?`fn shouldEmit(p:Particle,id:u32,material:f32)->bool{
+${pointRank}
+${BANK_DRAW_CAP?`fn shouldEmit(p:Particle,id:u32)->bool{
   if(p.life<=0.){return false;}
+  // A bank waits up to three more frames for its next turn. Admit the
+  // next four steps of the eased budget while the vertex stage fades
+  // those IDs in or out every frame. No bank can exceed its allocation.
+  let ceiling=min(${BANK_DRAW_CAP}u,u32(U.probes[2].z)+${Math.ceil(BANK_DRAW_CAP*.21)}u);
+  if(pointRank(id)>=ceiling){return false;}
   let clip=U.viewProj*vec4f(p.pos,1.);
   if(clip.w<=-4. || clip.w>225. || abs(clip.x)>max(clip.w,1.)*1.48 || abs(clip.y)>max(clip.w,1.)*1.48){return false;}
-  let capRatio=clamp(U.probes[2].z/f32(${BANK_SIZE}u),.02,1.);
-  let closeBoost=mix(1.,3.6,1.-smoothstep(16.,130.,max(0.,clip.w)));
-  let prio=select(capRatio*closeBoost,min(1.,capRatio*4.2),p.life>=VORTEX || material==10.);
-  let rank=fract(f32(id)*.41421356);
-  return rank<prio;
+  return true;
 }`:''}
 // Each workgroup owns at most 64 grains. A byte each for live, moving
 // and constrained avoids another contended atomic on every lane.
@@ -201,7 +203,9 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP?'->bool':''}{
   let w=select(first,second,other);
   let sweep=select(U.grainWhirl.xy,U.grainWhirl.zw,other);
   let radius=max(.5,w.z);
-  let useBall=gather && (w.w<=1. || (id&7u)!=0u);
+  // Birth is staggered by id % 8. Use an independent hash for source
+  // choice so a live tornado gets some debris on every Gather step.
+  let useBall=gather && (w.w<=1. || (f&7u)!=0u);
 
   ${sandboxV2?`// Whole-map strictly environment-sourced spawning (ZERO blind floating motes!).
   // Every ambient grain originates from real local water, sand, snow, flowers, grass, canopy, earth or fire.
@@ -396,7 +400,7 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP?'->bool':''}{
     if(fresh){parts[i].life=0.;return ${BANK_DRAW_CAP?'false':''};}
     ${flow?'parts[i].kind=grainStamp(p.kind,0.,false);':''}
     countLive(p.life>=VORTEX${fused?',false':''});
-    return ${BANK_DRAW_CAP?'shouldEmit(p,id,floor(p.kind))':''};
+    return ${BANK_DRAW_CAP?'shouldEmit(p,id)':''};
   }
   let material=floor(p.kind);
   let heavy=material==1. || material==6. || material==7. || material==12.;
@@ -488,11 +492,12 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP?'->bool':''}{
     let curl=dot(dir,vec2f(cos(pitch),sin(pitch)));
     let wall=.23+.70*t*t+.32*(1.-smoothstep(.0,.23,t));
     let targetR=radius*wall*(.60+.69*b+.23*curl);
-    let dr=clamp((targetR-d)*min(1.,dt*5.),-dt*24.,dt*22.);
+    let dr=clamp((targetR-d)*(1.-exp(-dt*5.)),-dt*24.,dt*22.);
     let turn=dt*min(w.w/max(d,.25),2.7+1.9*a+1.25*(1.-t)+2.2*(1.-curl*curl));
     let axis=dir*cos(turn)+vec2f(-dir.y,dir.x)*sin(turn);
     let side=axis*(d+dr)-arm+select(vec2f(0.),sweep,column);
-    let climb=clamp((h+height*(.04+.94*layer+.084*curl)-p.pos.y)*2.4,-.31*w.w,.47*w.w);
+    let wanted=clamp((h+height*(.04+.94*layer+.084*curl)-p.pos.y)*2.4,-.31*w.w,.47*w.w);
+    let climb=mix(clamp(p.vel.y,-.31*w.w,.47*w.w),wanted,1.-exp(-dt*7.));
     p.vel=vec3f(side.x/dt,climb,side.y/dt);
     p.pos+=p.vel*dt;
     p.life=VORTEX;
@@ -691,7 +696,7 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP?'->bool':''}{
   }`:''}
   parts[i]=p;
   if(p.life>0.){countLive(p.life>=VORTEX${fused?',dot(p.vel,p.vel)>.01':''});}
-  ${BANK_DRAW_CAP?'return shouldEmit(p,id,material);':''}
+  ${BANK_DRAW_CAP?'return shouldEmit(p,id);':''}
 }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
   let bank=u32(U.b.w)%${BANKS}u;
@@ -713,7 +718,7 @@ fn driftGrain(local:u32, bank:u32)${BANK_DRAW_CAP?'->bool':''}{
   workgroupBarrier();
   let lo=atomicLoad(&emitMask[0]);let hi=atomicLoad(&emitMask[1]);
   let total=countOneBits(lo)+countOneBits(hi);
-  let cap=min(${BANK_DRAW_CAP}u,u32(max(1024.,U.probes[2].z)));
+  let cap=${BANK_DRAW_CAP}u;
   let hdr=bank*${BANK_DRAW_STRIDE}u;
   if(lane==0u && total>0u){
     let cur=atomicLoad(&powderDrawIds[hdr]);

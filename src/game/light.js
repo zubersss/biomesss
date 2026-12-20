@@ -50,6 +50,16 @@ export class SunLight {
     this.charge=sat(q);this.radius=reach(r,this.charge);this.life=18+20*this.charge;
   }
   launch(dx,dz,speed){this.vx=dx*speed;this.vz=dz*speed;this.vy=2.7;}
+  // A spell supplies its own world-space pose. Reset the filtered terrain
+  // mask after a jump, including a change of altitude over the same spot.
+  traceSource(map,x,y,z,dt){
+    this.delay-=dt;
+    if(Math.abs(this.lastY-y)>2 || Math.hypot(x-this.lastX,z-this.lastZ)>3)this.fresh=true;
+    if(!this.fresh && this.delay>0)return;
+    this.x=x;this.y=this.lastY=y;this.z=z;
+    this.trace(map);
+    this.delay=1/12;
+  }
   update(dt,map){
     if(this.zone[3]!==this.phase){
       const delta=this.phase-this.zone[3];

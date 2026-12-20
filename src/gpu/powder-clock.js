@@ -1,4 +1,5 @@
 import { fineDust, longDrift, grainFlow, million, wildPhysics, sandboxV2, cappedDisplay } from '../core/mobile.js';
+import { whirlMotion } from '../core/whirl-motion.js';
 
 // Consecutive banks preserve coalesced access. The last workgroup may
 // straddle a boundary, so the kernel masks its last lanes before the barrier.
@@ -11,9 +12,16 @@ export const POWDER_COUNT=BANK_SIZE*BANKS;
 export const MOTION_BANKS=wildPhysics&&grainFlow?BANKS:0;
 export const RESIDENT=longDrift?(sandboxV2?0:128):0;
 export const DRAW_BANK=longDrift?25600:BANK_SIZE;
-// Per-bank GPU-compacted indirect draw capacity (100% live, in-frustum, zero shimmer).
+// Each bank starts with four draw arguments, followed by its visible point IDs.
 export const BANK_DRAW_CAP=sandboxV2&&longDrift?(cappedDisplay?28672:40960):0;
 export const BANK_DRAW_STRIDE=BANK_DRAW_CAP?4+BANK_DRAW_CAP:0;
+// A permutation of every bank (sizes 125000 and 250000). The multiplier
+// is coprime with both sizes and the product fits in u32 for all 1M IDs.
+// Stable ranks keep visibility independent of workgroup completion order.
+export const pointRank = BANK_DRAW_CAP ? /* wgsl */`
+fn pointRank(id:u32)->u32{
+  return (id*3931u + (id/${BANK_SIZE}u)*3511u) % ${BANK_SIZE}u;
+}` : '';
 export const SAMPLE_ADVANCE=longDrift&&million?1042:521;
 export const DRIFT_TIME=longDrift?30:3.2;
 
@@ -31,7 +39,10 @@ export function powderIndirectBuffer(device){
 export function resetPowderIndirect(device,buf){
   if(!buf||!BANK_DRAW_CAP)return;
   for(let b=0;b<BANKS;b++){
-    device.queue.writeBuffer(buf,4*b*BANK_DRAW_STRIDE,new Uint32Array([0,1,0,b]));
+    // firstVertex addresses the first ID in this bank. A nonzero firstInstance
+    // silently drops the draw on devices without indirect-first-instance.
+    const first=b*BANK_DRAW_STRIDE;
+    device.queue.writeBuffer(buf,4*first,new Uint32Array([0,1,first+4,0]));
   }
 }
 
@@ -40,9 +51,15 @@ export function resetPowderIndirect(device,buf){
 export class PowderClock {
   constructor(){
     this.sums=new Float32Array(BANKS*8);this.last=0;
-    if(grainFlow)this.travel=new Float32Array(BANKS*3);
+    if(grainFlow){
+      this.travel=new Float32Array(BANKS*3);
+      this.whirlTravel=new Float32Array(BANKS*4);
+      this.nextSweep=new Float32Array(4);
+    }
   }
-  reset(){this.sums.fill(0);this.travel?.fill(0);this.last=0;}
+  reset(){
+    this.sums.fill(0);this.travel?.fill(0);this.whirlTravel?.fill(0);this.last=0;
+  }
   // Reuse the same old-centre match as the main particle pool. A
   // travelling Whirl can change slots between two visits to a bank.
   match(matches,resetBall){
@@ -57,6 +74,14 @@ export class PowderClock {
       u[i+5]=first===1?az:first===2?bz:0;
       u[i+6]=second===1?ax:second===2?bx:0;
       u[i+7]=second===1?az:second===2?bz:0;
+      if(this.whirlTravel){
+        const w=this.whirlTravel,k=i/2;
+        const x=w[k],z=w[k+1],x2=w[k+2],z2=w[k+3];
+        w[k]=first===1?x:first===2?x2:0;
+        w[k+1]=first===1?z:first===2?z2:0;
+        w[k+2]=second===1?x:second===2?x2:0;
+        w[k+3]=second===1?z:second===2?z2:0;
+      }
     }
   }
   write(u,at,tick,dt,travel,whirl){
@@ -68,6 +93,7 @@ export class PowderClock {
         a[index+j]+=d;
         if(n===bank){
           if(this.travel && j<3)this.travel[n*3+j]=a[index+j];
+          if(this.whirlTravel && j>=4)this.whirlTravel[n*4+j-4]=a[index+j];
           u[at+j]=a[index+j];a[index+j]=0;
         }
       }
@@ -77,9 +103,12 @@ export class PowderClock {
   // of the ball itself must arrive now, including a throw that changes
   // direction. Add back the unfinished part of its last bank interval plus
   // subsequent motion. The frame uniform is written before the next step.
-  presentation(frame,at,steps,nextBall){
+  presentation(frame,at,steps,nextBall,whirls,previous,whirlAt){
     const tick=nextBall?steps:Math.max(0,steps-1);
     const reset=nextBall?.discontinuous;
+    // The simulation updates its uniforms after this call. Preview the same
+    // match against the recentered previous positions without advancing time.
+    const matches=whirls?whirlMotion(previous,whirlAt,whirls,this.nextSweep,0):9;
     for(let n=0;n<BANKS;n++){
       const age=(tick+BANKS-n)%BANKS;
       const remaining=(BANKS-1-age)/BANKS;
@@ -89,6 +118,15 @@ export class PowderClock {
         frame[at+4*n+j]=remaining*carry+(nextBall && age===0?0:pending);
       }
       frame[at+4*n+3]=-remaining;
+      // Keep standalone Gather captures compatible with a 16-float target.
+      if(whirls===undefined)continue;
+      for(let j=0;j<4;j++){
+        const src=(matches>>(j<2?0:2))&3;
+        const index=(src-1)*2+(j&1);
+        const pending=(src?this.sums[8*n+4+index]:0)+(whirls?this.nextSweep[j]:0);
+        const old=src?this.whirlTravel[4*n+index]:0;
+        frame[at+4*BANKS+4*n+j]=whirls && age===0?remaining*pending:pending+remaining*old;
+      }
     }
   }
 }

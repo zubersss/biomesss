@@ -18,22 +18,25 @@ fn localLit(col:vec3f,base:vec3f,k:f32,up:f32)->vec3f{
   return mix(col,select(moon,noon,k>0.),abs(k));
 }
 fn lampTint()->vec3f{
-  return ${firefly?'mix(vec3f(1.,.218,.038),vec3f(1.,.308,.080),F.lampInfo.y)':'mix(vec3f(1.,.52,.202),vec3f(1.,.768,.467),F.lampInfo.y)'};
+  return ${firefly?'mix(vec3f(1.,.89,.74),vec3f(1.,.95,.88),F.lampInfo.y)':'mix(vec3f(1.,.52,.202),vec3f(1.,.768,.467),F.lampInfo.y)'};
 }
 // Direct light has a compact soft core. The wider, indirect component
 // carries the gathered light across a field without clipping the centre.
 fn lampFalloff(d2:f32,r:f32)->f32{
   let u=d2/(r*r);
   let edge=max(0.,1.-u);
-  let core=2.8+3.4*F.lampInfo.y;
-  let radiance=F.lamp.w*(4.8/(1.+d2/(core*core))+${firefly?'.16':'.46'}/(1.+3.8*u))*edge*edge;
-  return radiance/(1.+${firefly?'.32':'.137'}*radiance);
+  let core=1.68+.77*F.lampInfo.y;
+  let radiance=F.lamp.w*(3.4/(1.+d2/(core*core))+.062/(1.+3.8*u+.007*d2))*edge*edge;
+  return radiance/(1.+.22*radiance);
 }
 fn lampFill(world:vec3f)->vec3f{
   var acc=dynLightsFill(world);
   if(F.lamp.w>0.){
-    let d=world-F.lamp.xyz;
-    acc+=lampTint()*lampFalloff(dot(d,d),F.lampInfo.x)*.53;
+    let d=F.lamp.xyz-world;
+    let d2=dot(d,d);
+    var vis=1.;
+    if(d2<lampGrid*lampGrid){vis=lampBounce(lampMaskAt(d),d2);}
+    acc+=lampTint()*lampFalloff(d2,F.lampInfo.x)*.53*vis;
   }
   return acc;
 }
@@ -48,14 +51,15 @@ fn lampMaskAt(d:vec3f)->f32{
   return mix(mix(a.x,a.y,w.x),mix(a.z,a.w,w.x),w.y);
 }
 fn lampBounce(vis:f32,d2:f32)->f32{
-  return mix(.32+.68*vis,1.,smoothstep(.43,1.,d2/(lampGrid*lampGrid)));
+  return mix(.15+.85*vis,1.,smoothstep(.43,1.,d2/(lampGrid*lampGrid)));
 }
-fn lampGrass(world:vec3f)->f32{
-  if(F.lamp.w<=0.){return 0.;}
+fn lampGrass(world:vec3f)->vec3f{
+  let fill=dynLightsFill(world)*.56;
+  if(F.lamp.w<=0.){return fill;}
   let d=F.lamp.xyz-world;
   let d2=dot(d,d);
   let r=F.lampInfo.x;
-  if(d2>=r*r){return 0.;}
+  if(d2>=r*r){return fill;}
   let dir=d*inverseSqrt(max(.001,d2));
   var vis=1.;
   if(d2<lampGrid*lampGrid){
@@ -68,7 +72,7 @@ fn lampGrass(world:vec3f)->f32{
     }`:''}
     vis=lampBounce(vis,d2);
   }
-  return lampFalloff(d2,r)*(.43+.25*max(0.,dir.y))*vis;
+  return fill+lampTint()*lampFalloff(d2,r)*(.40+.31*max(0.,dir.y))*vis;
 }
 fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
   var acc=dynLightsAt(world,normal,base);
@@ -79,13 +83,13 @@ fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
   if(d2>=r*r){return acc;}
   let dir=d*inverseSqrt(max(.001,d2));
   var vis=1.;
-  if(surface && d2<lampGrid*lampGrid){
+  if(d2<lampGrid*lampGrid){
     vis=lampMaskAt(d);
-    ${castShadow?'vis*=travellerShade(-dir,sqrt(max(.001,d2)));':''}
+    ${castShadow?'if(surface){vis*=travellerShade(-dir,sqrt(max(.001,d2)));}':''}
     vis=lampBounce(vis,d2);
   }
   let incidence=clamp(dot(dir,normal)*.78+.22,0.,1.);
-  let diffuse=.42+.56*incidence;
+  let diffuse=.18+.82*incidence;
   let hv=normalize(dir+normalize(F.cam.xyz-world)+.0001);
   let nh=max(0.,dot(normal,hv));
   let nh4=nh*nh*nh*nh;
@@ -115,7 +119,9 @@ fn lampMirror(world:vec3f,ray:vec3f,fres:f32,rough:f32,px:f32)->vec3f{
   let edge=max(0.,1.-d2/(r*r));
   let gain=(.11+.89*fres)*smoothstep(0.,.45,t)*smoothstep(0.,.6,d.y)*edge*edge;
   let energy=radius/width*sqrt(F.lamp.w);
-  let glow=${firefly?'vec3f(1.,.49,.106)*(core*5.4)':'vec3f(1.,.89,.60)*(core*8.)'}+lampTint()*trail*4.7;
-  return glow*energy*gain+lampTint()*lampFalloff(d2,r)*vec3f(.026,.031,.037);
+  let glow=vec3f(1.,.97,.91)*(core*4.5)+lampTint()*trail*3.1;
+  var vis=1.;
+  if(d2<lampGrid*lampGrid){vis=lampBounce(lampMaskAt(d),d2);}
+  return (glow*energy*gain+lampTint()*lampFalloff(d2,r)*vec3f(.026,.031,.037))*vis;
 }
 `;

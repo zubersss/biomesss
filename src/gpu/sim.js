@@ -26,6 +26,7 @@ import { swarm } from '../core/mobile.js';
 import { whirlMotion } from '../core/whirl-motion.js';
 import { grainMotion, grainWork, grainFlow, wildPhysics, sandboxV2 } from '../core/mobile.js';
 import { powerReach } from '../core/power-reach.js';
+import { ParticleBudget } from '../core/scatter.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16, rgba8unorm: 4 };
@@ -457,6 +458,7 @@ export class Sim {
     const fresh = f => ({ f, fresh: true });
 
     this.maxParticles = BASE_POOL; this.particleCount = this.maxParticles;
+    this.particleBudget = new ParticleBudget(BASE_POOL);
     this.powderDrawScale = 1;
     this.particleSlots=BASE_POOL+POWDER_COUNT;
     if(BANKS>1)this.powderClock=new PowderClock();
@@ -797,6 +799,7 @@ export class Sim {
     }
     this._resetOnce = true;
     if (this.particleBuf) {
+      this.powderScale = 1;
       const reset = this.device.createCommandEncoder({label:'reset particles'});
       reset.clearBuffer(this.particleBuf);
       reset.clearBuffer(this.censusBuf);
@@ -1288,7 +1291,7 @@ export class Sim {
         }
       }
       if (strength <= 0) continue;
-      if (kind === 16) mTime = 1; else if (kind === 6 || kind === 15) mStrike = 1; else if (kind === 9) mBloom = 1;
+      if (kind === 16) mTime = 1; else if (kind === 6 || kind === 15) mStrike = 1; else if (kind === 9 && !mBloom) mBloom = i + 1;
       // Mark only Gravity's circular fronts. Negative fan values still
       // give the full circle in all world shaders. Keep this push out
       // of the persistent wind grid sampled by the caster after landing,
@@ -1325,7 +1328,12 @@ export class Sim {
       u[po+3]=anyForce?1:0;
       u[po+6]=elementMask;
       u[po+7]=fog;
-      u[po+10]=Math.max(1024,Math.round(BANK_DRAW_CAP*(this.powderDrawScale??1)));
+      // The four banks refresh on separate frames. Ease the rank threshold
+      // through the outer grains instead of cutting every bank in half.
+      const step = 1.05 * Math.min(.05, Math.max(0, world.dt));
+      const scale = this.powderScale ?? 1;
+      this.powderScale = scale + Math.min(step, Math.max(-step, (this.powderDrawScale ?? 1) - scale));
+      u[po+10]=Math.max(1024,Math.round(BANK_DRAW_CAP*this.powderScale));
     }else if(wildPhysics){u[po+6]=element;u[po+7]=fog;}
     u[po+11]=pl.flying?Math.max(0,1-(pl.altitude||0)/14)*Math.min(1,.16+(pl.airSpeed||0)/30):0;
     u[po+14]=pl.vx||0;u[po+15]=pl.vz||0;
@@ -1411,6 +1419,7 @@ export class Sim {
       else if (st.name === 'ground state') { tl.groundRuns++; if (u[SIM_REST + 2] === 1) tl.marksRested++; this.marksQuiet = this._marksNow ? 0 : Math.min(this.marksQuiet + 1, 1000); }
       if (st.name === 'particles') {
         clearCounts(enc,this.censusBuf,s);
+        this.particleBudget.retire(enc, this.particleBuf);
         if(this.powderDrawBuf && this.powderPipeline){
           enc.clearBuffer(this.powderDrawBuf, 4*(s%BANKS)*BANK_DRAW_STRIDE, 4);
         }
@@ -1430,7 +1439,7 @@ export class Sim {
       }
       pass.setPipeline(useB ? st.pipelineB : st.pipeline); pass.setBindGroup(1, st.groups[c]);
       if (st.name === 'particles') {
-        const groups = Math.ceil(this.particleCount / 64);
+        const groups = Math.ceil(this.particleBudget.active / 64);
         if(st.carry && this.carryOn){
           pass.setPipeline(st.carry);
           pass.dispatchWorkgroups(groups);

@@ -2,7 +2,7 @@
 // Use the same simulation fields, close-up materials, weather and lighting.
 // All offsets are in world space. The three existing filtered noise samples
 // carry both colour and shape, so distant details die away at their mip.
-import { fields, swath, wild, lantern, sward, breeze } from '../../core/mobile.js';
+import { fields, swath, wild, lantern, sward, breeze, sandboxV2 } from '../../core/mobile.js';
 import { fieldSurface, fieldLight } from './breeze.js';
 
 export const fieldColour = breeze ? fieldSurface : /* wgsl */`
@@ -126,9 +126,12 @@ export const phoneWater = /* wgsl */`
       let film=mix(col,shallowSky,.055+.44*grazing*grazing*grazing)
         + sunC*lit*pow(max(dot(up,hv),0.0),120.0)*.38;
       var water=film;
-      ${lantern?`var glimmer=vec3f(0.);
-      if(F.lamp.w>0. && energy<1.){
-        glimmer=lampMirror(v.world,reflect(-view,up),grazing*grazing*grazing,.085,pxAcross);
+      ${lantern || sandboxV2?`var glimmer=vec3f(0.);
+      if(anyLight() && energy<1.){
+        let filmRay=reflect(-view,up);
+        let filmFres=grazing*grazing*grazing;
+        glimmer=dynLightsMirror(v.world,filmRay,filmFres);
+        ${lantern?'glimmer+=lampMirror(v.world,filmRay,filmFres,.085,pxAcross);':''}
       }`:''}
       if (energy>.001 || speed>.5 || S.y>92.0) {
         let chop=smoothstep(.4,4.0,speed);
@@ -173,12 +176,15 @@ export const phoneWater = /* wgsl */`
         let steam=smoothstep(92.0,108.0,S.y)*smoothstep(.32,.65,rip.b);
         wc=mix(wc,(sunC*(.3+.7*lit)+skyL)*.85,clamp(foam+steam*.8,0.0,1.0));
         water=mix(film,wc,max(energy,max(chop,steam)));
-        ${lantern?`if(F.lamp.w>0.){
-          let mirror=lampMirror(v.world,rd,f*f*f*f*f,.036+.07*chop,pxAcross);
+        ${lantern || sandboxV2?`if(anyLight()){
+          let waveFres=f*f*f*f*f;
+          var mirror=dynLightsMirror(v.world,rd,waveFres);
+          ${lantern?'mirror+=lampMirror(v.world,rd,waveFres,.036+.07*chop,pxAcross);':''}
           glimmer=mix(glimmer,mirror,energy)*(1.-clamp(foam+steam*.8,0.,1.));
         }`:''}
       }
-      ${lantern?'water=localLit(water,vec3f(.057,.165,.248),skyShift,1.)+glimmer;':''}
+      ${lantern?'water=localLit(water,vec3f(.057,.165,.248),skyShift,1.);':''}
+      ${lantern || sandboxV2?'water+=glimmer;':''}
       col=mix(col,water,visible);
     }
 `;

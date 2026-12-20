@@ -95,7 +95,7 @@ export class MassFlight {
     if(!kind&&p.t>t)return;
     // Preserve final-step travel chord so un-stepped staggered grain banks
     // arrive cleanly at the impact point before breaking apart.
-    pw.particleBall?.noteImpactTravel?.(o.x-sx,o.y-sy,o.z-sz);
+    if(!p.detached)pw.particleBall?.noteImpactTravel?.(o.x-sx,o.y-sy,o.z-sz);
     // A missile leaving the window or expiring over a ravine simply
     // sheds its grains. Never strike a clamped map edge or the valley below.
     p.t=0;p.contact=kind||'exit';

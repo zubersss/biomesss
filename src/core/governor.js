@@ -377,8 +377,13 @@ export class Governor {
     // steady cadence can return before the long-run heat estimate moves,
     // while guarding against re-oscillating above the thermal cap.
     const pool=this.phoneParticles;
+    // The initial work estimate can be lower than a phone actually sustains.
+    // After eight seconds of clean pacing, allow one measured recovery step
+    // even then. Respect a ceiling learned from actual saturation.
+    const sustained = this.cap === this.capCool && this.frame - this.lastTrouble > 240 &&
+      this.util < .80 && this.utilLong < .80;
     if(pool && pool.level>0 && this.frame>=pool.blockedUntil &&
-        this.frame - this.lastTrouble > 90 && this.work < this.cap * .88 &&
+        this.frame - this.lastTrouble > 90 && (this.work < this.cap * .88 || sustained) &&
         this.lateRecent<.5 && this.util<.86 && this.utilLong<.86){
       this._begin(pool,pool.level-1,+1,'recover phone particles',this.work);
       return;

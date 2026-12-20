@@ -35,9 +35,12 @@ function landscape(scene,map,light){
       outgoingLight=mix(outgoingLight,diffuseColor.rgb*illumination,abs(signedDay)*.94);
       if(orbLight.w>0.){
         vec3 d=orbLight.xyz-surfacePoint.xyz;
-        float u=dot(d,d)/max(1.,orbLight.w*orbLight.w);
+        float d2=dot(d,d);
+        float u=d2/max(1.,orbLight.w*orbLight.w);
         float f=max(0.,1.-u);
-        outgoingLight+=diffuseColor.rgb*vec3(1.,.76,.45)*(.28*orbState.x*f*f/(1.+4.*u));
+        // Add only a little bounced light to the direct point light.
+        // A wider cast should still leave distant trees in shadow.
+        outgoingLight+=diffuseColor.rgb*vec3(1.,.94,.84)*(.09*sqrt(orbState.x)*f*f/(1.+3.8*u+.012*d2));
         if(surfacePoint.w>.005 && d.y>0. && f>0.){
           vec3 viewDir=normalize(cameraPosition-surfacePoint.xyz);
           vec2 rip=sin(surfacePoint.xz*vec2(3.7,9.)+orbState.y*vec2(.9,-1.3));
@@ -46,7 +49,7 @@ function landscape(scene,map,light){
           vec3 miss=d-ray*t;
           float radius=.33+.046*t;
           float spot=1./(1.+dot(miss,miss)/(radius*radius));
-          outgoingLight+=vec3(1.,.75,.42)*sqrt(orbState.x)*spot*spot*f*f*
+          outgoingLight+=vec3(1.,.96,.89)*sqrt(orbState.x)*spot*spot*f*f*
             smoothstep(.005,.16,surfacePoint.w)*(.72+3.*pow(1.-clamp(viewDir.y,0.,1.),5.));
         }
       }
@@ -103,7 +106,7 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
   const fill=dawn?new T.HemisphereLight(0xc2dbff,0xbb9774,1.35):new T.HemisphereLight(0xeaf5ff,0xb2a384,1.6);
   scene.add(sun,sun.target,fill);
   const hour=new URLSearchParams(location.search).get('hour');
-  const skies=[0xb8d5df,0xa67471,0x283854].map(x=>new T.Color(x));
+  const skies=[0xabc9d5,0x956766,0x1d2d46].map(x=>new T.Color(x));
   const background=new T.Color().copy(scene.background);
   const keys=[0xffecc8,0xff9b65,0x86acff].map(x=>new T.Color(x));
   let target=twilight?(hour==='night'?2:hour==='dusk'?1:0):0,value=target,lastTap=-Infinity;
@@ -113,15 +116,15 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
     scene.background.copy(background);
     scene.fog.color.copy(scene.background);
     sun.color.lerpColors(keys[a],keys[a+1],k);
-    sun.intensity=1.85-.69*value;
-    fill.intensity=1.35-.53*value;
+    sun.intensity=(1.85-.69*value)*(.92-.08*value);
+    fill.intensity=(1.35-.53*value)*(.90-.12*value);
   }
   if(twilight)grade();
   const globe=lightPower?new SunLight():null;
   let point,bulb;
   if(globe){
-    point=new T.PointLight(0xffae59,0,12);
-    bulb=new T.Mesh(new T.IcosahedronGeometry(.24,1),new T.MeshBasicMaterial({color:0xffdd8b}));
+    point=new T.PointLight(0xfff6e9,0,12);
+    bulb=new T.Mesh(new T.IcosahedronGeometry(.24,1),new T.MeshBasicMaterial({color:0xfffaf2}));
     scene.add(point,bulb); touch.setSel(LIGHT);
   }
   sun.castShadow=true;
