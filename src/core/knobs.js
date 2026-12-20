@@ -17,7 +17,7 @@
 //   swordDetail   the Sword's faces and light: 0 full, 1 longer pieces and fewer afterimages, 2 far cuts as hairlines   0 | 1 | 2
 
 // Bump when the table's levels change meaning: levels remembered under an older version are then ignored.
-import {cappedDisplay,protectResolution,directPicture,clarity,phonePace,canopyFit,performanceMode,performancePixels,clearLight} from './mobile.js';
+import {cappedDisplay,protectResolution,directPicture,clarity,phonePace,canopyFit,performanceMode,performancePixels,clearLight,ultra} from './mobile.js';
 export const KNOBS_VERSION = performanceMode ? 8 : phonePace ? 7 : clarity ? 6 : protectResolution ? (directPicture ? 5 : 4) : cappedDisplay ? 3 : 2;
 
 const PLANT_REACH = [1, 0.72, 0.5, 0.36], TREE_LET_GO = [1, 1.25, 1.6, 2];
@@ -36,6 +36,7 @@ const PORTAL_SCALE = [0.75, 0.5, 0], PORTAL_COARSE = [2, 3, 3], PORTAL_LOSS = [0
 // Whether the levels settled on are remembered per place: not for tests and fixed settings (?nogov, ?res, ?sched),
 // benchmarks (?bench) or the software test GPU, unless asked for with ?govmem=1.
 export function memoryAllowed(params, software) {
+  if (ultra) return false;
   if (params.get('govmem') === '1') return true;
   return !(params.has('nogov') || params.has('res') || params.has('sched') || params.has('bench') || software);
 }
@@ -85,12 +86,12 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
     } : null });
   if(poolFit)governor.phoneParticles=particles;
   // The simulation starts "in turns of 2": the eye cannot tell, and it is the last thing spare capacity is spent on.
-  governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: phonePace ? 2 : 1, min: speed && !params.has('sched') ? 2 : 0, loss: [0.6, 10], gain: 1.5, apply: l => engine.sim.setSchedule(l) });
+  governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: ultra ? 0 : phonePace ? 2 : 1, min: speed && !params.has('sched') ? 2 : 0, loss: [0.6, 10], gain: 1.5, apply: l => engine.sim.setSchedule(l) });
   // the clouds: fewer steps along each ray (they settle over a few more frames; little is lost: a body is lit at its
   // skin whatever the steps, see VOL_MARCH; the fewest steps make thin wisps fainter)
   // The ground has less sky than flight. Never infer a 15-step flight budget
   // from a quiet start on the prairie. Respect an explicit cloud comparison.
-  const phoneClouds = phonePace && !params.has('clouds');
+  const phoneClouds = !ultra && phonePace && !params.has('clouds');
   governor.addKnob({ name: 'clouds', kind: 'work', levels: 4, level: phoneClouds ? 3 : 0, min: phoneClouds ? (speed ? 3 : 2) : 0, loss: [1.2, 3.5, 5], gain: 0.25, apply: l => { engine.cloudQuality = l; } });
   // grass and scrub drawn less far, and trees let go while they still look bigger
   if (engine.plants && engine.plants.count) governor.addKnob({ name: 'plants', kind: 'work', levels: 4, level: (speed || forestStart) ? 3 : phonePace ? 2 : 0, min: speed ? 3 : 0, loss: [2, 5, 8], gain: 0.4,
@@ -112,5 +113,10 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
       if(responsive && !engine.portal.seen)k.uselessUntil=Math.max(k.uselessUntil,governor.frame+2);
     } });
   if (params.has('sched')) governor.force('simulation', +params.get('sched'));
+  if (ultra) {
+    // Level zero is the highest setting in every detail ladder.
+    for (const knob of governor.knobs) governor.force(knob.name,0);
+    governor.enabled=false;
+  }
   return governor;
 }

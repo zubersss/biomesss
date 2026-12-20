@@ -10,7 +10,7 @@ import { phonePace, mobileLand, dawn, lightPower, castShadow, twilight, wideLigh
 import { LIGHT } from './game/powers.js';
 import { sward, shoots, breeze, classicClouds, smoothClouds, dense, casterSafe, swarm } from './core/mobile.js';
 import { FLECKS, SAND_FLECKS } from './gpu/tufts.js';
-import { surge, fastCast, flightTrails, sprigs, performanceMode } from './core/mobile.js';
+import { surge, fastCast, flightTrails, sprigs, performanceMode, ultra } from './core/mobile.js';
 import { lightModes } from './game/light.js';
 import { Daylight } from './game/daylight.js';
 import { tempest, windProfile } from './core/weather.js';
@@ -418,7 +418,7 @@ async function play(placeId) {
     // and loadAAAPacks / makeCloudNoise overlap 100% with CPU map generation in workers!
     const wantLiveCal = !!(params.has('bench') || phoneSuite || params.has('unroll'));
     const deferWave2 = !wantLiveCal && !gpu.software && !params.has('nogov') && !params.has('boss') && !params.has('cutsrefuse') && !params.has('cutsline') && !params.has('schedx');
-    const startSched = params.has('sched') ? Math.max(0, Math.min(SCHEDULES.length - 1, +params.get('sched') || 0)) : (phonePace ? 2 : 1);
+    const startSched = ultra ? 0 : params.has('sched') ? Math.max(0, Math.min(SCHEDULES.length - 1, +params.get('sched') || 0)) : (phonePace ? 2 : 1);
     const calKey = 'biomesss.cal.v1:' + (window.BUILD?.build || 0) + ':' + (gpu.adapter?.info?.device || gpu.adapter?.info?.architecture || (gpu.software ? 'sw' : 'hw'));
     let cachedCal = null;
     if (!wantLiveCal && !gpu.software) {
@@ -479,11 +479,11 @@ async function play(placeId) {
     const cTag = engine.cloudPackBaked ? (engine.cloudNoise?.packVer >= 4 ? 'v4' : engine.cloudNoise?.packVer >= 3 ? 'v3.5' : engine.cloudNoise?.packVer >= 2 ? 'v2' : 'v1') : '';
     const aTag = (engine.aaa?.hasWater && engine.aaa?.hasFluidFx) ? 'phys+forest' : engine.aaa?.hasWater ? 'water+forest' : (engine.aaa?.hasImpostors && engine.aaa?.folVer >= 3) ? 'forest-v3' : engine.aaa?.folVer >= 3 ? 'fol-v3' : engine.aaa?.hasFoliage ? 'forest-eco' : engine.aaa?.pbrVer >= 3 ? 'gnd-v3' : engine.aaa?.hasArt ? 'aaa-fnd' : engine.aaa?.hasPbr ? 'ai-pbr' : engine.aaaPacksLoaded ? 'part2' : '';
     const packTag = cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : '';
-    shell.setVersionTag([performanceMode && 'Max performance · 30 FPS target', packTag, !engine.aaa?.hasPbr && 'basic ground', engine.aaa?.pine && (engine.aaa.pine.canopy ? 'snow canopy' : 'pine trial'),
+    shell.setVersionTag([ultra && 'Ultra quality', performanceMode && 'Max performance · 30 FPS target', packTag, !engine.aaa?.hasPbr && 'basic ground', engine.aaa?.pine && (engine.aaa.pine.canopy ? 'snow canopy' : 'pine trial'),
       tempest && (engine.aaa?.fluidV2 ? 'Tempest' : 'fluid fallback'),
       engine.aaa?.radiance && 'Dawn'].filter(Boolean).join(' · '));
     folk = params.has('nofolk') ? null : new Folk(map, far);
-    if (folk && folk.city) folk.city.valve = !params.has('nogov');      // (the city's own valve stands still when the governor does)
+    if (folk && folk.city) folk.city.valve = !ultra && !params.has('nogov');      // (the city's own valve stands still when the governor does)
     const loadedEngine=engine;
     engine.onGpuDone = (no, ms) => {
       if (engine!==loadedEngine || !frameStart[no & 63]) return;
@@ -1448,7 +1448,9 @@ shell.onMenu = act => {
     arcanaUI?.enter(null); magic?.reset(); sound.pause(true);
     bench = pilot = null;
     releasePlace();
-    shell.leavePlay(); shell.showStart(AVAILABLE);
+    shell.leavePlay();
+    if (atlasMode) openStation();
+    else shell.showStart(AVAILABLE);
   }
 };
 // (the iPhone lets only a tap start a page's sound again after it stopped it: sound.nudge)
@@ -1467,10 +1469,39 @@ document.addEventListener('visibilitychange', () => {
 // For automated checks during development.
 window.__game = { magic, encounters, arcanaUI, cloudPush, play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, weather, around, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene, airPoint };
 
-shell.showStart(AVAILABLE);
+const atlasMode=params.get('atlas')==='1'&&!params.has('bench')&&!params.has('place');
+let lastDestination;
+async function openStation() {
+  shell.hideStart();
+  shell.inGame(false);
+  touch.setEnabled(false);
+  shell.loading('Atlas Station',.35,'Opening the observatory');
+  try {
+    // Paint a loading frame before rebuilding the room, even on a cached
+    // return. Let submitted biome draws finish before allocating a new GL context.
+    const module=import('./atlas/station.js');
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    if(gpu?.device)await gpu.device.queue.onSubmittedWorkDone().catch(()=>{});
+    const {station}=await module;
+    document.querySelector('#menu [data-act="quit"]').textContent='Return to Atlas Station';
+    window.__station=station(sound,lastDestination,id=>{
+      lastDestination=id;
+      window.__station=null;
+      play(id);
+    });
+    shell.loaded();
+  } catch(e) {
+    console.warn('Station unavailable',e);
+    shell.loaded();
+    touch.setEnabled(true);
+    shell.showStart(AVAILABLE);
+  }
+}
+if (atlasMode) openStation();
+else shell.showStart(AVAILABLE);
 if (params.get('bench')==='all' || (params.has('bench') && navigator.gpu && params.get('webgl') !== '1')) startBenchmark(params.get('bench') || 'full');
 else if (params.has('place')) play(params.get('place'));
-else if (navigator.gpu && params.get('webgl') !== '1') {
+else if (!atlasMode && navigator.gpu && params.get('webgl') !== '1') {
   preloadCloudPack();
   preloadAAAPacks(null);
   travellerAsset();

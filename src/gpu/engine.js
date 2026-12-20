@@ -27,7 +27,7 @@ import { grainBuffer, CARD_COMMAND } from './wgsl/grain-draw.js';
 import { writeCaster } from './lamp-shadow.js';
 import { skyRays } from '../game/daylight.js';
 import { clearLight } from '../core/mobile.js';
-import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs,orbit,stillClouds,skyfix,skyFit,smoothClouds,cloudHistoryWeight,performancePixels,performanceMode} from '../core/mobile.js';
+import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs,orbit,stillClouds,skyfix,skyFit,smoothClouds,cloudHistoryWeight,performancePixels,performanceMode,ultra} from '../core/mobile.js';
 import {depthPhase,reprojectCloud,skyCapacity,fitSky,SkyBudget} from '../core/cloud-phase.js';
 import {spinWord} from '../core/orbit.js';
 import { weatherShader } from './wgsl/weather.js';
@@ -112,7 +112,7 @@ const editBound = (b, keep, lose, add) => {
 const MAX_CANVAS_PIXELS = 3.0e6;
 export function pixelRatio(dpr, width, height, mobile) {
   const budget = performancePixels && mobile ? 750000 : MAX_CANVAS_PIXELS;
-  return Math.min(dpr || 1, mobile ? 1.5 : 4, Math.sqrt(budget/(width*height)));
+  return Math.min(dpr || 1, mobile && !ultra ? 1.5 : 4, Math.sqrt(budget/(width*height)));
 }
 // The sky's colours under a storm's full gloom (_stormGloom): grey-blue, as a share of the open sky's brightness (its
 // top, the band over the horizon, and the horizon and the haze). A real storm's underside lets through a few
@@ -796,7 +796,7 @@ export class Engine {
   // Check before consuming input. A queued frame contains the old camera
   // and the previous thumb position. Bound that delay during slow casts.
   get queueFull() {
-    return this._wave2Active ? this._inFlight >= 1 : performanceMode && this._inFlight >= 2;
+    return this._wave2Active ? this._inFlight >= 1 : (performanceMode || ultra) && this._inFlight >= 2;
   }
 
   // scene: { camera, player, dt, sky: { sunDir, sunColor, skyTop, skyHorizon, fog } }

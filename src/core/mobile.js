@@ -4,7 +4,9 @@ const inBrowser = typeof document !== 'undefined';
 const vNum = q.has('v') ? Number(q.get('v')) : Infinity;
 // A shared performance link uses the same rendering budget on a phone,
 // a tablet in desktop mode and a computer. Input detection stays separate.
-export const performanceMode = q.get('performance') === '1';
+// Opt-in maximum detail. Keep the same mobile shader features on a laptop.
+export const ultra = q.get('quality') === 'ultra' && !q.has('bench');
+export const performanceMode = !ultra && q.get('performance') === '1';
 export const arcana = (q.get('arcana') ?? (!q.has('v') || vNum >= 1223 ? '1' : '0')) !== '0';
 const through = Number(q.get('phase')) || Infinity;
 export const dawn = q.get('dawn') === '1'
@@ -64,7 +66,7 @@ export const localForces = dawn && q.get('bounds') !== '0';
 export const phaseOn = (step, flag) => through >= step && q.get(flag) !== '0';
 export const terrainDetail = phaseOn(2,'terrain');
 export const lowLod = q.get('lod') === 'low';
-const phone = performanceMode || (typeof navigator !== 'undefined' &&
+const phone = ultra || performanceMode || (typeof navigator !== 'undefined' &&
   (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints>0));
 export const cappedDisplay = phone;
 const requestedParticles = q.get('particlepath');
@@ -87,10 +89,10 @@ export const clarity = directPicture && protectResolution && q.get('clarity') !=
 export const phonePace = directPicture && q.get('pace') !== '0';
 export const canopyFit = boughs && (q.get('canopyfit') === '1' || (phonePace && q.get('canopyfit') !== '0'));
 export const mobileLand = phonePace && q.get('fastland') !== '0';
-export const skyScale = phone && q.get('budget') === '1' ? .30 :
+export const skyScale = ultra ? .40 : phone && q.get('budget') === '1' ? .30 :
   phonePace && q.get('budget') !== '0' ? (clearLight && !stillClouds ? .315 : .26) : .40;
 export const performancePixels = performanceMode && phonePace && !q.has('res') && q.get('clarity') !== '1';
-export const startResolution = performancePixels ? 5 : phonePace && !q.has('res') && q.get('clarity') !== '1' ? 2 : 0;
+export const startResolution = ultra ? 0 : performancePixels ? 5 : phonePace && !q.has('res') && q.get('clarity') !== '1' ? 2 : 0;
 export const village = q.get('village') !== '0';
 export const homes = village && q.get('homes') !== '0';
 export const sameHomes = homes && q.get('samehomes') !== '0';
@@ -144,10 +146,10 @@ export const joinery = sameHomes && villageDetail &&
   (q.get('joinery') ?? (!q.has('v') || Number(q.get('v'))>=1222 ? '1' : '0')) !== '0';
 export const eaves = joinery &&
   (q.get('eaves') ?? (!q.has('v') || Number(q.get('v'))>=1227 ? '1' : '0')) !== '0';
-export const skyRelief = swarm && phonePace && skyFit && !q.has('nogov') && !q.has('clouds') &&
+export const skyRelief = !ultra && swarm && phonePace && skyFit && !q.has('nogov') && !q.has('clouds') &&
   (!q.has('bench') || q.get('bench')==='flow' || q.get('bench')==='all') && q.get('skyrelief')!=='0';
 export const casterSafe = dawn && (q.get('selfgravity') ?? (q.get('v') === '1216' ? '1' : '0')) !== '1';
-export const scatter = q.get('scatter') !== '0';
+export const scatter = !ultra && q.get('scatter') !== '0';
 export const blockTrees = village && q.get('trees') === 'block';
 export const film = phaseOn(5,'pp');
 export const bypass = q.get('pp') === '0';

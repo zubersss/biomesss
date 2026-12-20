@@ -228,6 +228,13 @@
   #report { display: none; flex-direction: column; padding: max(12px, var(--sat)) max(16px, var(--sar)) max(12px, var(--sab)) max(16px, var(--sal)); box-sizing: border-box; background: #101216; }
   #report textarea { flex: 1; width: 100%; box-sizing: border-box; background: #0c0e11; color: #cfe3cf; border: 1px solid #30353d; border-radius: 8px;
     font: 11px/1.35 ui-monospace, Menlo, monospace; padding: 8px; margin: 8px 0; -webkit-user-select: text; user-select: text; touch-action: pan-y; }
+
+  .atlas #start {display:none}
+  .atlas #loading {display:flex;background:radial-gradient(circle at 50% 72%,#214847,#10272d 64%,#0a1c22)}
+  .atlas #loadTitle {font:600 clamp(25px,6vh,48px) Georgia,serif;color:#ffecbc;letter-spacing:.04em}
+  .atlas #loading .bar {max-width:320px;height:4px}
+  .atlas #loading .bar i {background:#8bf1cc}
+  .atlas #loadText {color:#c9e5d9}
 </style>
 <link rel="stylesheet" href="arcana.css?v=%BUILD%">
 </head>
@@ -238,6 +245,11 @@
 // (see the style sheet: one swipe up puts Safari's bars away).
 (function () {
   var d = document.documentElement;
+  var launchQuery = new URLSearchParams(location.search);
+  if (launchQuery.get('atlas')==='1' && !launchQuery.has('bench') && !launchQuery.has('place')) {
+    d.classList.add('atlas');
+    document.title='Atlas Station · Biomes';
+  }
   if (!(/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))) return;
   d.classList.add('ios');
   var can = !!(d.requestFullscreen || d.webkitRequestFullscreen), on = document.fullscreenEnabled; if (on === undefined) on = document.webkitFullscreenEnabled;
