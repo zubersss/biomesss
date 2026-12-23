@@ -123,7 +123,8 @@ test('Gather moves real stone, a soft release drifts and a thrown bundle breaks 
   assert.ok(powers.particleBall.release());powers.b.fill(0);step(4);
   assert.equal(powers.particleBall.data[6],BALL_DRIFT);
   assert.ok(picked.held&&k.quarry.flying===0);
-  step(200);assert.equal(k.moving,0);assert.equal(k.quarry.hits,0);
+  // The bundle drifts for 3.6 s, falls, then the stones roll to a stop.
+  step(330);assert.equal(k.moving,0);assert.equal(k.quarry.hits,0);
   gather();powers.b.fill(0);powers.b.set([0,0,10,4,0,0,36,2,0,0,0,1],12);
   powers.pulses.push({tag:'throw',vx:35,vy:4.8,vz:0,t:2});
   for(let i=0;i<32;i++){
@@ -135,7 +136,7 @@ test('Gather moves real stone, a soft release drifts and a thrown bundle breaks 
   assert.equal(halves.length,2);
   assert.ok(halves.every(q=>q.row.every(Number.isFinite)));
   assert.ok(pieces().some(b=>b.tint>=6));
-  powers.b.fill(0);step(220);assert.equal(k.moving,0);
+  powers.b.fill(0);step(330);assert.equal(k.moving,0);
 });
 
 test('The continuous mass query hits the first wall, misses air and only breaks the targeted structure',()=>{

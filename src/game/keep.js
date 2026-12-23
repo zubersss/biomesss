@@ -3,6 +3,7 @@
 import { EV, E_CUT, E_THING, V_TYPE, V_DELAY, V_FLAGS, F_PENDING, eventHits, eventPlane } from './sword.js';
 import { wildPhysics } from '../core/mobile.js';
 import { Quarry,chipSupport,CHIP_VERTICES,FALL } from './quarry.js';
+import { clearance,lean,turn,upright } from './tumble.js';
 export const MAX_STONES = wildPhysics ? 208 : 176;
 const N = 14, R = 2.42, H = 0.84, TAU = 2*Math.PI;
 const FIXED=0, FREE=1, ASLEEP=2, BONDED=3;
@@ -23,6 +24,9 @@ function init(b){
   b.pgen=0;b.ps0=NaN;b.ps1=NaN;
   b.held=b.flight=b.ice=b.heat=b.depth=b.delay=0;
   b.sliding=b.afloat=b.rock=b.fresh=false;
+  b.wx=b.wy=b.wz=b.spun=b.sx=b.sz=0;b.on=-1;b.od=b.late=b.prop=0;
+  // Oak weighs about a third of the same volume of stone.
+  b.mass=Math.max(.004,b.w*b.h*b.d*(b.tint>=6?.35:1));
   b.state=FIXED;b.ux=1;b.uz=0;b.radius=Math.min(.56,Math.max(.16,.43*Math.min(b.w,b.h+b.d*.22)));
   orient(b,1,0,0);
 }
@@ -395,14 +399,19 @@ export class Keep {
         const d=Math.sqrt(d2),nx=dx/d,ny=dy/d,nz=dz/d;
         const vn=nx*(b.vx-a.vx)+ny*(b.vy-a.vy)+nz*(b.vz-a.vz);
         const push=.78*(r-d),bounce=Math.max(0,-1.13*vn);
-        const kb=b.state===ASLEEP?0:a.state===ASLEEP?1:.5,ka=1-kb;
+        if(this.quarry&&vn<-1.5){
+          // A hard knock disturbs settled rubble.
+          if(a.state===ASLEEP&&b.mass>.12*a.mass){a.state=FREE;a.rest=a.late=0;}
+          else if(b.state===ASLEEP&&a.mass>.12*b.mass){b.state=FREE;b.rest=b.late=0;}
+        }
+        const kb=b.state===ASLEEP?0:a.state===ASLEEP?1:this.quarry?a.mass/(a.mass+b.mass):.5,ka=1-kb;
         b.x+=kb*nx*push;b.y+=kb*ny*push;b.z+=kb*nz*push;
         a.x-=ka*nx*push;a.y-=ka*ny*push;a.z-=ka*nz*push;
         b.vx+=kb*nx*bounce;b.vy+=kb*ny*bounce;b.vz+=kb*nz*bounce;
         a.vx-=ka*nx*bounce;a.vy-=ka*ny*bounce;a.vz-=ka*nz*bounce;
         // Two oblique contacts can wedge a block between neighbours.
-        if(ny>.06)b.support=true;
-        if(ny<-.06)a.support=true;
+        if(ny>.06){b.support=true;if(ny>b.prop){b.prop=ny;b.on=j;}}
+        if(ny<-.06){a.support=true;if(-ny>a.prop){a.prop=-ny;a.on=i;}}
       }
     }
     this.next[i]=this.head[cell];this.head[cell]=i;
@@ -439,7 +448,8 @@ export class Keep {
         const k=Math.min(1,dt*rw*3.2);
         b.x+=(b.ox-b.x)*k;b.y+=(b.oy-b.y)*k;b.z+=(b.oz-b.z)*k;
         b.vx*=.5;b.vy*=.5;b.vz*=.5;b.spin*=.5;b.pitch*=(1-k);
-        orient(b,b.ux,b.uz,b.pitch);
+        if(q){upright(b,k);clearance(b);}
+        else orient(b,b.ux,b.uz,b.pitch);
         b.state=FREE;b.rest=0;this.moving++;
         continue;
       }
@@ -497,9 +507,17 @@ export class Keep {
         const oldBottom=b.y-b.ey;
         b.x+=bdt*b.vx;b.y+=bdt*b.vy;b.z+=bdt*b.vz;
         b.vy-=half;
-        b.pitch+=bdt*b.spin;b.yaw+=bdt*b.spin*.43;
-        orient(b,b.ux,b.uz,b.pitch);
+        if(q){
+          turn(b,bdt);
+          // Corners matter near the bed. High up the last height will do.
+          if(b.y-(b.bed??-1e9)<b.w+b.h+b.d+.05*Math.abs(b.vy))clearance(b,b.sx,b.sz);
+        }
+        else{
+          b.pitch+=bdt*b.spin;b.yaw+=bdt*b.spin*.43;
+          orient(b,b.ux,b.uz,b.pitch);
+        }
         if(b.held)continue;
+        if(q)q.walls(this,b,bdt,folk);
         // Space Portals: flying rubble & stones pass seamlessly through linked doorways.
         if(portalOn){
           if(b.pgen!==pw.portalGen){b.pgen=pw.portalGen;b.ps0=NaN;b.ps1=NaN;}
@@ -519,7 +537,7 @@ export class Keep {
         b.floor=(sw?.count?sw.floorAt(b.x,b.z,ground,false):ground)+b.ey;
         if(this.bound&&(b.x-this.x)**2+(b.z-this.z)**2<8.6&&b.y>=this.cap-.22)
           b.floor=Math.max(b.floor,this.cap+b.ey);
-        b.support=false;
+        b.support=false;b.prop=0;
       }
       if(!b.flight)this._contacts(i,b);
     }
@@ -534,16 +552,20 @@ export class Keep {
       }
       if(b.delay>0){this.moving++;continue;}
       if(b.held){this.moving++;q.captured++;continue;}
+      if(q){
+        if(b.y<=b.floor+.06&&q.land(b,map,bdt,this)){b.support=true;b.flight=0;b.on=-1;}
+        else if(b.support)lean(b,bdt);
+        if(b.flight)q.flying++;
+        q.calm(b,bdt);
+        if(b.state===FREE)this.moving++;
+        continue;
+      }
       if(b.y<=b.floor){
         b.y=b.floor;b.support=true;b.flight=0;
-        if(q)q.land(b,map,Math.abs(b.floor-b.ey-b.bed)<.05,this);
-        else if(b.vy<0)b.vy*=-.23;
+        if(b.vy<0)b.vy*=-.23;
       }
-      if(b.flight)q.flying++;
       if(b.support||b.afloat){
-        const sc=q?bdt*60:1,grip=.69**sc,slip=.94**sc,spinDrag=.62**sc;
-        const friction=b.sliding?slip:grip;
-        b.vx*=friction;b.vz*=friction;b.spin*=spinDrag;
+        b.vx*=.69;b.vz*=.69;b.spin*=.62;
         if(Math.abs(b.vy)<.84&&Math.abs(b.vx)+Math.abs(b.vz)<1.4)b.rest+=bdt;
       }else if(b.vy<-1)b.rest=0;
       if(b.rest>.14){
@@ -574,7 +596,7 @@ export class Keep {
     if(this.bound&&d<3.26&&player.y<this.cap&&player.y>this.y-2){
       player.x=this.x+(d?dx/d:1)*3.26;player.z=this.z+(d?dz/d:0)*3.26;
     }
-    if(this.quarry)this.quarry.prepare(this,dt,powers,map);
+    if(this.quarry){this.quarry.kick(this,player);this.quarry.prepare(this,dt,powers,map,folk);}
     if(this.bound===this.n)return;
     if(!this.moving&&!loop.life){
       const q=this.quarry;

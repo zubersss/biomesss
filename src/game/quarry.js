@@ -2,6 +2,13 @@
 // can damage a wall. Neither a gust nor a portal arms rubble.
 import { BALL_HELD, BALL_THROW, BALL_DRIFT } from './particle-ball.js';
 import { EV,V_X1,V_Z1 } from './sword.js';
+import { GRIP,SLICK,absorb,ground as bedContact,settleSpin,still } from './tumble.js';
+
+const frozen=(m,x,z)=>{
+  if(!m.ice)return false;
+  const i=Math.floor(x/m.cell),j=Math.floor(z/m.cell);
+  return i>=0&&j>=0&&i<m.n&&j<m.n&&m.ice[j*m.n+i]>.04;
+};
 
 const clamp=(x,l,h)=>Math.min(h,Math.max(l,x));
 const FREE=1, ASLEEP=2;
@@ -64,6 +71,7 @@ export class Quarry {
     this.news={kind:'gravity',harm:1,hurt:[null]};
     this.probeBody={};
     this.brushes=new Uint8Array(8);
+    this.near=new Array(8).fill(null);this.nearby=0;
     this.air=new Float32Array(2);
     this.reset();
   }
@@ -161,7 +169,7 @@ export class Quarry {
     k.moving+=made;
     return made;
   }
-  prepare(k,dt,pw,map){
+  prepare(k,dt,pw,map,folk){
     this.sweeps=0;this.cool=Math.max(0,this.cool-dt);
     this.splashHit=0;this.splashDelay=Math.max(0,this.splashDelay-dt);
     this.active=0;
@@ -205,6 +213,26 @@ export class Quarry {
       }
     }
     this.probe=(this.probe+count)%k.n;
+    // What a piece leaned on may have been lifted, cut or recycled.
+    let x0=Infinity,x1=-Infinity,z0=Infinity,z1=-Infinity;
+    for(let i=0;i<k.n;i++){
+      const b=k.blocks[i];
+      if(b.state===FREE){
+        x0=Math.min(x0,b.x);x1=Math.max(x1,b.x);z0=Math.min(z0,b.z);z1=Math.max(z1,b.z);
+      }
+      if(b.state!==ASLEEP||b.on<0)continue;
+      const a=k.blocks[b.on];
+      const gone=b.on>=k.n||(a.state!==ASLEEP&&a.state!==0);
+      const d=gone?0:Math.sqrt((a.x-b.x)**2+(a.y-b.y)**2+(a.z-b.z)**2);
+      if(!b.od&&!gone)b.od=d;
+      else if(gone||Math.abs(d-b.od)>.09){b.state=FREE;b.rest=b.late=b.od=0;b.on=-1;k.moving++;}
+    }
+    this.nearby=0;
+    const houses=folk?.houses;
+    if(houses&&x1>=x0)for(let i=0;i<houses.length&&this.nearby<8;i++){
+      const h=houses[i],r=(h.reach||h.rad||h.w+h.d)+6;
+      if(h.x>x0-r&&h.x<x1+r&&h.z>z0-r&&h.z<z1+r)this.near[this.nearby++]=h;
+    }
     if(changed&&k.bound){
       let supported=0,feet=0;
       for(let i=0;i<k.n;i++){
@@ -344,24 +372,92 @@ export class Quarry {
     b.heat=Math.max(0,b.heat-4*dt*wet);
     if(wet>.5)b.flight=0;
   }
-  // Only sample a tangent on a substantial bed strike. The impulse is
-  // normal to the slope, leaving the downhill part of velocity intact.
-  land(b,map,unobstructed,k){
+  // Corners meet the tangent of the bed. Cut faces and the tower's own
+  // top are level. A grade past the grip lets the stone slide on down.
+  land(b,map,dt,k){
     const rebound=b.depth>.08 ? .05 : b.tint>=4&&b.tint<5 ? .09 : b.tint>=6 ? .15 : .24;
     if(b.heat>.55&&b.depth<.05&&b.vy<-2.4&&k?.onHotLand){
       k.onHotLand(b.x,b.z,b.heat);
       b.heat*=.55;
     }
-    if(unobstructed&&b.vy<-2.6){
+    const height=b.floor-b.ey;
+    if(Math.abs(height-b.bed)<.05){
       const h=Math.max(.34,b.radius);
-      const x=clamp((map.solidAt(b.x-h,b.z)-map.solidAt(b.x+h,b.z))/(2*h),-1.3,1.3);
-      const z=clamp((map.solidAt(b.x,b.z-h)-map.solidAt(b.x,b.z+h))/(2*h),-1.3,1.3);
-      const incoming=b.vy+x*b.vx+z*b.vz;
-      if(incoming<0){
-        const impulse=-(1+rebound)*incoming/(1+x*x+z*z);
-        b.vx+=x*impulse;b.vy+=impulse;b.vz+=z*impulse;
+      b.sx=clamp((map.solidAt(b.x+h,b.z)-map.solidAt(b.x-h,b.z))/(2*h),-1.3,1.3);
+      b.sz=clamp((map.solidAt(b.x,b.z+h)-map.solidAt(b.x,b.z-h))/(2*h),-1.3,1.3);
+    }else b.sx=b.sz=0;
+    absorb(b);
+    // Ice underfoot, a gust or a frozen face all let it skate.
+    const slick=b.sliding||b.ice>.3||frozen(map,b.x,b.z);
+    const on=bedContact(b,height,b.sx,b.sz,dt,slick?SLICK:GRIP,rebound);
+    b.floor=height+b.ey;
+    return on;
+  }
+  // Settled means still in both senses. A piece wedged between moving
+  // neighbours gets a few seconds, then it is allowed to lock.
+  calm(b,dt){
+    const held=b.support||b.afloat;
+    if(held){
+      const drag=Math.pow(b.on>=0?.86:b.afloat?.94:.992,dt*60);
+      b.vx*=drag;b.vz*=drag;
+      const v=b.vx*b.vx+b.vz*b.vz+b.vy*b.vy*.4,w=(b.wx*b.wx+b.wy*b.wy+b.wz*b.wz)*b.radius*b.radius;
+      if(!b.sliding&&v+w<.05)b.rest+=dt;
+      else b.rest=Math.max(0,b.rest-dt);
+      b.late=v+w<.2&&!b.sliding?b.late+dt:0;
+    }else if(b.vy<-1)b.rest=b.late=0;
+    settleSpin(b);
+    if(b.rest<=.16&&b.late<=2.6)return;
+    b.state=ASLEEP;b.vx=b.vy=b.vz=0;still(b);
+    b.rest=b.late=0;
+    if(!b.heat)b.glow=0;
+  }
+  // Masonry and houses stop loose pieces too. Only an outside face
+  // counts, so debris born inside a breaking wall is never flung out.
+  walls(k,b,dt,folk){
+    const r=b.radius*.8;
+    if(k.bound&&b.y<k.cap-.22&&b.y>k.y-2){
+      const x=b.x-k.x,z=b.z-k.z,d=Math.sqrt(x*x+z*z)||1e-6;
+      const ox=x-b.vx*dt,oz=z-b.vz*dt,was=Math.sqrt(ox*ox+oz*oz);
+      const out=was>2.42,limit=out?2.80+r:2.04-r;
+      if(out?d<limit:d>limit){
+        const s=out?1:-1,nx=s*x/d,nz=s*z/d,v=nx*b.vx+nz*b.vz;
+        b.x=k.x+limit*x/d;b.z=k.z+limit*z/d;
+        if(v<0){b.vx-=1.26*v*nx;b.vz-=1.26*v*nz;b.spin-=v*.6;}
       }
-    }else if(b.vy<0)b.vy*= -rebound;
+    }
+    const houses=this.near;
+    for(let i=0;i<this.nearby;i++){
+      const h=houses[i];if(h.cut||h.damage>=.7||b.y>h.y+h.hh+r||b.y<h.y-1)continue;
+      const c=Math.cos(h.yaw||0),s=Math.sin(h.yaw||0),x=b.x-h.x,z=b.z-h.z;
+      const u=x*c+z*s,v=z*c-x*s,U=h.w*.5+r,V=h.d*.5+r;
+      if(Math.abs(u)>=U||Math.abs(v)>=V)continue;
+      const du=b.vx*c+b.vz*s,dv=b.vz*c-b.vx*s,u0=u-du*dt,v0=v-dv*dt;
+      const side=Math.abs(u0)>=U-.02,front=Math.abs(v0)>=V-.02;
+      if(!side&&!front)continue;
+      let fu=u,fv=v,gu=du,gv=dv;
+      if(side){fu=Math.sign(u0)*U;if(du*u0<0)gu=-.26*du;}
+      else{fv=Math.sign(v0)*V;if(dv*v0<0)gv=-.26*dv;}
+      b.x=h.x+fu*c-fv*s;b.z=h.z+fu*s+fv*c;
+      b.vx=gu*c-gv*s;b.vz=gu*s+gv*c;
+      b.spin+=.4*(Math.abs(du-gu)+Math.abs(dv-gv));
+    }
+  }
+  // Feet and a low pass in flight scatter what is small enough to move.
+  kick(k,player){
+    const speed=Math.hypot(player.vx||0,player.vz||0);
+    if(!(speed>.6))return;
+    for(let i=0;i<k.n;i++){
+      const b=k.blocks[i];
+      if((b.state!==FREE&&b.state!==ASLEEP)||b.held||b.flight||b.delay>0)continue;
+      const x=b.x-player.x,z=b.z-player.z,r=.34+b.radius;
+      if(x*x+z*z>r*r||b.y+b.ey<player.y-.1||b.y-b.ey>player.y+1.7)continue;
+      const go=speed*1.25/(1+4*b.mass),along=(b.vx*player.vx+b.vz*player.vz)/speed;
+      if(along>=go||go<.35)continue;
+      const d=Math.sqrt(x*x+z*z)||1,add=go-Math.max(0,along);
+      b.vx+=add*(.75*player.vx/speed+.45*x/d);b.vz+=add*(.75*player.vz/speed+.45*z/d);
+      b.vy=Math.max(b.vy,Math.min(3.2,.28*add));b.spin+=add*b.gx*2;
+      b.state=FREE;b.rest=b.late=0;k.moving++;
+    }
   }
   carry(b,dt){
     const a=this.ball,mode=this.mode;
