@@ -7,7 +7,7 @@ import { BOLT, ORB } from '../../game/powers.js';
 import { village, meadow, fields, swath, rooted, wild, mobileLand, relief, transport, lantern, sward, breeze, meadowAir } from '../../core/mobile.js';
 import { fieldColour, fieldStrokes, phoneWater } from './mobile-land.js';
 import { fieldLight } from './breeze.js';
-import { fieldTexture, meadowReach, wildPhysics, clearLight } from '../../core/mobile.js';
+import { fieldTexture, meadowReach, wildPhysics, clearLight, crispGround } from '../../core/mobile.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
 const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';   // (the hot spot: ?hot=0 off)
@@ -281,6 +281,7 @@ if (excavated > .01) {
 `;
 
 export function terrainPainted(usePbrTex = true, fast = mobileLand, canopy = false, crowns = false) {
+  const crisp = crispGround && relief;
   const footprint = usePbrTex ? (transport?'microPx * .94':'px * 0.68') : (transport?'microPx * 1.22':'px');
   const bedFootprint = wildPhysics ? `max(select(0.,wpxH,scar>.32),${footprint})` : footprint;
   return /* wgsl */`
@@ -705,6 +706,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   let aa2 = 1.0 - smoothstep(0.16, 0.45, fwidth(ph2));
   let px = fwidth(xz.x) + fwidth(xz.y);                                // metres a pixel spans on the ground, roughly
   ${relief?'let microPx=max(fwidth(v.detailOffset.x),fwidth(v.detailOffset.y));':''}
+  ${crisp?`// How the ground runs across a pixel, both ways. Seen from a low camera a pixel is a long thin strip of land,
+  // and a picture read for its longest side alone is a blur a few steps from the feet.
+  let bedX=dpdx(v.detailOffset); let bedY=dpdy(v.detailOffset);
+  let bedUp=vec2f(dpdx(v.world.y),dpdy(v.world.y));`:''}
 
   // ---- the fields
   // (beyond the window of a world they are not read: there wk = wkM = 1, and the world's own values below replace
@@ -1704,6 +1709,18 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       let fade = smoothstep(0.,.22,abs(scar-.32));
       pAlbW *= fade; pNrmW *= fade;
     }`:''}
+    ${crisp?`// The same strip in the material's own directions (the wind's on sand, the face's on a wall).
+    var gx=bedX; var gy=bedY;
+    ${wildPhysics?'if(scar>.32){gx+=bedUp.x*vec2f(.38,.84);gy+=bedUp.y*vec2f(.38,.84);}':''}
+    if(pTile==0u){
+      let across=vec2f(-wd.y,wd.x);
+      gx=vec2f(dot(gx,wd),dot(gx,across));gy=vec2f(dot(gy,wd),dot(gy,across));
+    }
+    if(wallMode){
+      let turned=abs(n.x)>abs(n.z);
+      gx=vec2f(select(gx.x,gx.y,turned),bedUp.x*1.176);gy=vec2f(select(gy.x,gy.y,turned),bedUp.y*1.176);
+    }
+    gx*=.94/pScale;gy*=.94/pScale;`:''}
     let warpAmt = select(0.45, 0.16, pTile == 0u);
     var pUv = (pCoord + (nFar.rg - 0.5) * (pScale * warpAmt)) / pScale;
     if (wallMode) {
@@ -1711,12 +1728,22 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       pUv = vec2f(wallX / pScale + (nFar.r - 0.5) * 0.25, ground / (pScale * 0.85));
     }
     ${usePbrTex ? `let baseNf = f32(textureDimensions(tPbrAlb).x);
-    let lodP = max(log2(max(${bedFootprint} * baseNf / pScale, 1.0)), 0.0);
+    ${crisp?`let pa=textureSampleGrad(tPbrAlb,sTri,pUv,i32(pTile),gx,gy);
+    let pn=textureSampleGrad(tPbrNrm,sTri,pUv,i32(pTile),gx,gy);`:`let lodP = max(log2(max(${bedFootprint} * baseNf / pScale, 1.0)), 0.0);
     let pa = textureSampleLevel(tPbrAlb, sTri, pUv, i32(pTile), lodP);
-    let pn = textureSampleLevel(tPbrNrm, sTri, pUv, i32(pTile), lodP);
+    let pn = textureSampleLevel(tPbrNrm, sTri, pUv, i32(pTile), lodP);`}
     let pb = PbrTap(pa.rgb, pa.a, pn.xy * 2.0 - 1.0, pn.z, pn.w);` : `let baseNf = select(512.0, 1024.0, arrayLength(&pbrAtlas) >= 10000000u);
-    let lodP = log2(max(${bedFootprint} * baseNf / pScale, 1.0)) + (nNear.r - 0.5) * 0.32;
-    let pb = pbrMipTap(pTile, pUv, lodP);`}
+    ${crisp?`// Without a texture sampler, two reads along the strip stand in for it.
+    let lx=dot(gx,gx); let ly=dot(gy,gy);
+    let long=select(gy,gx,lx>ly);
+    let ratio=clamp(sqrt(max(lx,ly)/max(min(lx,ly),1e-12)),1.,2.);
+    let lodP=log2(max(length(long)/ratio*baseNf,1.0))+(nNear.r-.5)*.32;
+    var pb=pbrMipTap(pTile,pUv-long*.25*(ratio-1.),lodP);
+    if(ratio>1.3){
+      let two=pbrMipTap(pTile,pUv+long*.25*(ratio-1.),lodP);
+      pb=PbrTap(.5*(pb.alb+two.alb),.5*(pb.rough+two.rough),.5*(pb.nrm+two.nrm),.5*(pb.h+two.h),.5*(pb.ao+two.ao));
+    }`:`let lodP = log2(max(${bedFootprint} * baseNf / pScale, 1.0)) + (nNear.r - 0.5) * 0.32;
+    let pb = pbrMipTap(pTile, pUv, lodP);`}`}
     // Exposure-balanced Megascans albedo transfer + macro organic tone variation (zero tiling, zero neon blow-out!)
     let pbrLin = pb.alb * pb.alb;
     let pbrLuma = max(dot(pbrLin, vec3f(0.2126, 0.7152, 0.0722)), 0.018);

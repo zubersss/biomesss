@@ -23,7 +23,8 @@ fn quadCorner(k:u32)->vec2f{
 `;
 const BLOCK=COMMON+SKY+/*wgsl*/`
 struct Out { @builtin(position) p:vec4f, @location(0) normal:vec3f,
-  @location(1) uv:vec2f, @location(2) ink:vec3f, @location(3) world:vec3f }
+  @location(1) uv:vec2f, @location(2) ink:vec3f, @location(3) world:vec3f,
+  @location(4) half:vec2f, @location(5) across:vec3f }
 fn turn(v:vec3f,q:vec4f)->vec3f{
   return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);
 }
@@ -66,11 +67,16 @@ fn roofCorner(i:u32,root:vec4f,top:vec4f,base:vec4f)->vec3f{
     if(vi<12u){projected=o.world.xz;}
     o.uv=projected/1.98;
     o.ink=vec3f(p.w-5.5,0.,select(.94,-1.,tri[vi%3u]>=4u));
+    o.half=vec2f(1.);o.across=vec3f(1.,0.,0.);
     return o;
   }
   var uv=quadCorner(vi%6u);let axis=vi/12u;let face=select(-1.,1.,vi%12u>=6u);
   var n=vec3f(0,0,face);var plane=vec3f(uv,face);
-  if(axis==1u){n=n.zxy;plane=plane.zxy;}else if(axis==2u){n=n.yzx;plane=plane.yzx;}
+  // Half the face's own two sides in metres, and the way its uv.x runs:
+  // the joints and the tooling are then one size on every stone.
+  var half=.5*extent.xy;var across=vec3f(1.,0.,0.);
+  if(axis==1u){n=n.zxy;plane=plane.zxy;half=.5*extent.yz;across=across.zxy;}
+  else if(axis==2u){n=n.yzx;plane=plane.yzx;half=.5*extent.zx;across=across.yzx;}
   if(p.w>=2.&&p.w<6.){
     let tri=chipFaces[vi/3u+12u*(ii&1u)];let seed=fract(p.w);
     let a=chipCorner(tri.x,seed);let b=chipCorner(tri.y,seed);let c=chipCorner(tri.z,seed);
@@ -85,13 +91,60 @@ fn roofCorner(i:u32,root:vec4f,top:vec4f,base:vec4f)->vec3f{
   o.ink=vec3f(p.w,extent.w,plane.y);
   o.world=p.xyz+turn(.5*plane*extent.xyz,spin);
   o.p=toClipWhole(o.world,p.xyz);
-  o.uv=uv;o.normal=turn(n,spin);return o;
+  o.uv=uv;o.normal=turn(n,spin);o.half=half;o.across=turn(across,spin);return o;
 }
 @fragment fn fs(o:Out)->@location(0) vec4f{
   var rim=1.-max(abs(o.uv.x),abs(o.uv.y));
   var grain=fract(52.982*fract(dot(o.uv,vec2f(3.04,8.702))));
   let iron=o.ink.x<0.;
   var stone=select(vec3f(.44,.35,.26)*o.ink.x,vec3f(.145,.125,.104),iron);
+  var normal=o.normal;var wear=-1.;
+  if(o.ink.x<2.){
+    // Dressed stone, from the tile the rock chips already read. Worn
+    // arrises, a dark joint, tooling and weather, all in metres. The fine
+    // part fades with distance, as the tile carries no smaller copies.
+    let q=o.uv*o.half;
+    let seed=fract(o.ink.x*37.31+dot(floor(o.half*31.),vec2f(.37,.71)));
+    let away=distance(F.cam.xyz,o.world);
+    let near=1.-smoothstep(9.,38.,away);
+    let broad=textureSampleLevel(chipTexture,chipSampler,q*.17+vec2f(seed,seed*5.31),0.);
+    let fine=mix(vec4f(.5),textureSampleLevel(chipTexture,chipSampler,q*.84+vec2f(seed*3.1,seed*7.7),0.),near);
+    let grit=dot(fine,vec4f(.16,.24,.30,.30));
+    let toEdge=o.half-abs(q);
+    let e=min(toEdge.x,toEdge.y)-.016*broad.b-.021*fine.a*near;
+    let arris=1.-smoothstep(0.,select(.062,.032,iron),e);
+    let outward=select(vec2f(0.,sign(q.y)),vec2f(sign(q.x),0.),toEdge.x<toEdge.y);
+    let up=cross(o.normal,o.across);
+    let bump=(fine.gb-.5)*select(.62,.30,iron)+(broad.ba-.5)*.26+outward*arris*.86;
+    normal=normalize(o.normal+o.across*bump.x+up*bump.y);
+    let dry=smoothstep(2.4,2.6,F.crown.w);let cold=1.-smoothstep(1.4,1.6,F.crown.w);
+    if(iron){
+      let rust=smoothstep(.42,.72,.62*broad.b+.38*fine.a);
+      stone=mix(vec3f(.082,.084,.088),vec3f(.205,.092,.040),rust)*(.62+.76*grit);
+      // Riveted straps, a hand's width apart along both rims of the band.
+      let at=vec2f(q.x-.26*round(q.x/.26),toEdge.y-.085);
+      let stud=length(at);
+      let head=(1.-smoothstep(.024,.034,stud))*near;
+      normal=normalize(normal+(o.across*at.x-up*at.y*sign(q.y))*26.*head);
+      stone=mix(stone,vec3f(.17,.155,.14),.55*head);
+      stone*=1.-.45*near*smoothstep(.030,.036,stud)*(1.-smoothstep(.036,.062,stud));
+    }else{
+      let warm=mix(vec3f(.425,.372,.292),vec3f(.335,.330,.318),smoothstep(.25,.8,.55*broad.a+.45*fract(seed*7.3)));
+      stone=mix(warm,mix(vec3f(.585,.400,.226),vec3f(.470,.292,.160),broad.a),dry);
+      stone=mix(stone,mix(vec3f(.300,.318,.342),vec3f(.232,.246,.268),broad.a),cold);
+      stone*=(.56+.88*grit)*(.80+.28*broad.b)*(.46+.62*o.ink.x);
+      // Pits where grains have fallen out, and streaks under the joints.
+      stone*=1.-.42*near*smoothstep(.63,.80,fine.g);
+      let damp=(1.-dry)*(1.-cold);
+      let moss=damp*smoothstep(.50,.74,.52*broad.a+.30*fine.a+.30*max(o.normal.y,0.)+.10*arris);
+      stone=mix(stone,mix(vec3f(.068,.094,.026),vec3f(.170,.196,.062),fine.b),.80*moss);
+      let lichen=(1.-moss)*(1.-dry)*smoothstep(.70,.82,.6*broad.g+.4*fine.b);
+      stone=mix(stone,vec3f(.500,.505,.430),.42*lichen);
+      let cap=cold*smoothstep(.45,.80,o.normal.y+.24*(broad.b-.5));
+      stone=mix(stone,vec3f(.79,.85,.92),cap);
+    }
+    wear=mix(.40,1.,smoothstep(-.006,.020,e))*(.93+.14*grit);
+  }
   if(o.ink.x>=2.&&o.ink.x<6.){
     // One tap from the already-bound convection tile yields four scales
     // of pebble mottling, soil pockets and a broken edge to the turf.
@@ -128,12 +181,12 @@ fn roofCorner(i:u32,root:vec4f,top:vec4f,base:vec4f)->vec3f{
     let top=inside*1.22;
     stone=mix(inside,top,smoothstep(.51,.79,layer))*(.80+.38*seed);
   }
-  let key=clamp(dot(o.normal,F.sunDir.xyz),0.,1.);
-  let sky=vec3f(.085)+F.skyTop.rgb*(.46+.28*o.normal.y)+F.skyHorizon.rgb*.14;
+  let key=clamp(dot(normal,F.sunDir.xyz),0.,1.);
+  let sky=vec3f(.085)+F.skyTop.rgb*(.46+.28*normal.y)+F.skyHorizon.rgb*.14;
   let clSh=cloudShadowQuick(o.world);
   let light=sky+F.sunColor.rgb*(.86*F.sunColor.a*key*clSh);
   let seam=select(0.,1.,iron&&abs(o.uv.y)<.075);
-  var col=stone*light*(.68+.34*smoothstep(.0,.088,rim)+.08*grain);
+  var col=stone*light*select(.68+.34*smoothstep(.0,.088,rim)+.08*grain,wear,wear>=0.);
   ${lantern?'col=localLit(col,stone,localSkyAt(o.world.xz),o.normal.y);':''}
   col+=sunLamp(o.world,o.normal,stone,false);
   let fracture=1.-smoothstep(.004,.17,rim);
@@ -142,7 +195,8 @@ fn roofCorner(i:u32,root:vec4f,top:vec4f,base:vec4f)->vec3f{
     let frost=vec3f(.26,.66,.95)*(.11+.23*fracture+.19*glitter);
     col=mix(col,col*vec3f(.59,.89,1.1)+frost,-o.ink.y);
   }else{
-    col+=vec3f(1.,.42,.068)*(.58*seam+o.ink.y*(.13+2.1*fracture));
+    // The bands' seam smoulders by day and glows after dark.
+    col+=vec3f(1.,.42,.068)*((.10+.48*F.sunDir.w)*seam+o.ink.y*(.13+2.1*fracture));
   }
   let toEye=F.cam.xyz-o.world; let dist=max(length(toEye),.001);
   skyShadeDone=true;

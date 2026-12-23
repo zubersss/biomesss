@@ -55,6 +55,18 @@ check(skim.down && skim.bounces === 0 && skim.slid > 3, `low and fast: goes over
 const drop = go(14, 0, 0, 9);
 console.log('bison dropped', JSON.stringify(drop));
 check(drop.down && Math.abs(drop.slid) < 0.5, `bison dropped straight: down where it fell (moved ${drop.slid} m)`);
+// thrown at a house: it strikes the wall and falls outside, never through it or into it; from above it slides off
+for (const [name, house, from] of [
+  ['house', { style: 0, w: 8, d: 6, yaw: 0.4 }, { h: 2, vx: 18, vy: 2 }], ['long hall', { style: 0, long: true, w: 16, d: 7, yaw: 1.2 }, { h: 2, vx: 24, vy: 1 }],
+  ['round hut', { style: 4, w: 5, d: 5, yaw: 0 }, { h: 2, vx: 18, vy: 2 }], ['roof', { style: 0, w: 8, d: 6, yaw: 0.4 }, { h: 14, vx: 4, vy: 0, at: 999 }]]) {
+  const F = new Folk(map); F._whirls = null;
+  F.houses.push({ x: 1000, z: 1000, y: ground, hh: 5, damage: 0, rad: Math.hypot(house.w, house.d) / 2, ...house });
+  const c = F.spawn(0, from.at || 980, 1000.6, {}); c.air = true; c.vx = from.vx; c.vz = 0; c.vy = from.vy; c.y = ground + from.h; c.spin = 1;
+  const h = F.houses.at(-1), cy = Math.cos(h.yaw), sy = Math.sin(h.yaw); let inside = 0;
+  const within = () => { const dx = c.x - h.x, dz = c.z - h.z; return h.style < 4 ? Math.abs(dx * cy + dz * sy) < h.w / 2 && Math.abs(dz * cy - dx * sy) < h.d / 2 : Math.hypot(dx, dz) < h.rad; };
+  for (let i = 0; i < 300 && c.air; i++) { F._fly(c, dt, air); if (within() && c.y < ground + h.hh - 0.01) inside++; }
+  check(inside === 0 && !c.air && !within(), `thrown at a ${name}: stays outside (${inside} steps within, ends at ${(c.x - 1000).toFixed(1)}, ${(c.z - 1000).toFixed(1)})`);
+}
 // the friction law itself
 const c = { vx: 10, vz: 0 }; const left = skid(c, 1, 0, 0, 0);
 check(Math.abs(left - (10 - LAND.mu * 9.8)) < 1e-6, `skid: loses mu g a second on earth (${left.toFixed(2)} m/s left of 10)`);

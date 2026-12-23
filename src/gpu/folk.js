@@ -4,7 +4,7 @@
 // animals, birds and rabbits, houses, thrown things), each drawn once for all its members, posed in the vertex shader
 // (wgsl/folk.js), plus soft shadows under them and marks over heads. Units are metres in the window's coordinates,
 // y up; a yaw of 0 faces -z, and forward is (sin yaw, 0, -cos yaw).
-import { wildlife, wildHerd, village, homes, sameHomes, fieldTexture } from '../core/mobile.js';
+import { wildlife, wildHerd, village, homes, sameHomes, fieldTexture, crispGround } from '../core/mobile.js';
 import { loadVillage, HomeRows, localOutfit } from './homes.js';
 import { dressPeople, outfitIndex, outfits } from './village-models.js';
 import { L, layout, bindGroup, renderPipeline, uniformBuffer } from './util.js';
@@ -851,7 +851,9 @@ const POSE_HALF = 150;                     // (m: people further off than this a
 const COARSE_PEOPLE = 45, POSE_NEAR = 25;
 const familyOf = k => (k >= 0 && k <= 3) ? FAMILY_PEOPLE : (k === 16 || k === 18) ? FAMILY_SMALL : (k >= 10 && k <= 20) ? FAMILY_BEASTS : -1;
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-const SHADOW_MAX = MAX_CREATURES + MAX_HOUSES;
+// (and the practice tower's: one for the standing tower, one for each loose block near the eye, see stoneShadows)
+const STONE_SHADOWS = 97, STONE_SHADOW_REACH = 45;
+const SHADOW_MAX = MAX_CREATURES + MAX_HOUSES + STONE_SHADOWS;
 // What lies on the land, as drawn: each of the game's ground rows (GROUND_FLOATS) gets a third part, the stretch along
 // it that a piece covers (FIELDS in wgsl/folk.js). Fields within NEAR_FIELD m are drawn on a finer grid (6 x 24 cells
 // instead of 2 x 8: the coarse one let the land rise through them between its corners), while the far knob is at its
@@ -947,7 +949,8 @@ export class FolkDraw {
     const blend = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
     const over = { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' };
     const vLayout = layout(device, 'villages', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'vf'), L.tex(3, 'v', 'unfilterable-float'), L.tex(4, 'v', 'uint'),
-      L.tex(5, 'f'), L.tex(6, 'f'), L.tex(7, 'f'), L.tex(8, 'f'), L.tex(9, fieldTexture?'vf':'v'), L.samp(10, fieldTexture?'vf':'v')]);
+      L.tex(5, 'f'), L.tex(6, 'f'), L.tex(7, 'f'), L.tex(8, 'f'), L.tex(9, fieldTexture?'vf':'v'), L.samp(10, fieldTexture?'vf':'v'),
+      ...(fieldTexture && crispGround ? [L.tex(11, 'f', 'float', '2d-array'), L.tex(12, 'f', 'float', '2d-array')] : [])]);
     const vLay = [lFrame, vLayout];
     return Promise.all([
       renderPipeline(device, 'folk people', lay, PEOPLE, { buffers: [meshBuf, inst(3, 12, PERSON_FLOATS * 4)], targets: target, depth: depthState, cullMode: 'back' }).catch(() => {}),
@@ -1107,11 +1110,13 @@ export class FolkDraw {
     const sim = engine.sim, VB = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST;
     // (and what the simulation has done to the land, so a field shows the fire, the flood or the snow on it)
     this.vLayout = layout(device, 'villages', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'vf'), L.tex(3, 'v', 'unfilterable-float'), L.tex(4, 'v', 'uint'),
-      L.tex(5, 'f'), L.tex(6, 'f'), L.tex(7, 'f'), L.tex(8, 'f'), L.tex(9, fieldTexture?'vf':'v'), L.samp(10, fieldTexture?'vf':'v')]);
+      L.tex(5, 'f'), L.tex(6, 'f'), L.tex(7, 'f'), L.tex(8, 'f'), L.tex(9, fieldTexture?'vf':'v'), L.samp(10, fieldTexture?'vf':'v'),
+      ...(fieldTexture && crispGround ? [L.tex(11, 'f', 'float', '2d-array'), L.tex(12, 'f', 'float', '2d-array')] : [])]);
     this.vGroups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
       this.vGroups.push(bindGroup(device, `villages ${k}.${c}`, this.vLayout, [this.ubo, sim.viewAt('Sh', c, k), engine.sLin, sim.viewAt('H', c, k), engine.worldTex.view,
-        sim.viewAt('V', c, k), sim.viewAt('L', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), engine.noiseTex.view, engine.sTri]));
+        sim.viewAt('V', c, k), sim.viewAt('L', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), engine.noiseTex.view, engine.sLand,
+        ...(fieldTexture && crispGround ? [engine.aaa.pbrAlbTex.view, engine.aaa.pbrNrmTex.view] : [])]));
     const fm = buildFarHouse();
     this.mFar = device.createBuffer({ label: 'far houses mesh', size: fm.byteLength, usage: VB }); device.queue.writeBuffer(this.mFar, 0, fm); this.nFarVerts = fm.length / 4;
     this.bFar = device.createBuffer({ label: 'far houses', size: MAX_FAR * FAR_FLOATS * 4, usage: VB });
@@ -1257,6 +1262,7 @@ export class FolkDraw {
       Sd[s] = x; Sd[s + 1] = z; Sd[s + 2] = tall; Sd[s + 3] = H[o + 3];
       Sd[s + 4] = D / 2 + (round ? 0.5 : 0.7); Sd[s + 5] = W / 2 + (round ? 0.5 : 0.7); Sd[s + 6] = 0.34; Sd[s + 7] = round ? 0 : 1;
     }
+    if (this.stones?.n) ns = this.stoneShadows(this.stones, ns, cam, castK, P);
     this._nShadows = ns; this._nMarks = nm; this._nHouses = nhv;
     this._nShots = Math.min(Math.max(this.nShots | 0, 0), MAX_SHOTS);
     const q = this.device.queue, nc = fam[0] + fam[1] + fam[2] + fam[3];
@@ -1536,6 +1542,46 @@ export class FolkDraw {
   _drawCutOne(pass, c, pipe, m, buf, n, first, shown) {
     pass.setPipeline(pipe); pass.setVertexBuffer(0, m.vb); pass.setVertexBuffer(1, buf); pass.setIndexBuffer(m.ib, m.format);
     pass.drawIndexed(m.count, n, 0, 0, first); c.draws++; c.tris += shown * n;
+  }
+  // The practice tower's shadows, in the same draw: the standing tower's as one round caster, and one under each loose
+  // block of a size to see, paler the higher it flies, so that a falling stone can be read against the ground it will
+  // meet and a lying one sits on it. Returns how many shadows there are now.
+  stoneShadows(keep, ns, cam, castK, P) {
+    const Sd = this._shadows, end = Math.min(SHADOW_MAX, ns + STONE_SHADOWS), map = this.engine.map;
+    let top = keep.y;
+    for (let i = 0; i < keep.n; i++) {
+      const b = keep.blocks[i];
+      if (b.state === 0) { top = Math.max(top, b.y + b.h / 2); continue; }
+      const wide = Math.max(b.w, b.d);
+      if (wide < 0.45 || ns >= end - 1) continue;
+      const dx = b.x - cam.x, dz = b.z - cam.z, d2 = dx * dx + dz * dz;
+      if (d2 > STONE_SHADOW_REACH * STONE_SHADOW_REACH) continue;
+      const floor = map ? map.solidAt(b.x, b.z) : keep.y, thick = Math.min(b.w, b.h, b.d);
+      const above = b.y - floor - thick / 2, dark = 0.46 * (1 - smooth(0.3, 9, above)) * (1 - smooth(0.7 * STONE_SHADOW_REACH, STONE_SHADOW_REACH, Math.sqrt(d2)));
+      if (dark < 0.02) continue;
+      // (the two of its sides that lie flattest are its footprint: across.. its width, or its height where it stands on end)
+      let ax = Math.cos(b.yaw), az = Math.sin(b.yaw), flat = 1;
+      if (b.qw !== undefined) {
+        ax = 1 - 2 * (b.qy * b.qy + b.qz * b.qz); az = 2 * (b.qx * b.qz - b.qw * b.qy); flat = Math.sqrt(ax * ax + az * az);
+      }
+      const spread = 1 + 0.25 * Math.max(0, above), hw = (0.5 * b.w * flat + 0.5 * b.h * (1 - flat) + 0.12) * spread;
+      const hl = (0.25 * (b.d + Math.max(b.d, b.h)) + 0.12) * spread;
+      const tall = Math.min(thick + Math.max(0, above), 6), cast = castK * tall + wide + 1;
+      if (P && !boxSeen(P, b.x - cast, floor - 2, b.z - cast, b.x + cast, floor + 2, b.z + cast)) { this.stats.culledShadows++; continue; }
+      const s = ns++ * 8;
+      Sd[s] = b.x; Sd[s + 1] = b.z; Sd[s + 2] = tall; Sd[s + 3] = flat > 0.05 ? Math.atan2(az, ax) : 0;
+      Sd[s + 4] = hl; Sd[s + 5] = hw; Sd[s + 6] = dark; Sd[s + 7] = 1;
+    }
+    const tall = top - keep.y;
+    if (tall > 0.3 && ns < SHADOW_MAX) {
+      const R = 3.5 + castK * tall;
+      if (!P || boxSeen(P, keep.x - R, keep.y - 4, keep.z - R, keep.x + R, top, keep.z + R)) {
+        const s = ns++ * 8;
+        Sd[s] = keep.x; Sd[s + 1] = keep.z; Sd[s + 2] = tall; Sd[s + 3] = 0;
+        Sd[s + 4] = Sd[s + 5] = 3.3; Sd[s + 6] = 0.40; Sd[s + 7] = 0;
+      }
+    }
+    return ns;
   }
   // The soft shadows on the ground (after the land): under each creature and house, and cast away from the sun.
   drawShadows(pass, c) {

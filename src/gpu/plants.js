@@ -12,7 +12,7 @@ import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
 import { village, blockTrees, boughs, canopyMist, lantern, shoots, sprigs } from '../core/mobile.js';
 import { plantModel } from './village-models.js';
-import { firCrown } from './pine.js';
+import { firCrown, firClose } from './pine.js';
 import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
   V_TYPE, V_KIND, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_Y, V_REACH, V_DELAY, V_A1, V_FLAGS } from '../game/sword.js';
 
@@ -1375,7 +1375,12 @@ function plantsShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, mode = 'cutout', fol
         let mid = a.w >= 2.0;
         o.leaf.y = a.w - select(0.0, ${pine.canopy ? 'select(2.0, 4.0, a.w >= 4.0)' : '2.0'}, mid);
         o.leaf.z = select(5.0, 2.0, mid);
-      }${pine.canopy ? ` else if ((part == 19 || part == 21) && a.w >= 2.0) {
+      }${pine.canopy ? ` else if ((part == 19 || part == 21) && a.w >= 6.0) {
+        // (a near bough, see firClose in pine.js; the quarter tells the fragment a larch from a fir)
+        let top = a.w >= 8.0;
+        o.leaf.y = a.w - select(6.0, 8.0, top);
+        o.leaf.z = select(5.0, 2.0, top) + select(0.0, 0.25, part == 21);
+      } else if ((part == 19 || part == 21) && a.w >= 2.0) {
         o.leaf.y = a.w - select(2.0, 4.0, a.w >= 4.0);
         o.leaf.z = 4.0;
       }` : ''}` : '';
@@ -1525,7 +1530,7 @@ fn smallReachOf(part : i32) -> f32 {
   var p = p0; var o : VOut;
   ${pine?.canopy ? `// The overhead view stays inside the branches when seen from
   // the side. Open it only as the camera sees down between boughs.
-  if (conf && a.w >= 4.0) {
+  if (conf && a.w >= 4.0 && a.w < 6.0) {
     let overhead = smoothstep(0.24, 0.82, (F.cam.y - h) / max(toCam, 0.01));
     p.x *= overhead; p.z *= overhead;
   }` : ''}
@@ -1733,7 +1738,7 @@ ${cover ? `  if (COVER_ONLY) {
     c = mix(c, vec3f(0.46, 0.39, 0.22) * (0.85 + 0.3 * th), smoothstep(0.55, 1.0, a.x) * (0.15 + 0.45 * (1.0 - clamp(P.a, 0.0, 1.0))) * (0.5 + fract(own * 3.31)));
     if (n0.y > 0.99) { c = mix(vec3f(0.18, 0.11, 0.055), vec3f(0.28, 0.18, 0.095), th) * (0.85 + 0.3 * own); }
   }
-  ${pine?.canopy ? `if (isCard && a.w >= 2.0 && conf) {
+  ${pine?.canopy ? `if (isCard && a.w >= 2.0 && !(a.w >= 6.0 && a.w < 8.0) && conf) {
     // A whole projected bough needs one weather state across the card.
     // Its per-needle slope is in the packed map, independent of the fold.
     c = vec3f((1.0 - smoothstep(-3.0, 1.2, S.y)) * alive, clamp(X.x * 1.3, 0.0, 1.0), f32(part == 21));
@@ -2164,15 +2169,16 @@ fn shadePlant(v : VOut) -> vec4f {
     let green = mix(vec3f(.017,.036,.026),vec3f(.049,.069,.019),v.color.b);
     let exposed = smoothstep(.18,.81,tn.a);
     let tips = (green + ta.rgb * ta.rgb * .56) * (.49 + .87 * exposed);
-    let frost = v.color.r * (.009 + .34 * exposed * exposed) * microAO;
+    // (as much snow as the near boughs carry: see frosting below. Lighter, a tree turned from green to white as you walked up)
+    let frost = v.color.r * (.05 + .50 * exposed * exposed) * microAO;
     alb = mix(mix(tips,vec3f(.76,.83,.92),frost),vec3f(.035,.03,.028),v.color.g);
     sssMask = .33;
   } else ` : ''}${pine ? `if (rawLayer == 2 || rawLayer == 5) {
     // Keep the lower needles in shade. Snow gathers on upward-facing
     // tufts, leaving the branch structure visible in the middle views.
     let cover = smoothstep(0.12,0.67,min(v.color.r,min(v.color.g,v.color.b)));
-    let frosting = cover*smoothstep(0.22,0.85,N.y+0.18*(ta.a-0.72))${pine.canopy ? ' * (0.27 + 0.46 * microAO)' : ''};
-    let needles = mix(vec3f(0.012,0.040,0.024), ta.rgb*ta.rgb*vec3f(.46,.55,.80), .64);
+    let frosting = cover*smoothstep(0.22,0.85,N.y+0.18*(ta.a-0.72))${pine.canopy ? ' * (0.10 + 0.50 * microAO)' : ''};
+    let needles = mix(vec3f(0.012,0.040,0.024), ta.rgb*ta.rgb*vec3f(.46,.55,.80), .64)${pine.canopy ? '*select(vec3f(1.), vec3f(2.5,1.8,.75), fract(v.leaf.z + .1) > .2)' : ''};
     let scorch = smoothstep(.01,.08,v.color.r-v.color.g);
     alb = mix(mix(needles, v.color, scorch),vec3f(.77,.82,.91),frosting*.89);
   } else ` : ''}if (rawLayer == 1 || rawLayer == 7 || rawLayer == 8) {
@@ -3366,7 +3372,7 @@ export class Plants {
       // Counting the cover and colour draws it fits the old 64-triangle cost.
       const sprays = this.engine.aaa?.forestLight && this.engine.aaa?.folVer===3 &&
         (k.name==='bush'||k.name==='shrub');
-      const m = (trial && trial.close) || (sprays && BUILD[k.name](true)) ||
+      const m = (trial && trial.close) || (canopy && snowPine.close && (k.name === 'douglas' || k.name === 'larch') && firClose(BUILD[k.name](), snowPine.close, k.name === 'larch')) || (sprays && BUILD[k.name](true)) ||
         ((TREE_TALL[k.name] ? blockTrees : village) && plantModel(k.name)) || BUILD[k.name]();
       if (!m) continue;
       const isTree = (REACH[k.name] || 0) > 1000;

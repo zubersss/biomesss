@@ -2,10 +2,10 @@
 // far from the origin. Run against real WGSL and the four-bank game clock.
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { gpuBrowser } from './gpu-browser.mjs';
 
 const root=new URL('../../',import.meta.url);
-const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--ignore-gpu-blocklist']});
+const browser=await gpuBrowser();
 try {
   const page=await browser.newPage();
   await page.route('**/*',route=>{

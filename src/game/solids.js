@@ -10,6 +10,8 @@ const TRUNKS={
   birch:[.20,9],oak:[.45,4,0,0,2,.22,4,.4],ponderosa:[.36,11],thorn:[.22,2.6,0,0,1,.14,2.6,.4],
   broadleaf:[.44,8],kapok:[.90,22],
 };
+// The gallery pine of the snow world (gpu/pine.js) has a slimmer stem, to one side of its spot.
+const SNOW_PINE=[.16,8,0,-.58,8,-.6];
 const LIST=48, NEAR=16, STEP=4;
 
 function centre(line,y){
@@ -35,7 +37,7 @@ export class Solids {
     if(!D||!P.kinds)return;
     const st=P.chunk||64,half=st*.75;
     for(const k of P.kinds){
-      const line=TRUNKS[k.name];if(!line)continue;
+      const line=k.name==='pine'&&this.snowPines?SNOW_PINE:TRUNKS[k.name];if(!line)continue;
       const ch=k.chunks;
       for(let c=0;c<ch.length;c+=4){
         if(Math.abs(ch[c+2]-x)>half+NEAR||Math.abs(ch[c+3]-z)>half+NEAR)continue;

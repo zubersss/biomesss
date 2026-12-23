@@ -1,6 +1,6 @@
 // Adapted from Quaternius Stylized Nature MegaKit. See tools/aaa/prepare-fields.mjs.
 import shapes from './meadow-shapes.json' with {type:'json'};
-import { sward, breeze, meadowLight, meadowTone, clearLight } from '../core/mobile.js';
+import { sward, breeze, meadowLight, meadowTone, clearLight, crispGround } from '../core/mobile.js';
 
 // Bake the same light-facing normals for phone and desktop meadows.
 const bladeNormals = meadowTone || (clearLight && breeze);
@@ -34,6 +34,14 @@ export function stemLeaves(m,detail,sunflower) {
 // on a second layer of wispy stems. Only the close mesh needs seed awns.
 export function fieldBlades(m,level,wild=false) {
   const ribbons=breeze && wild;
+  // The seed head of a grass stalk: a slim ear about a quarter as long as its blade, its grains drawn by the shader
+  // (bladeSurface). Until build 1240 the same two triangles made a lozenge as wide as it was tall, which stood in the
+  // tall grass as pale yellow plates.
+  const ear=(point,x,z)=>{
+    const foot=point(x,z,.94,0,0,1),end=point(x,z,1.26,.16,0,1);
+    m.tri(foot,point(x,z,1.05,-.40,-1,1),end);
+    m.tri(foot,point(x,z,1.07,.44,1,1),end);
+  };
   const count=(wild ? [15,10,6] : [18,10,4])[level], curved=(wild ? (ribbons?[7,3,0]:[8,3,0]) : [10,4,0])[level];
   for(let i=0;i<count;i++) {
     const layout=i%2 ? shapes.thin : shapes.tall;
@@ -68,6 +76,7 @@ export function fieldBlades(m,level,wild=false) {
         const tip=point(tx,tz,1,0,0);
         m.tri(a,b,d);m.tri(a,d,c);m.tri(c,d,f);m.tri(c,f,e);m.tri(e,f,tip);
         if(!i){
+          if(crispGround){ear(point,tx,tz);continue;}
           const end=point(tx,tz,1.108,.26,0,1);
           m.tri(tip,point(tx,tz,1.052,-.57,-1,1),end);
           m.tri(tip,point(tx,tz,1.050,.65,1,1),end);
@@ -77,6 +86,7 @@ export function fieldBlades(m,level,wild=false) {
       const c=point(mx,mz,.54,-.72,-1),d=point(mx,mz,.54,.72,1);
       m.tri(a,b,d);m.tri(a,d,c);m.tri(c,d,point(tx,tz,1,0,0));
       if(!level && (i===0 || i===7)) {
+        if(crispGround){ear(point,tx,tz);continue;}
         const p=point(tx,tz,.97,0,0,1), end=point(tx,tz,1.16,.45,0,1);
         m.tri(p,point(tx,tz,1.055,-.66,-1,1),end);
         m.tri(p,point(tx,tz,1.065,.85,1,1),end);

@@ -1613,6 +1613,7 @@ export class Folk {
     c.y += c.vy * dt;
     c.tumble += c.spin * dt; c.spin += (rnd() - 0.5) * dt * 4;
     c.action = c.K.person ? 1 : 0;
+    this._wall(c);
     const floor = this._ground(c, c.x, c.z), water = f.depth > 0.5 ? floor + f.depth : floor;
     if (c.y <= water) {
       const hit = -c.vy;
@@ -2200,6 +2201,13 @@ export class Folk {
       this.hits.push({ x: s.vx / sp, z: s.vz / sp, push, up: push * 0.35, hurt: s.kind === 1 ? 0.8 : 0.5, what: ['arrow', 'spear', 'stone', 'arrow'][s.kind], burn: s.kind === 3 });
       s.gone = true; return;
     }
+    // (a standing house stops it: it stays in the wall or the thatch, a stone drops at its foot)
+    for (const h of this.houses) {
+      if (h.damage > 0.7 || Math.abs(s.x - h.x) > h.rad || Math.abs(s.z - h.z) > h.rad || s.y > h.y + h.hh) continue;
+      if (h.long || h.style < 4 ? !boxOut(h, s.x, s.z, 0) : hyp(s.x - h.x, s.z - h.z) > h.rad * 0.9) continue;
+      s.x = ox; s.z = oz;
+      if (s.kind === 2) { s.vx *= -0.2; s.vz *= -0.2; } else { s.y = oy; s.stuck = 1; return; }
+    }
     const floor = map.solidAt(s.x, s.z);
     if (s.y <= floor) {
       if (s.kind === 2 && !s.bounced) { s.bounced = true; s.y = floor + 0.05; s.vy = Math.abs(s.vy) * 0.3; s.vx *= 0.4; s.vz *= 0.4; return; }
@@ -2227,6 +2235,28 @@ export class Folk {
     c.x = x; c.z = z;
     const m = 30, s = this.map.size;
     if (c.x < m || c.z < m || c.x > s - m || c.z > s - m) { if (!c.village) c.gone = true; c.x = clamp(c.x, m, s - m); c.z = clamp(c.z, m, s - m); }
+  }
+  // One in the air meets the houses (until build 1240 it flew through them and came to rest inside): it strikes a wall
+  // and comes back off it with a little of its speed, hurt if it was fast; come down on a roof, it slides off the side.
+  _wall(c) {
+    for (const h of this.houses) {
+      const dx = c.x - h.x, dz = c.z - h.z, r = h.rad + 0.35;
+      if (h.damage > 0.7 || dx > r + 4 || dx < -r - 4 || dz > r + 4 || dz < -r - 4 || c.y > h.y + h.hh) continue;
+      if (h.long || h.style < 4) { if (!boxOut(h, c.x, c.z, 0.35)) continue; }
+      else { const d = hyp(dx, dz); if (d >= r || d < 0.01) continue; BOX[0] = dx / d * (r - d); BOX[1] = dz / d * (r - d); }
+      const out = hyp(BOX[0], BOX[1]); if (out < 1e-4) continue;
+      const nx = BOX[0] / out, nz = BOX[1] / out, into = -(c.vx * nx + c.vz * nz);
+      if (c.y > h.y + h.hh - 1.2 && c.vy < 0 && out > into * 0.05 + 0.1) {
+        // (from above: the eaves throw it outwards)
+        c.y = h.y + h.hh; c.vy *= -LAND.bounce; c.vx += nx * Math.max(0, 3 + into); c.vz += nz * Math.max(0, 3 + into);
+        continue;
+      }
+      c.x += BOX[0]; c.z += BOX[1];
+      if (into <= 0) continue;
+      const k = into * (1 + LAND.bounce); c.vx += nx * k; c.vz += nz * k;
+      c.spin = c.spin * 0.6 + (rnd() - 0.5) * into * 0.5;
+      if (into > 7) this._knock(c, (into - 7) * 0.08);
+    }
   }
   // the player is kept out of standing houses too: returns how far to move them [dx, dz]
   pushOut(x, z, y) {

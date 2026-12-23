@@ -12,7 +12,7 @@
 // Instance: the four numbers-of-four the simulation writes per flower; and the air in front of it (see FLOWER_AIR).
 import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
-import { wildlife, village, meadow, fields, swath, rooted, wild, lantern, sward, breeze, meadowTone, meadowReach, clearLight } from '../core/mobile.js';
+import { wildlife, village, meadow, fields, swath, rooted, wild, lantern, sward, breeze, meadowTone, meadowReach, clearLight, crispGround } from '../core/mobile.js';
 import { bladeBend, bladeColour, bladeSurface, fieldLight } from './wgsl/breeze.js';
 import { fieldBlades, fieldCup, fieldRays, fieldSpray, down, stemLeaves } from './meadow-forms.js';
 import petals from './petals.json' with {type:'json'};
@@ -667,7 +667,7 @@ struct VOut {
   o.color = litCol;
   o.airA = airA.rgb;
   let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
-  o.uv = vec4f(across, t, select(0.0, -1.0, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
+  o.uv = vec4f(across, t, select(0.0, ${crispGround ? '-1.0 - hl0.y' : '-1.0'}, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
   ${clearMeadow ? 'o.uv.w=detail;' : breeze ? `if(kind==4){o.uv.w=1.-smoothstep(.005,.029,distance(F.cam.xyz,i0.xyz)*F.misc.w);}` : ''}
   ${sward?`if(part==3 && (kind==2 || kind==3)){
     o.uv=vec4f(hl0.xz,1.,1.-smoothstep(4.,13.,distance(F.cam.xyz,world)));
@@ -684,6 +684,14 @@ struct VOut {
   // ZERO discard in FLOWER_DRAW -> full Adreno 740 Early-Z depth rejection & ultra-fast 30 fps meadow rendering!
   let mode = v.uv.z;
   // ---- Mode -1: Per-pixel Unreal Engine 3D Curved Grass Blade Shading (rounded keel, natural dew highlight, deep root AO!)
+  ${crispGround ? `if (mode < -1.5) {
+    // an ear of grass: grains in two ranks, each lit on its upper side
+    let side = abs(v.uv.x);
+    let row = fract(v.uv.y * 38.0 - side * 0.8 + select(0.0, 0.5, v.uv.x > 0.0));
+    let grain = smoothstep(0.0, 0.40, row) * (1.0 - smoothstep(0.66, 1.0, row));
+    let husk = mix(0.86, 0.50 + 0.66 * grain, v.uv.w * v.uv.w);
+    return vec4f(v.color * husk + v.airA, 1.0);
+  }` : ''}
   if (mode < -0.5) {
     ${breeze ? bladeSurface : `let ac = abs(v.uv.x); let t = v.uv.y;
     let curve = 1.0 - 0.20 * ac * ac;                                 // rounded botanical blade cross-section

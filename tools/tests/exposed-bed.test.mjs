@@ -1,7 +1,7 @@
 // Compile the complete painted shaders, then run the exact material block
 // on a few representative wall and floor points without booting the game.
 import assert from 'node:assert/strict';
-import {chromium} from 'playwright';
+import { gpuBrowser } from './gpu-browser.mjs';
 globalThis.location={search:'?dawn=1&fusion=1'};
 const {terrainPainted}=await import('../../src/gpu/wgsl/painted.js');
 const code=terrainPainted(true,true,true,true);
@@ -32,7 +32,7 @@ struct Vertex { nrm:vec3f }
   ${bed}
   output[k]=vec4f(c,cav);
 }`;
-const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--ignore-gpu-blocklist']});
+const browser=await gpuBrowser();
 try{
   const page=await browser.newPage();
   await page.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<title>Bed test</title>'}));

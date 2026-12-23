@@ -1,5 +1,5 @@
 import { FRAME, SKY } from './common.js';
-import { pilot, lantern, clearLight } from '../../core/mobile.js';
+import { pilot, lantern, clearLight, crispGround } from '../../core/mobile.js';
 
 // One skinned draw. The albedo is sRGB. The second map packs tangent normal XY,
 // roughness and metalness. Both already carry their mip levels in the asset.
@@ -82,13 +82,21 @@ fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
     `albedo=${pilot ? 'textureSampleBias(colourMap,materialSampler,v.uv,-0.38)' : 'textureSample(colourMap,materialSampler,v.uv)'}.rgb;
     surface=textureSample(surfaceMap,materialSampler,v.uv);`}
   }
-  let baseN=normalize(v.normal);
+  ${crispGround ? `// Which side of the cloth this is, from the triangle itself. Judged by the shaded normal, every edge that curves
+  // just out of sight turned its light round, so chains, straps and sleeves broke into black and white specks.
+  let facet=cross(dpdx(v.world),dpdy(v.world));
+  let front=facet*sign(dot(facet,F.cam.xyz-v.world));
+  var baseN=normalize(v.normal);
+  baseN=select(baseN,-baseN,dot(baseN,front)<-.25*length(front));` : 'let baseN=normalize(v.normal);'}
   let t=normalize(v.tangent.xyz-dot(v.tangent.xyz,baseN)*baseN+vec3f(0.00001));
   let b=cross(baseN,t)*v.tangent.w;
   let xy=(surface.rg*2.0-1.0)*0.74;
   var n=normalize(t*xy.x+b*xy.y+baseN*sqrt(max(0.1,1.0-dot(xy,xy))));
   let toEye=F.cam.xyz-v.world; let dist=max(length(toEye),.001); let view=toEye/dist;
-  n=select(n,-n,dot(n,view)<0.0);
+  ${crispGround ? `n=normalize(n+view*max(0.0,.04-dot(n,view)));
+  // (a surface that turns within one pixel shines over a wider angle, not in one pixel and out the next)
+  let turnX=dpdx(n); let turnY=dpdy(n);
+  let bend=min(.36,.5*(dot(turnX,turnX)+dot(turnY,turnY)));` : 'n=select(n,-n,dot(n,view)<0.0);'}
   let S=F.sunDir.xyz; let V=max(dot(view,n),0.0); let L=max(dot(S,n),0.0);
   let sh=textureSampleLevel(tSh,sLin,v.world.xz/F.map.x,0.0);
   let light=(1.0-smoothstep(0.0,1.1,sh.x-v.world.y))*(1.0-0.62*smoothstep(0.0,2.0,sh.w-v.world.y));
@@ -98,7 +106,7 @@ fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
   let indirect=mix(ground,sky,.50+.48*n.y)*.58;
   let metal=surface.a; let rough=clamp(surface.b,.28,.96);
   let h=normalize(S+view+vec3f(0.0001));
-  let r2=rough*rough; let r4=r2*r2;
+  let r2=rough*rough; let r4=${crispGround ? 'min(.92,r2*r2+bend)' : 'r2*r2'};
   let nh=max(dot(n,h),0.0);
   let den=1.0+nh*nh*(r4-1.0);
   let spec=r4/max(.008,3.141593*den*den);

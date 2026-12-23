@@ -26,7 +26,7 @@ import { tuftView } from './tufts.js';
 import { grainBuffer, CARD_COMMAND } from './wgsl/grain-draw.js';
 import { writeCaster } from './lamp-shadow.js';
 import { skyRays } from '../game/daylight.js';
-import { clearLight } from '../core/mobile.js';
+import { clearLight, crispGround } from '../core/mobile.js';
 import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs,orbit,stillClouds,skyfix,skyFit,smoothClouds,cloudHistoryWeight,performancePixels,performanceMode,ultra} from '../core/mobile.js';
 import {depthPhase,reprojectCloud,skyCapacity,fitSky,SkyBudget} from '../core/cloud-phase.js';
 import {spinWord} from '../core/orbit.js';
@@ -422,6 +422,9 @@ export class Engine {
     this.noiseTex.view = this.noiseTex.createView();
     this.sTri = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
     this.sFol = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+    // (the land's own: a strip of ground up to four times as long as it is wide is read whole, see crisp in wgsl/painted.js.
+    // Reads at a level named by hand, which are all its others, are as with sTri)
+    const sLand = this.sLand = crispGround ? device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 4 }) : this.sTri;
     const terrEntries = [
       L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v', 'unfilterable-float'), L.tex(2, 'f'),
       L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'vf'),
@@ -440,7 +443,7 @@ export class Engine {
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(device, `terrain fields ${k}.${c}`, this.lTerrain,
       [this.sim.viewAt('H', c, k), this.sim.viewAt('D', c, k), this.sim.viewAt('L', c, k), this.sim.viewAt('S', c, k), this.sim.viewAt('X', c, k), this.sLin,
         this.sim.viewAt('K', c, k), this.sim.viewAt('Fi', c, k), this.sRep, this.sim.viewAt('V', c, k),
-        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k), this.sim.viewAt('B', c, k), this.sim.tKind.view, this.sim.viewAt('Gr', c, k), this.worldTex.view, { buffer: this.farLight.buf }, this.lodCutBuf,
+        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, sLand, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k), this.sim.viewAt('B', c, k), this.sim.tKind.view, this.sim.viewAt('Gr', c, k), this.worldTex.view, { buffer: this.farLight.buf }, this.lodCutBuf,
         this.aaa.giBuf, this.aaa.pbrBuf, this.aaa.waterBuf,
         ...(usePbrTex ? [this.aaa.pbrAlbTex.view, this.aaa.pbrNrmTex.view] : [])]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
@@ -988,7 +991,7 @@ export class Engine {
     device.queue.writeBuffer(this.figUBO, 0, fu);
     this.swordfx?.prepare(sw, cam, scene.player);
     this.waterBalls?.prepare(scene.world.waterBalls);
-    if (this.parts.folk) this.folk.prepare(cam, h);
+    if (this.parts.folk) { this.folk.stones = scene.arcana?.keep || null; this.folk.prepare(cam, h); }
     this.bossDraw?.prepare(scene.arcana?.encounters, cam, scene.playerDt || 1/30);
     this.arcanaDraw?.prepare(scene.arcana, cam);
     pm[1] = performance.now();

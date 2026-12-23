@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import sharp from 'sharp';
-import { pineTrial, readPine, unpackPine, firCrown } from '../../src/gpu/pine.js';
+import { pineTrial, readPine, unpackPine, firCrown, firClose, PINE_STEM } from '../../src/gpu/pine.js';
 
 const asset = new URL('../../site/assets/',import.meta.url);
 const [original,fuller,notice] = await Promise.all([readFile(new URL('pine-v1.bin',asset)),readFile(new URL('pine-v2.bin',asset)),readFile(new URL('pine-credits.txt',asset),'utf8')]);
@@ -12,6 +12,11 @@ for (const map of ['desert','jungle','prairie','snow']) {
   assert.equal(pineTrial(map,new URLSearchParams('pine=1')),map==='snow');
   for(const search of ['','pine=0','pine=1&trees=block'])assert.ok(!pineTrial(map,new URLSearchParams(search)));
 }
+// The dawn look brings the pines with it, typed in the address or on by itself as in the normal game.
+assert.ok(pineTrial('snow',new URLSearchParams('dawn=1')));
+assert.ok(pineTrial('snow',new URLSearchParams(''),true));
+for(const search of ['pine=0','trees=block'])assert.ok(!pineTrial('snow',new URLSearchParams(search),true));
+assert.ok(!pineTrial('prairie',new URLSearchParams(''),true));
 for(const data of [original,fuller]){
   const canopy=data===fuller;
   assert.ok(data.length<(canopy?1200000:700000));
@@ -95,4 +100,29 @@ for(let i=0;i<18;i++){
     if(a[j]>108&&a[j+1]!==b[j+1])changed++;
   }
   assert.ok(changed>10000);
+}
+// The near fir and larch: their own trunk, the pine's boughs, and the outline of the middle one they turn into.
+{
+  const {close,mid}=unpackPine(fuller);
+  const own=()=>{
+    const v=[],ring=(y,r)=>{for(let i=0;i<4;i++)v.push(r*Math.cos(i*1.571),y,r*Math.sin(i*1.571),0,1,0,0,18.3,-1,0);};
+    ring(0,.6);ring(19,.05);
+    return {v,idx:[0,4,5, 1,5,6, 2,6,7, 3,7,4, 0,1,2],trunk:12};
+  };
+  for(const larch of [false,true]){
+    const near=firClose(own(),close,larch),far=firCrown(own(),mid,larch);
+    assert.deepEqual(near.idx.slice(0,12),own().idx.slice(0,12));
+    assert.ok(near.idx.length/3<760 && Math.max(...near.idx)<near.v.length/10);
+    const box=m=>{let top=0,low=99,wide=0;for(let i=m.trunk;i<m.idx.length;i++){
+      const j=m.idx[i]*10;top=Math.max(top,m.v[j+1]);low=Math.min(low,m.v[j+1]);wide=Math.max(wide,Math.hypot(m.v[j],m.v[j+2]));}
+      return [top,low,wide];};
+    const a=box(near),b=box({...far,trunk:12});
+    assert.ok(Math.abs(a[0]-b[0])<1.1 && Math.abs(a[1]-b[1])<1.1,`crown ${a} against ${b}`);
+    for(let i=0;i<near.idx.length;i++){
+      const j=near.idx[i]*10,wood=i<near.trunk;
+      assert.equal(Math.floor(near.v[j+7]),(larch?20:18)+(i<12?-2*larch:wood?0:1));
+      if(!wood)assert.ok(near.v[j+9]>=6 && near.v[j+9]<10);
+    }
+  }
+  assert.ok(PINE_STEM>.5 && PINE_STEM<.7);
 }

@@ -2,10 +2,10 @@
 // A/B. Add --full for the existing 500k lifecycle and idle pool assertions.
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { gpuBrowser } from './gpu-browser.mjs';
 
 const root=new URL('../../',import.meta.url);
-const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--ignore-gpu-blocklist']});
+const browser=await gpuBrowser();
 try {
   const page=await browser.newPage();
   await page.route('**/*',route=>{

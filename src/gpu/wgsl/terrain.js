@@ -1,7 +1,7 @@
 import { FRAME, FIELD_READ, SKY, MARK, DITHER } from './common.js';
 import { GRID, LOD_WGSL } from '../terrainlod.js';
 import { CLOUD_SAMPLE } from './clouds.js';
-import { twilight, nightAir, lantern, clearLight } from '../../core/mobile.js';
+import { twilight, nightAir, lantern, clearLight, softCloud } from '../../core/mobile.js';
 
 // The ground and the water on it are one surface, drawn plainly: grey land, and each material in its own flat
 // colour so the physics can be seen. Shading is from the true shape of the triangles (no normal maps yet).
@@ -162,7 +162,13 @@ fn billows(c:vec4f,dir:vec3f) -> vec4f {
   let belly=(1.-smoothstep(.02,.6,dir.y))*a;
   let forward=max(dot(dir,F.sunDir.xyz),0.);
   let silver=rim*(.31+.95*forward*forward*forward);
-  let source=vec3f(1.+lightSide+silver)-shade*vec3f(.20,.105,.025)-belly*vec3f(.43,.31,.16);
+  ${softCloud ? `// Shade a fold by its brightness and cool it only slightly. Taking red and
+  // green away on their own left the folds of low heaps navy blue, darker
+  // than the sky behind them: a cloud's dark side is grey, lit by its own.
+  let value=1.+lightSide*(1.-.45*shade)+silver-.10*shade-.20*belly;
+  let cool=mix(vec3f(1.),vec3f(.94,.98,1.035),clamp(.6*shade+.6*belly,0.,1.));
+  let source=cool*max(value,.62);` :
+  'let source=vec3f(1.+lightSide+silver)-shade*vec3f(.20,.105,.025)-belly*vec3f(.43,.31,.16);'}
   let tint=mix(vec3f(1.),max(source,vec3f(.18))/(1.+.21*max(radiance-1.85,0.)),strength);
   return vec4f(c.rgb*(alpha/a)*tint,1.-alpha);` : `
   let p=dir*3.36+vec3f(wind.x,F.cam.y,wind.y)/512.;

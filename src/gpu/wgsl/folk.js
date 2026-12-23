@@ -6,7 +6,7 @@ import { wildlife, village, homes, sameHomes, villageDetail, houseTone, wallCore
 import { tailoring, architecture, paving, villageMap, housePalette, houseFinish } from './settlement.js';
 import { FRAME, SKY, FIELD_READ } from './common.js';
 import { LAND_WGSL } from './painted.js';
-import { fieldTexture } from '../../core/mobile.js';
+import { fieldTexture, crispGround } from '../../core/mobile.js';
 
 const personPaint = homes ? /* wgsl */`let du=dpdx(l.xy); let dv=dpdy(l.xy);
   if (part == 27) { base *= localPaint(l.xy,du,dv,0); }` : '';
@@ -1873,8 +1873,11 @@ struct FOut {
 // 4 pasture, 5 kitchen garden, 6 trodden yard, 7 paddock, 8 desert garden) | half length (along yaw), half width,
 // its own number, how strongly 0..1 | the stretch along it this piece covers (from, to: -half length..half length), -, -
 // (The game's rows, engine.folk.ground, have only the first two parts: FolkDraw.prepare adds the third.)
+const loam = fieldTexture && crispGround;
 const fieldsWgsl = (gx, gy) => /* wgsl */`
 ${VILLAGE_HEAD}
+${loam ? `@group(1) @binding(11) var tGround : texture_2d_array<f32>;        // the open ground's own photographed materials (painted.js)
+@group(1) @binding(12) var tGroundShape : texture_2d_array<f32>;   // and their slopes, heights and crevices` : ''}
 const GX = ${gx}u;                                 // (cells across)
 const GY = ${gy}u;                                 // (cells along)
 struct GOut {
@@ -1953,6 +1956,18 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
   if(place==0){
     earth*=mix(vec3f(.77,.76,.74),vec3f(1.04,.93,.74),bed.g);
   }`:'let mott = vNoise(wl * 0.35) * 0.6 + vNoise(wl * 1.3) * 0.4;'}
+  // Worn earth close by is the open ground's loam, pebbles and all, in this place's own colour. (Until build 1240 these
+  // patches were one flat brown laid over the ground's photographed grain, and the villages stood on a blur.)
+  var clods = vec3f(1.0); var lift = 0.0; var tilt = vec2f(0.0);
+  ${loam ? `let gx = dpdx(v.world.xz) / 2.6; let gy = dpdy(v.world.xz) / 2.6;
+  let seen = (1.0 - smoothstep(0.03, 0.11, mpp)) * select(0.0, 1.0, kind == 0 || kind == 3 || kind >= 5);
+  if (seen > 0.01 && textureDimensions(tGround).x >= 64u) {
+    let at = v.world.xz / 2.6 + fract(F.world.xy / 2.6) + (bed.rg - 0.5) * 0.32;
+    let photo = textureSampleGrad(tGround, sTri, at, 3, gx, gy).rgb;
+    let shape = textureSampleGrad(tGroundShape, sTri, at, 3, gx, gy);
+    clods = mix(vec3f(1.0), clamp(photo * photo / vec3f(0.127, 0.101, 0.064), vec3f(0.28), vec3f(2.3)) * (0.35 + 0.76 * shape.w), 0.88 * seen);
+    lift = (shape.z - 0.5) * seen; tilt = (shape.xy * 2.0 - 1.0) * seen;
+  }` : ''}
   var col = earth; var edge = 0.0;
   if (kind == 0) {
     // a path or road: two worn wheel tracks on wide ones, darker earth, soft sides
@@ -1961,13 +1976,14 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
     a *= 0.85 * smoothstep(0.0, 0.5, mott + 0.35);
     ${village ? paving : ''}
     ${fieldTexture?'col*=earthGrain;':''}
+    ${loam ? '// (a paved street keeps its stones: only grit lies on them)\n    col *= mix(vec3f(1.0), clods, select(1.0, 0.35, hw >= 1.05 && (place == 0 || place == 3)));' : ''}
   } else if (kind == 6) {
     // trodden ground round the houses: a rough round patch, thinning out at its rim
     let r = length(vec2f(v.loc.x / hl, v.loc.y / hw));
     a = (1.0 - smoothstep(0.45 + 0.25 * mott, 1.05, r)) * 0.75 * smoothstep(0.2, 0.55, mott + 0.25 * (1.0 - r));
     ${fieldTexture ? `col=earth*earthGrain*(.88+.23*bed.a);
     // Let the actual lit ground peek through along the worn edge.
-    a*=.64+.28*bed.g;` : 'col = earth * (0.92 + 0.16 * vNoise(wl * 2.1));'}
+    a*=.64+.28*bed.g;${loam ? '\n    col *= clods; a = clamp(a + 4.0 * a * (1.0 - a) * lift, 0.0, 1.0);' : ''}` : 'col = earth * (0.92 + 0.16 * vNoise(wl * 2.1));'}
   } else {
     let k = hash1(seed * 31.7);
     var field = vec3f(0.0);
@@ -2007,6 +2023,7 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
       let shoulder=.51*swath+.49*seedHeads;
       col*=mix(vec3f(.85,.91,.95),vec3f(1.12,1.04,.88),shoulder);
     }`:''}
+    ${loam ? 'if (kind == 3 || kind == 7) { col *= clods; }' : ''}
     // the dark line round it (a hedge, a ditch, the fence's foot), at least about a pixel wide
     let bw = max(0.9, mpp * 0.9);
     edge = (1.0 - smoothstep(bw * 0.6, bw * 1.3, inside)) * select(0.45, 0.25, kind == 4 || kind == 7) * min(1.0, 0.9 / bw * 2.0);
@@ -2023,7 +2040,7 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
     a *= clamp(1.0 - xv.x * 1.3 - sv.w * 2.0 - wv.w * 8.0 - wv.z * 4.0 - ly.y * select(6.0, 0.0, place == 2) - ly.w * 4.0, 0.0, 1.0);
   }
   if (a < 0.003) { discard; }
-  let c = shadeLit(col, normalize(v.nrm), v.world, v.k2.z, 0.0, vec3f(0.0));
+  let c = shadeLit(col, normalize(v.nrm + vec3f(tilt.x, 0.0, tilt.y) * 0.62), v.world, v.k2.z, 0.0, vec3f(0.0));
   return vec4f(c * a, a);
 }
 `;
@@ -2113,7 +2130,7 @@ fn plumeAt(t : f32, foot : vec3f, lean : vec2f, H : f32, seed : f32, time : f32)
   if (dot(side, side) < 1e-4) { side = F.camRight.xyz; }
   side = normalize(side);
   // wider as it rises; far off wider still (a plume a couple of pixels across at least), and fainter for it
-  let w0 = (0.6 + t * 2.5 + t * t * 8.0) * size;
+  let w0 = ${crispGround ? '(0.45 + t * 2.2 + t * t * 4.6)' : '(0.6 + t * 2.5 + t * t * 8.0)'} * size;
   let wMin = dist * F.misc.w * 2.0 * (0.5 + t);
   let w = max(w0, wMin);
   let pos = p + side * c.x * w;
@@ -2133,9 +2150,17 @@ fn sNoise(p : vec2f) -> f32 {
   let time = F.cam.w;
   // puffs drifting up the plume (each a round blob that swells as it climbs), a soft edge across it, thickest a
   // little above the chimney and thinning to nothing at the top
-  let q = vec2f(x * (1.4 - 0.5 * t) + v.k.y * 17.0, t * 8.0 - time * 0.45);
+  ${crispGround ? `// (measured in metres, so a curl is as wide as it is tall; the slow curls push the thread of smoke from side to
+  // side and the finer ones tear its edges, where until build 1240 it stood as an even grey cone)
+  let m = vec2f(x * (0.45 + t * 2.2 + t * t * 4.6) * 0.62 + v.k.y * 17.0, t * 13.0 - time * 0.62);
+  let curl = sNoise(m); let fine = sNoise(m * vec2f(2.6, 2.1) + vec2f(curl * 1.7, -time * 0.35));
+  let puff = curl * 0.55 + fine * 0.45;
+  let thread = x + (curl - 0.5) * 1.15 * smoothstep(0.02, 0.35, t);
+  let across = (1.0 - smoothstep(0.05 + 0.35 * puff, 0.78, abs(thread))) * (1.0 - smoothstep(0.8, 1.0, abs(x)))
+    * mix(1.0, smoothstep(0.24, 0.66, puff), smoothstep(0.02, 0.4, t));` :
+  `let q = vec2f(x * (1.4 - 0.5 * t) + v.k.y * 17.0, t * 8.0 - time * 0.45);
   let puff = sNoise(q) * 0.6 + sNoise(q * 2.3 + 5.1) * 0.4;
-  let across = 1.0 - smoothstep(0.15 + 0.45 * puff, 1.0, abs(x));
+  let across = 1.0 - smoothstep(0.15 + 0.45 * puff, 1.0, abs(x));`}
   let along = smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.25 + 0.3 * puff, 1.0, t));
   // (near it thins out faster as it rises, a wisp rather than a pillar, but stays plain to see low down: smoke is a
   // sign of life in a village)

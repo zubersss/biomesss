@@ -14,6 +14,11 @@ export const dawn = q.get('dawn') === '1'
   || (inBrowser && !q.has('dawn') && vNum >= 1233);
 // Retain the previous grade on numbered links for matched captures.
 export const clearLight = dawn && (q.get('clear') ?? (vNum >= 1237 ? '1' : '0')) !== '0';
+// Build 1240: grey, not navy, folds in the clouds, and ground filtered along the view instead of by its longest
+// stretch. Each can be turned off alone, and an older numbered link keeps its picture.
+const release40 = name => (q.get(name) ?? (vNum >= 1240 ? '1' : '0')) !== '0';
+export const softCloud = clearLight && release40('softcloud');
+export const crispGround = dawn && release40('crisp');
 // Keep existing versioned review links reproducible. Full sandbox & 1M particles default on for v>=1233.
 export const wildPhysics = dawn && (q.get('fusion') ?? (!q.has('v') || vNum >= 1232 ? '1' : '0')) !== '0';
 export const sandboxV2 = wildPhysics && (q.get('sandbox') ?? ((inBrowser || q.has('v')) && vNum >= 1233 ? '1' : '0')) !== '0';
