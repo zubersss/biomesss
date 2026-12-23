@@ -2223,19 +2223,21 @@ ${LEAF_GAP}fn shadePlant(v : VOut) -> vec4f {
   let nrmFade = 1.0 - smoothstep(45.0, 150.0, distW);
   let N = normalize(wn0 + (tg * nx + bt * nz) * 0.62 * nrmFade);
 
-  ${pine?.canopy ? `if (rawLayer == 2 || rawLayer == 4) {
+  ${pine?.canopy ? `// (snow lies on top of a bough: from beneath one sees its needles)
+  let under = mix(0.42, 1.0, smoothstep(-0.55, 0.10, normalize(F.cam.xyz - v.wpos).y));
+  if (rawLayer == 2 || rawLayer == 4) {
     let green = mix(vec3f(.017,.036,.026),vec3f(.049,.069,.019),v.color.b);
     let exposed = smoothstep(.18,.81,tn.a);
     let tips = (green + ta.rgb * ta.rgb * .56) * (.49 + .87 * exposed);
     // (as much snow as the near boughs carry: see frosting below. Lighter, a tree turned from green to white as you walked up)
-    let frost = v.color.r * (.05 + .36 * exposed * exposed) * microAO;
+    let frost = v.color.r * (.05 + .42 * exposed * exposed) * microAO * under;
     alb = mix(mix(tips,vec3f(.76,.83,.92),frost),vec3f(.035,.03,.028),v.color.g);
     sssMask = .33;
   } else ` : ''}${pine ? `if (rawLayer == 2 || rawLayer == 5) {
     // Keep the lower needles in shade. Snow gathers on upward-facing
     // tufts, leaving the branch structure visible in the middle views.
     let cover = smoothstep(0.12,0.67,min(v.color.r,min(v.color.g,v.color.b)));
-    let frosting = cover*smoothstep(0.22,0.85,N.y+0.18*(ta.a-0.72))${pine.canopy ? ' * (0.10 + 0.50 * microAO)' : ''};
+    let frosting = cover*smoothstep(0.22,0.85,N.y+0.18*(ta.a-0.72))${pine.canopy ? ' * (0.06 + 0.46 * microAO) * under' : ''};
     let needles = mix(vec3f(0.012,0.040,0.024), ta.rgb*ta.rgb*vec3f(.46,.55,.80), .64)${pine.canopy ? '*select(vec3f(1.), vec3f(2.5,1.8,.75), fract(v.leaf.z + .1) > .2)' : ''};
     let scorch = smoothstep(.01,.08,v.color.r-v.color.g);
     alb = mix(mix(needles, v.color, scorch),vec3f(.77,.82,.91),frosting*.89);
