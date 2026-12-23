@@ -16,7 +16,7 @@ import { gradePalette } from './palette.js';
 import { atmosphere, lightingPacks, skyIrradiance } from './woodland.js';
 import { Front, FRONT_BYTES, SURFACE_OFFSET } from '../core/front.js';
 import { forestLayers,frondLayers,includeTreeMip,readAtlas } from './forest-light.js';
-import { shoots } from '../core/mobile.js';
+import { shoots, leafy } from '../core/mobile.js';
 import { ValleyWind } from '../core/valley.js';
 import { readRadiance } from './radiance.js';
 import { fluidUrl, fluidSlices } from '../core/fluid.js';
@@ -571,7 +571,8 @@ async function parseWorldArtPack(device, buf, gpuMipQueue = null) {
 //     nrm: R = Marigold Normal.x, G = Normal.z, B = Overlap Micro-AO
 //     msk: R = BiRefNet Cutout Alpha, G = Subsurface Translucency, B = Roughness
 // Uses Castano/UE5 Alpha-Coverage-Preserving Mipmaps so distant tree canopies stay lush and NEVER thin out!
-const SHOOT_SLOT=[0,-1,-1,-1,1,-1,2,-1,-1,3,-1,-1];
+const SHOOT_SLOT=leafy ? [0,-1,-1,-1,1,-1,2,3,-1,4,-1,5] : [0,-1,-1,-1,1,-1,2,-1,-1,3,-1,-1];
+const SHOOT_FILE='./assets/aaa/shoots_v'+(leafy?2:1)+'.bin';
 async function parseFoliagePack(device, buf, pine, sprays) {
   let LAYERS = 8, folVer = 0;
   let used=0;
@@ -1057,7 +1058,7 @@ export function preloadAAAPacks(biomeId) {
     if (wood) light.atlas('fronds', 'fronds_v2.bin', 'BMFN', 1, 512, 2, prevFronds);
     else prevFronds();
   }
-  if (shoots) fetchBin('./assets/aaa/shoots_v1.bin', false);
+  if (shoots) fetchBin(SHOOT_FILE, false);
 }
 
 export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
@@ -1108,7 +1109,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
       (wood ? light.atlas('fronds','fronds_v2.bin','BMFN',1,512,2,prevFronds) : prevFronds()) : null,
     fronts && validBiome ? fetchBin(`./assets/aaa/front_${biomeId}.bin.gz`) : null,
     afterglow && validBiome ? light.sky(biomeId) : null,
-    shoots ? fetchBin('./assets/aaa/shoots_v1.bin',false).then(b=>readAtlas(b,0x50534d42,1,4)) : null,
+    shoots ? fetchBin(SHOOT_FILE,false).then(b=>leafy?readAtlas(b,0x50534d42,2,6):readAtlas(b,0x50534d42,1,4)) : null,
   ];
   const pineReady = tree && Promise.all([tree, leaves, crowns]).then(([p, fg, im]) => fg?.[4] === 3 && im ? p : null);
   // Only these three arrays share the GPU mip pass.

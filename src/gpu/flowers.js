@@ -684,7 +684,7 @@ struct VOut {
   // ZERO discard in FLOWER_DRAW -> full Adreno 740 Early-Z depth rejection & ultra-fast 30 fps meadow rendering!
   let mode = v.uv.z;
   // ---- Mode -1: Per-pixel Unreal Engine 3D Curved Grass Blade Shading (rounded keel, natural dew highlight, deep root AO!)
-  ${crispGround ? `if (mode < -1.5) {
+  ${crispGround ? `if (mode < -1.02) {
     // an ear of grass: grains in two ranks, each lit on its upper side
     let side = abs(v.uv.x);
     let row = fract(v.uv.y * 38.0 - side * 0.8 + select(0.0, 0.5, v.uv.x > 0.0));

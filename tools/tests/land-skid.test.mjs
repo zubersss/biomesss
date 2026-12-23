@@ -67,6 +67,14 @@ for (const [name, house, from] of [
   for (let i = 0; i < 300 && c.air; i++) { F._fly(c, dt, air); if (within() && c.y < ground + h.hh - 0.01) inside++; }
   check(inside === 0 && !c.air && !within(), `thrown at a ${name}: stays outside (${inside} steps within, ends at ${(c.x - 1000).toFixed(1)}, ${(c.z - 1000).toFixed(1)})`);
 }
+// a newcomer waits for an answer that is about its own spot (the one already on its way is about someone else's)
+{
+  const F = new Folk(map), sim = { folkPoints: new Float32Array(4096), folkSeq: 7, folkGot: 6, folkN: 0 };
+  F._ask(sim); const c = F.spawn(10, 1200, 1200, {});       // asked at 7, then it appears: the asking of that frame is number 8
+  sim.folkSeq = 8; sim.folkGot = 8; check(F._answer(c, sim) === -1, 'a newcomer does not take the answer asked before it came');
+  F._ask(sim); check(sim.folkPoints[(c.slot + 1) * 4] === 1200, 'it is asked about next');
+  sim.folkSeq = 9; sim.folkGot = 9; check(F._answer(c, sim) >= 0, 'and takes its own answer');
+}
 // the friction law itself
 const c = { vx: 10, vz: 0 }; const left = skid(c, 1, 0, 0, 0);
 check(Math.abs(left - (10 - LAND.mu * 9.8)) < 1e-6, `skid: loses mu g a second on earth (${left.toFixed(2)} m/s left of 10)`);

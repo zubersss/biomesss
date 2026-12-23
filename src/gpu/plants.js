@@ -10,7 +10,7 @@ import { steadyTrees, clearLight } from '../core/mobile.js';
 import { CROWN_CAP, CrownBatch } from './crown-batch.js';
 import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
-import { village, blockTrees, boughs, canopyMist, lantern, shoots, sprigs } from '../core/mobile.js';
+import { village, blockTrees, boughs, canopyMist, lantern, shoots, sprigs, leafy } from '../core/mobile.js';
 import { plantModel } from './village-models.js';
 import { firCrown, firClose } from './pine.js';
 import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
@@ -80,7 +80,25 @@ function branchCard(m, root, dir, width, len, droop, cup, crownC, crownR, part, 
 // Project each branch's direction into the crown. The coarse mesh
 // retains the same main attachments. Both sides of a root edge have
 // identical wind weight, so its midpoint stays at the wood endpoint.
-function spray(m,root,parent,part,weight,length,count,salt,crown,radii) {
+// A side twig: a flat card of leaves that starts on another card, `from` along it, not on wood (so its picture begins a
+// little above the stalk, where the shader's root edge is not).
+function twig(m,root,dir,len,crown,radii,part,wind0,wind1,flip) {
+  const l=Math.hypot(...dir)||1, [fx,fy,fz]=dir.map(x=>x/l);
+  let sx=-fz,sz=fx;const h=Math.hypot(sx,sz)||1;sx/=h;sz/=h;
+  // (turned about its own axis by up to a third of a right angle, so no two lie in one plane)
+  const r=.5*jit(part*31.7+len*7,3), ux=-sz*fy, uy=sz*fx-sx*fz, uz=sx*fy, c=Math.cos(r), n=Math.sin(r);
+  const ax=sx*c+ux*n, ay=uy*n, az=sz*c+uz*n, qx=ux*c-sx*n, qy=uy*c, qz=uz*c-sz*n;
+  const at=(u,side)=>{
+    const y=.96*side*len*.5, px=root[0]+fx*u*len+ax*y, py=root[1]+fy*u*len+ay*y-.10*len*u*u, pz=root[2]+fz*u*len+az*y;
+    const a=(px-crown[0])/radii[0], b=(py-crown[1])/radii[1], d=(pz-crown[2])/radii[2], k=.72/(Math.hypot(a,b,d)||1);
+    return m.vert(px,py,pz,a*k+.28*qx,b*k+.28*qy+.26,d*k+.28*qz,wind0+(wind1-wind0)*u,part,.08+.92*u,flip?.5-.5*side:.5+.5*side);
+  };
+  m.quad(at(0,-1),at(0,1),at(1,1),at(1,-1));
+}
+function spray(m,root,parent,part,weight,length,count,salt,crown,radii,far=false) {
+  // From build 1240 a spray of large cards is one of smaller cards with side twigs: as much leaf to draw, but a crown
+  // with an uneven edge and sky in it, where two or three great plates stood on every limb.
+  if(leafy)length*=far ? .80 : .84;
   const az=Math.atan2(root[2]-parent[2],root[0]-parent[0]);
   const thorn=part===7, birch=part===23;
   // Follow the twig's elevation as well as its bearing. A leading
@@ -103,6 +121,13 @@ function spray(m,root,parent,part,weight,length,count,salt,crown,radii) {
       branchCard(m,root,[heading*along-side*lateral,lift,side*along+heading*lateral],
         len*(birch?.87:.99),len,thorn?.085:birch?.36:.16,.23,crown,radii,
         part+.53+.27*jit(salt+2,j),weight,tip,roll,lateral<0,.26);
+      if(leafy)for(let k=0;k<(far&&j%2?1:2);k++){
+        const f=.40+.16*k+.08*jit(salt+j,21+k), turn=(k?-1:1)*(.95+.25*jit(salt+3*j,k+5));
+        const dx=heading*along-side*lateral, dz=side*along+heading*lateral;
+        const c=Math.cos(turn), n=Math.sin(turn), rise=lift*(thorn?.4:.55)+(thorn?.05:.24)*jit(salt+k,j+9)+(birch?-.12:.04);
+        twig(m,[root[0]+dx*len*f,root[1]+(lift*f-(birch?.10:.03))*len,root[2]+dz*len*f],[dx*c-dz*n,rise,dx*n+dz*c],
+          len*(.62+.08*jit(salt+j,k)),crown,radii,part+.50+.30*Math.abs(jit(salt+5,j+k)),weight+(tip-weight)*f,Math.min(1,tip+.06),k===0);
+      }
       continue;
     }
     const k=j%3, turn=(k===0?0:k===1?-1.15:1.21)+(j>=3?2.53:0);
@@ -670,10 +695,12 @@ function birch(far = false) {
         const sub=[mid[0]+Math.cos(az),mid[1]+.65,mid[2]+Math.sin(az)];
         limb(m,mid,sub,.038,22,.40,.59);
         spray(m,sub,mid,23,.59,1.87,2,15+i,cC,cR);
+        // (low on the limb too, or the inside of the crown stands bare)
+        if(leafy)spray(m,mid,a,23,.40,1.55,2,71+i,cC,cR);
       }
-      spray(m,tip,mid,23,far ? .55:.62,far?2.64:2.12,3,19+i,cC,cR);
+      spray(m,tip,mid,23,far ? .55:.62,far?2.64:2.12,3,19+i,cC,cR,far);
     });
-    spray(m,trunk,[.15,9,.35],23,.32,2.1,far?3:5,43,cC,cR);
+    spray(m,trunk,[.15,9,.35],23,.32,2.1,far?3:5,43,cC,cR,far);
     return m;
   }
   if (far) {
@@ -726,7 +753,7 @@ function oak(far = false) {
           spray(m,sub,mid,25,.48,rx*1.18,3,35+3*i+s,cC,cR);
         }
       }
-      spray(m,tip,mid,25,.42,rx*(far?1.70:1.39),far?3:4,13+i,cC,cR);
+      spray(m,tip,mid,25,.42,rx*(far?1.70:1.39),far?3:4,13+i,cC,cR,far);
     });
     return m;
   }
@@ -750,6 +777,16 @@ function oak(far = false) {
 
 // Prairie Ridge Ponderosa Pine (parts 26/27, H = 15.2 m): tall reddish-cinnamon trunk rising cleanly 5 m into
 // broad crooked western pine limbs & irregular layered long-needle pine boughs anchoring rocky bluffs & hills!
+// A pine bough: a card of needle tufts with one or two smaller ones forking from it, up and to the sides
+function needleBough(m, root, dir, reach, droop, crown, radii, part, wind0, wind1, roll, flip, forks) {
+  const len = reach * .86, az = Math.atan2(dir[2], dir[0]);
+  branchCard(m, root, dir, len * .92, len, droop, .34, crown, radii, part, wind0, wind1, roll, flip, .26);
+  for (let k = 0; k < forks; k++) {
+    const f = .46 + .14 * k, a = az + ((k ^ flip) & 1 ? -.86 : .86), up = dir[1] + .30 + .16 * jit(part * 13 + k, 4);
+    twig(m, [root[0] + dir[0] * len * f, root[1] + (dir[1] * f - droop * f * f) * len, root[2] + dir[2] * len * f], [Math.cos(a), up, Math.sin(a)],
+      len * (.62 - .08 * k), crown, radii, part, wind0 + (wind1 - wind0) * f, wind1, k === 0);
+  }
+}
 function ponderosa(far = false) {
   const m = meshBuilder(), H = 15.0, sides = far ? 4 : 8;
   const rings = far
@@ -768,6 +805,22 @@ function ponderosa(far = false) {
   }
   if (!far) roots5(m, 26, 1.15);
   m.trunk = m.idx.length;
+  if (far && leafy) {
+    // The near tree's boughs, fewer and larger, in place of four closed cones: needles against the sky in both, and
+    // the same outline as you walk up.
+    const cC = [0.05, 10.6, 0], cR = [3.6, 5.0, 3.6];
+    for (let t = 0; t < 4; t++) {
+      const u = t / 3, y0 = 5.5 + u * 7.2, rad = 3.55 * (1.0 - 0.50 * u * u), n = t < 3 ? 4 : 3;
+      for (let i = 0; i < n; i++) {
+        const az = (i / n + t * .137) * Math.PI * 2 + .3 * jit(t * 5 + i, 3), pitch = -.10 + u * .62 + .16 * jit(i, t + 6);
+        const ca = Math.cos(az), sa = Math.sin(az), cp = Math.cos(pitch);
+        needleBough(m, [ca * .15, y0 + .5 * jit(i, t), sa * .15], [ca * cp, Math.sin(pitch), sa * cp], rad, .26 * (1 - .5 * u), cC, cR,
+          27.24 + .70 * ((i * .37 + t * .31) % 1), .24 + .42 * u, .42 + .54 * u, (i & 1 ? .74 : -.62) + .2 * jit(i, t + 1), ((i + t) & 1) === 1, t < 3 ? 1 : 0);
+      }
+    }
+    branchCard(m, [0, 12.6, 0], [.08, 1, .05], 2.0, 2.5, .05, .2, cC, cR, 27.8, .74, .98, .3, false, .3);
+    return m;
+  }
   if (far) {
     for (let t = 0; t < 4; t++) {
       const u0 = t / 4, u1 = (t + 1) / 4;
@@ -792,6 +845,11 @@ function ponderosa(far = false) {
       const bLen = rad * (0.90 + 0.24 * Math.abs(jit(t * 7 + i, 5)));
       const roll = steep ? (((i >> 1) & 1) ? 0.88 : -0.88) + 0.16 * jit(i, t + 1) : 0.34 * jit(i, t + 1);
       const tone = 27 + 0.22 + 0.72 * ((i * 0.37 + t * 0.31) % 1);
+      if (leafy) {
+        needleBough(m, [ca * 0.22, y0 + 0.38 * jit(i, t), sa * 0.22], [ca * cp, sp, sa * cp], bLen, 0.34 * (1 - 0.42 * u), cC, cR,
+          tone, 0.24 + 0.42 * u, 0.42 + 0.54 * u, roll, ((i + t) & 1) === 1, t < 5 ? 2 : 1);
+        continue;
+      }
       branchCard(m, [ca * 0.22, y0 + 0.38 * jit(i, t), sa * 0.22], [ca * cp, sp, sa * cp],
         bLen * 1.06, bLen, 0.34 * (1 - 0.42 * u), 0.40, cC, cR, tone, 0.24 + 0.42 * u, 0.42 + 0.54 * u,
         roll, ((i + t) & 1) === 1, 0.26);
@@ -833,7 +891,7 @@ function thorn(far = false) {
   if(shoots){
     L.forEach((end,i)=>{
       const az=Math.atan2(end[2],end[0]);
-      spray(m,end,fork,7,.42,far?3.65:2.95,far?3:2,22+i,cC,cR);
+      spray(m,end,fork,7,.42,far?3.65:2.95,far?3:2,22+i,cC,cR,far);
       if(!far)for(const tw of [-.58,.52]){
         const bud=[end[0]+Math.cos(az+tw)*1.35,end[1]+.48,end[2]+Math.sin(az+tw)*1.35];
         spray(m,bud,end,7,.62,2.12,1,41+i+tw,cC,cR);
@@ -894,7 +952,7 @@ function broadleaf(far = false) {
     [-3.2, 10.9, -0.7, 2.5, 1.5], [2.3, 10.2, -2.3, 2.3, 1.4], [-1.6, 10.1, 3.1, 2.3, 1.4]
   ];
   if (far) {
-    if(shoots)tips.forEach((p,i)=>spray(m,p,fork,11,.42,5.08,3,3+i,cC,cR));
+    if(shoots)tips.forEach((p,i)=>spray(m,p,fork,11,.42,5.08,3,3+i,cC,cR,true));
     else cl.slice(0, 6).forEach((c, i) => bough(m, c, c[3] * 1.06, c[4] * 1.02, 11, 0.68 + 0.05 * i, i * 3.1 + 1.0, cC, cR, 6));
     return m;
   }
@@ -939,7 +997,7 @@ function kapok(far = false) {
     [4.2, 27.6, -4.8, 4.2, 1.6], [0.6, 28.4, 6.0, 4.0, 1.5], [-4.6, 26.2, -1.6, 3.8, 1.5], [0.3, 29.2, 0.0, 5.2, 1.9]
   ];
   if (far) {
-    if(shoots)tips.forEach((p,i)=>spray(m,p,fork,13,.30,6.90,3,21+i,cC,cR));
+    if(shoots)tips.forEach((p,i)=>spray(m,p,fork,13,.30,6.90,3,21+i,cC,cR,true));
     else cl.forEach((c, i) => bough(m, c, c[3] * 1.05, c[4] * 1.02, 13, 0.60 + 0.05 * i, 7 + i * 2.3, cC, cR, 6));
     return m;
   }
@@ -2092,7 +2150,7 @@ fn shadePlant(v : VOut) -> vec4f {
   }`}
   var alb = v.color; var nx = 0.0; var nz = 0.0; var microAO = 1.0; var sssMask = 0.62;
   ${folMode === 2 ? `
-  let pxUV = max(length(dX.xy), length(dY.xy));
+  ${LEAF_PX}
   let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, ${foliageLod(pine)});
   let ta = textureSampleLevel(tFolAlb, sFol, cardUV, layer, lod);
   if (ta.a < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
@@ -2101,7 +2159,7 @@ fn shadePlant(v : VOut) -> vec4f {
   let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.018);
   let cLum = max(dot(v.color, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
   let isLeaf = smoothstep(0.012, 0.11, ta.g - max(ta.r, ta.b) * 0.80);
-  let pMatch = aLin * clamp((cLum / aLum) * 0.72 + 0.35, 0.38, 1.55);
+  ${LEAF_TONE} * clamp((cLum / aLum) * 0.72 + 0.35, 0.38, 1.55);
   let leafAlb = mix(v.color * clamp(aLum * 2.5, 0.42, 1.40), pMatch, 0.62);
   alb = mix(aLin * 0.90, leafAlb, isLeaf);
   let snowish = smoothstep(0.48, 0.80, min(v.color.r, min(v.color.g, v.color.b)));
@@ -2115,7 +2173,7 @@ fn shadePlant(v : VOut) -> vec4f {
     alb = mix(v.color * pf.rgb, pf.rgb, pf.twig * 0.88);
     nx = pf.nx; nz = pf.nz; microAO = pf.ao; sssMask = pf.sss;
   } else {
-    let pxUV = max(length(dX.xy), length(dY.xy));
+    ${LEAF_PX}
     let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
     let ta = textureSampleLevel(tFolAlb, sFol, cardUV, layer, lod);
     if (ta.a < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
@@ -2124,7 +2182,7 @@ fn shadePlant(v : VOut) -> vec4f {
     let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.018);
     let cLum = max(dot(v.color, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
     let isLeaf = smoothstep(0.012, 0.11, ta.g - max(ta.r, ta.b) * 0.80);
-    let pMatch = aLin * clamp((cLum / aLum) * 0.72 + 0.35, 0.38, 1.55);
+    ${LEAF_TONE} * clamp((cLum / aLum) * 0.72 + 0.35, 0.38, 1.55);
     let leafAlb = mix(v.color * clamp(aLum * 2.5, 0.42, 1.40), pMatch, 0.62);
     alb = mix(aLin * 0.90, leafAlb, isLeaf);
     let snowish = smoothstep(0.48, 0.80, min(v.color.r, min(v.color.g, v.color.b)));
@@ -2135,7 +2193,7 @@ fn shadePlant(v : VOut) -> vec4f {
   }` : `
   let useTex = (dim >= 32u) && (textureNumLayers(tFolAlb) >= 12u || rawLayer != 10);
   if (useTex) {
-    let pxUV = max(length(dX.xy), length(dY.xy));
+    ${LEAF_PX}
     let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
     let ta = textureSampleLevel(tFolAlb, sFol, cardUV, layer, lod);
     if (ta.a < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
@@ -2144,7 +2202,7 @@ fn shadePlant(v : VOut) -> vec4f {
     let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.018);
     let cLum = max(dot(v.color, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
     let isLeaf = smoothstep(0.012, 0.11, ta.g - max(ta.r, ta.b) * 0.80);
-    let pMatch = aLin * clamp((cLum / aLum) * 0.72 + 0.35, 0.38, 1.55);
+    ${LEAF_TONE} * clamp((cLum / aLum) * 0.72 + 0.35, 0.38, 1.55);
     let leafAlb = mix(v.color * clamp(aLum * 2.5, 0.42, 1.40), pMatch, 0.62);
     alb = mix(aLin * 0.90, leafAlb, isLeaf);
     let snowish = smoothstep(0.48, 0.80, min(v.color.r, min(v.color.g, v.color.b)));
@@ -2259,12 +2317,17 @@ ${cover ? plantsCover(folMode, pine) : ''}`}
 // pCover writes depth with its colour masked off, which on Adreno ends the coarse depth's writes for the rest of the
 // pass: nothing after it writes depth but the far cards, which discard and so never wrote it. Keep it after every
 // opaque part that writes depth.
+// How much of a leaf card one pixel spans. A card seen at a slant is squeezed one way only: taken by its longer side, as
+// until build 1240, it drew from pictures several steps too coarse and its leaves ran together into one plate.
+const LEAF_PX = leafy ? 'let pxUV = 0.84 * sqrt(max(length(dX.xy) * length(dY.xy), 1e-12));' : 'let pxUV = max(length(dX.xy), length(dY.xy));';
+// (the banana's picture is a far purer green than any other leaf's: a stand of them glowed out of a dark forest)
+const LEAF_TONE = leafy ? 'let pMatch = mix(aLin, vec3f(aLum) * vec3f(0.82, 1.10, 0.42), select(0.0, 0.42, rawLayer == 5))' : 'let pMatch = aLin';
 function foliageLod(pine) {
   if (pine?.canopy) return 'select(8.0, 4.0, rawLayer == 2 || rawLayer == 4)';
   return pine ? 'select(8.0, 4.0, rawLayer == 2)' : '8.0';
 }
 function plantsCover(folMode, pine) {
-  const tex = `let pxUV = max(length(dX.xy), length(dY.xy));
+  const tex = `${LEAF_PX}
     let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, ${foliageLod(pine)});
     let ta = textureSampleLevel(tFolAlb, sFol, cardUV, layer, lod);
     if (ta.a < cut) { discard; }`;

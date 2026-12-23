@@ -121,6 +121,9 @@ export const surge = swarm && (q.get('surge') ?? (previousCast ? '0' : '1')) !==
 export const fastCast = swarm && (q.get('fastcast') ?? (previousCast ? '0' : '1')) !== '0';
 export const flightTrails = (q.get('flighttrails') ?? (previousCast ? '1' : '0')) === '1';
 export const sprigs = shoots && (q.get('sprigs') ?? (previousCast ? '0' : '1')) !== '0';
+// The second set of leaf sprays (tools/aaa/shoots2.mjs): many small leaves on forked twigs, needles on the tall pine.
+// ?leaves=0: the first set, a few big blades to a spray.
+export const leafy = shoots && dawn && release40('leaves');
 const current = !q.has('v') || Number(q.get('v')) >= 1220;
 const preview = name => (q.get(name) ?? (current ? '1' : '0')) !== '0';
 export const steadyTrees = preview('steadytrees');

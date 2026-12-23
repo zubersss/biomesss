@@ -1130,7 +1130,9 @@ export class Folk {
   // ---- where in sim.folkData the simulation's answer for a creature, house or shot starts (-1 until its first answer
   // has come back). An offset, not a view: a subarray per entity per frame was garbage.
   _answer(e, sim) {
-    if (sim.folkGot <= e.since || e.slot === undefined) return -1;
+    // (the asking numbered since + 1 went out before it was here: that answer holds whatever its slot asked about then,
+    // and read as its own, until build 1240, it stood a newcomer at another place's height, tens of metres in the air)
+    if (sim.folkGot <= e.since + 1 || e.slot === undefined) return -1;
     return e.slot * FOLK_OUT * 4;
   }
   _clearFreeProbes(p, slots, top) {
