@@ -19,6 +19,7 @@ import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
 import { Player } from './game/player.js';
 import { FollowCamera } from './game/camera.js';
+import { Solids } from './game/solids.js';
 import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST, SPACE, WIND, GRAVITY } from './game/powers.js';
 import { CloudPush } from './game/cloudpush.js';
 import { Splashes } from './game/splash.js';
@@ -331,6 +332,9 @@ around.heightAt = heightAt;           // (flight's floor too: over a levelled hi
 // walking surface as well, selected by the character's side of the roof.
 if(wildPhysics)around.heightAt = (x,z) => physicalFloor(x,z,heightAt(x,z));
 around.movement = movement;
+// Trunks, walls and the practice tower for the body and the eye. ?solids=0: as before.
+const solids = params.get('solids') === '0' ? null : new Solids();
+if (solids) camera.solids = (x,y,z,dx,dy,dz,length,pad) => solids.eye(folk,magic?.keep,x,y,z,dx,dy,dz,length,pad);
 around.floorAt = (x,z) => physicalFloor(x,z,sword.floorAt(x,z,map.solidAt(x,z)+map.probeCorrection(x,z,engine.sim),false));
 const hazeFloor = new HazeFloor();     // the haze lies on the low ground round the eye (game/air.js)
 
@@ -882,6 +886,7 @@ function followWindow() {
   for (const v of devils) { v.x -= dx; v.z -= dz; }
   if (bench) bench.shift(dx, dz);
   if (folk) folk.shift(dx, dz);
+  solids?.shift();
   for (let i = 0; i < 4; i++) { world.whirls[i * 4] -= dx; world.whirls[i * 4 + 1] -= dz; }
   world.splashes.shift(dx, dz);
   const move=`${(performance.now()-t).toFixed(1)} ms total, sim ${engine.shiftSimMs.toFixed(1)} ms, plants ${engine.shiftPlantsMs.toFixed(1)} ms`;
@@ -963,6 +968,12 @@ function frame(t, interval) {
   touch.setFlying(player.flying, player.fast);
   // standing houses are solid
   if (folk) { const [ox, oz] = folk.pushOut(player.x, player.z, player.y); if (ox || oz) { player.x += ox; player.z += oz; } }
+  // and so are the trunks of trees, up to where they branch (fast flight brushes past: it would only stutter)
+  if (solids && !player.fast && !sword.dash.on && solids.trunks(map, player.x, player.z, player.y, 0.3)) {
+    const [ox, oz] = solids.out, l = Math.hypot(ox, oz) || 1, into = (player.vx * ox + player.vz * oz) / l;
+    player.x += ox; player.z += oz;
+    if (into < 0) { player.vx -= into * ox / l; player.vz -= into * oz / l; }
+  }
   // and inside a cut, its walls
   if (sword.count && sword.pushOut(player.x, player.z, player.y, 0.35)) { player.x += sword.push[0]; player.z += sword.push[1]; }
   // A world: the window the simulation holds follows the player.

@@ -122,6 +122,7 @@ export class FollowCamera {
     if(this.collision && !bent) {
       free=this.collision.cameraLimit(this.tx,this.ty,this.tz,-fx,-fy,-fz,want,.35+.4*this.fly);
     }
+    if(this.solids && !bent)free=Math.min(free,this.solids(this.tx,this.ty,this.tz,-fx,-fy,-fz,want,.3));
     const steps = this.fly > 0 ? 16 : 8;
     for (let i = 1; i <= steps; i++) {
       const d = want * i / steps, ex = this.tx - fx * d, ey = this.ty - fy * d, ez = this.tz - fz * d;

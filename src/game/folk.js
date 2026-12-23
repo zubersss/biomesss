@@ -244,7 +244,7 @@ const yawTo = (dx, dz) => Math.atan2(dx, -dz);       // facing (dx, dz); forward
 // How far to move a point at (x, z) to get it out of a long house's own rectangle (grown by m), the shorter way out,
 // in BOX; false when it is not inside. (A row of shops is some 20 m long and 8 deep: the round that keeps people out
 // of a village house would close half the street in front of it. Only the city's long pieces are `long`.)
-const BOX = [0, 0];
+const BOX = [0, 0], PUSH = [0, 0];
 function boxOut(h, x, z, m) {
   const cy = Math.cos(h.yaw), sy = Math.sin(h.yaw), dx = x - h.x, dz = z - h.z, lx = dx * cy + dz * sy, lz = -dx * sy + dz * cy;
   const px = h.w / 2 + m - Math.abs(lx), pz = h.d / 2 + m - Math.abs(lz);
@@ -2230,14 +2230,16 @@ export class Folk {
   }
   // the player is kept out of standing houses too: returns how far to move them [dx, dz]
   pushOut(x, z, y) {
+    // (the player meets a house's own walls: a circle left the corners of a square one open. Wells and huts are round)
     let ox = 0, oz = 0;
     for (const h of this.houses) {
       if (h.damage > 0.7 || y > h.y + h.hh + 1.5) continue;
-      if (h.long) { if (boxOut(h, x, z, 0.35)) { ox += BOX[0]; oz += BOX[1]; } continue; }
+      if (h.long || h.style < 4) { if (boxOut(h, x, z, 0.35)) { ox += BOX[0]; oz += BOX[1]; } continue; }
       const dx = x - h.x, dz = z - h.z, d = hyp(dx, dz), r = h.rad + 0.35;
       if (d < r && d > 0.01) { ox += dx / d * (r - d); oz += dz / d * (r - d); }
     }
-    return [ox, oz];
+    PUSH[0] = ox; PUSH[1] = oz;
+    return PUSH;
   }
 
   // The window moved by (dx, dz) metres: everything here moves with it

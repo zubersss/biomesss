@@ -4,6 +4,7 @@
 import { clamp, damp, smoothstep, wrapAngle } from '../core/math.js';
 const MV = [0, 0];                  // (the bend's answer for a move: one array, rewritten)
 
+const JUMP_EARLY = 0.14, JUMP_LATE = 0.1;      // s
 export const WALK = 1.9, RUN = 4.8, SPRINT = 8.0, JUMP = 5.4, G = 9.81;
 
 // Flying. The speed grows with the height above the ground, so the whole map can be crossed from high up.
@@ -34,7 +35,7 @@ export class Player {
     this.gait = 0;                // 0 idle, 1 walk, 2 run, 3 sprint
     this.inWater = 0;             // depth of water at the feet, m
     this.swimming = false;
-    this.airTime = 0;
+    this.airTime = 0; this.wantJump = 0; this.sinceGround = 1;
     this.stride = 0;              // distance walked, for footsteps and animation
     this.landed = 0;              // > 0 on the frame of landing: fall speed
     this.flying = false;          // in flight (the fly button): no gravity, the stick flies where the camera looks
@@ -136,7 +137,12 @@ export class Player {
     this.vx += around.pullX * dt; this.vz += around.pullZ * dt;
 
     const g = G * around.gravity;
-    if (input.jumpPressed && (this.onGround || this.swimming)) { this.vy = JUMP; this.onGround = false; }
+    // A press just before the feet land still jumps, and so does one just
+    // after they leave a lip. Without this one press in a few was lost.
+    this.wantJump = input.jumpPressed ? JUMP_EARLY : Math.max(0, this.wantJump - dt);
+    this.sinceGround = this.onGround ? 0 : this.sinceGround + dt;
+    const late = this.sinceGround < JUMP_LATE && this.vy <= 0.5;
+    if (this.wantJump > 0 && (this.onGround || this.swimming || late)) { this.vy = JUMP; this.onGround = false; this.wantJump = 0; this.sinceGround = 1; }
     this.vy += (-g + around.pullY) * dt;
     if (this.swimming) { // float toward the surface
       const surface = around.solid + around.water - 1.15;
