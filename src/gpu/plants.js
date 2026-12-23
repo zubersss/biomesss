@@ -2228,7 +2228,7 @@ ${LEAF_GAP}fn shadePlant(v : VOut) -> vec4f {
     let exposed = smoothstep(.18,.81,tn.a);
     let tips = (green + ta.rgb * ta.rgb * .56) * (.49 + .87 * exposed);
     // (as much snow as the near boughs carry: see frosting below. Lighter, a tree turned from green to white as you walked up)
-    let frost = v.color.r * (.05 + .50 * exposed * exposed) * microAO;
+    let frost = v.color.r * (.05 + .36 * exposed * exposed) * microAO;
     alb = mix(mix(tips,vec3f(.76,.83,.92),frost),vec3f(.035,.03,.028),v.color.g);
     sssMask = .33;
   } else ` : ''}${pine ? `if (rawLayer == 2 || rawLayer == 5) {
@@ -2832,7 +2832,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     o.sL = vec4f(sunC * litC * hot, through);
     o.fA = vec4f(hz0, cell.x); o.fB = vec4f(hz1, cell.y);
     o.eD = vec4f(ax.x, ax.y, alive, coldSnow);
-    o.tr = vec4f(S.x, smoothstep(45.0, 120.0, S.y), clamp(X.x * 1.3, 0.0, 1.0), 0.);
+    o.tr = vec4f(S.x, smoothstep(45.0, 120.0, S.y), clamp(X.x * 1.3, 0.0, 1.0), ${leafy ? 'select(0.0, f32(sp) - 4.0, sp == 5 || sp == 6)' : '0.'});
     // The trunk geometry uses tw only in the procedural path. Carry all
     // three light channels here so a cool cast stays cool on distant leaves.
     o.tw = vec4f(lampFill(C), 0.);
@@ -2960,6 +2960,15 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
     let N = normalize(vec3f(ax.x * nLoc.x - ax.y * nLoc.z, nLoc.y, ax.y * nLoc.x + ax.x * nLoc.z));
     let ao = mix(0.45, 1.06, tn.a);
     var alb = (ta.rgb * ta.rgb) * v.cA.rgb;
+    ${leafy ? `// (the tree fern's and the banana's pictures were baked with tan trunks and, the banana's, an emerald leaf three times
+    // as bright as the plant's: they take the colours the plants have close by, and keep their own light and dark)
+    if (v.tr.w > 0.5) {
+      let fern = v.tr.w < 1.5; let wood = smoothstep(-0.03, 0.05, ta.r - ta.g);
+      let own = dot(ta.rgb * ta.rgb, vec3f(0.2126, 0.7152, 0.0722)) / select(0.31, 0.13, fern);
+      let leaf = select(vec3f(0.074, 0.138, 0.036), vec3f(0.050, 0.118, 0.032), fern) * clamp(own, 0.40, 1.45);
+      let stem = select(vec3f(0.135, 0.180, 0.066), vec3f(0.095, 0.068, 0.048), fern);
+      alb = mix(leaf, stem, wood) * v.cA.rgb * 0.88;
+    }` : ''}
     alb = mix(alb, vec3f(0.26, 0.19, 0.09), (1.0 - v.eD.z) * 0.85);
     alb = mix(alb, vec3f(0.40, 0.29, 0.12), v.tr.y * 0.80);
     if (v.eD.w > 0.02) {
