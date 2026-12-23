@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { BOSSES } from '../../src/game/encounters.js';
 import { BossPose, MAX_JOINTS, POSE_FLOATS } from '../../src/gpu/boss-rig.js';
-import { buildBoss } from '../../src/gpu/boss-shapes.js';
+import { buildBoss, soften } from '../../src/gpu/boss-shapes.js';
 import { BossDraw } from '../../src/gpu/boss.js';
 
 const roster=Object.values(BOSSES).flat();
@@ -95,4 +95,19 @@ test('No idle draw work, only one resident guardian, geometry uploads once',asyn
   assert.equal(c.draws,6);
   renderer.destroy();
   assert(buffers.every(b=>b.destroyed));
+});
+
+test('Softened normals round the curves and keep the cut edges',()=>{
+  for(const b of roster){
+    const raw=buildBoss(b.biome,b.index).vertices.slice(), v=soften(raw.slice());
+    let turned=0,kept=0;
+    for(let i=0;i<v.length;i+=8){
+      assert(Math.abs(Math.hypot(v[i+4],v[i+5],v[i+6])-1)<1e-5);
+      for(const k of [0,1,2,3])assert.equal(v[i+k],raw[i+k]);
+      const d=v[i+4]*raw[i+4]+v[i+5]*raw[i+5]+v[i+6]*raw[i+6];
+      assert(d>.55,'a corner never leans far off its own triangle');
+      if(d<.999)turned++;else kept++;
+    }
+    assert(turned>v.length/8*.2 && kept>0,b.id+' '+turned+' '+kept);
+  }
 });

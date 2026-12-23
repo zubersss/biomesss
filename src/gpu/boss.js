@@ -1,5 +1,6 @@
 import { L, layout, bindGroup, renderPipeline, uniformBuffer } from './util.js';
-import { buildBoss } from './boss-shapes.js';
+import { buildBoss, soften } from './boss-shapes.js';
+import { carved } from '../core/mobile.js';
 import { BossPose, POSE_FLOATS } from './boss-rig.js';
 import { BOSS } from './wgsl/boss.js';
 
@@ -34,6 +35,7 @@ export class BossDraw {
     }
     this.mesh?.destroy();
     const {vertices,joints,light}=buildBoss(b.biome,b.index);
+    if(carved)soften(vertices);
     this.rig={joints,light,biome:b.biome,index:b.index};
     this.mesh=device.createBuffer({label:b.id,size:vertices.byteLength,
       usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});

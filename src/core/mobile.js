@@ -126,6 +126,8 @@ export const sprigs = shoots && (q.get('sprigs') ?? (previousCast ? '0' : '1')) 
 export const leafy = shoots && dawn && release40('leaves');
 // fur drawn on the animals, their markings feathered and the joins between their parts smoothed (&fur=0: plain coats)
 export const fur = wildlife && dawn && release40('fur');
+// the guardians' curved parts rounded, and stone, hide and metal given a surface of their own (&carved=0: bare flat facets)
+export const carved = dawn && release40('carved');
 const current = !q.has('v') || Number(q.get('v')) >= 1220;
 const preview = name => (q.get(name) ?? (current ? '1' : '0')) !== '0';
 export const steadyTrees = preview('steadytrees');

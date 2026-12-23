@@ -385,6 +385,42 @@ function scorpion(m){
   m.blade([0,.88,-.087],[0,.615,-.294],.044,5,.83,0,[1,0,0]);
 }
 
+// The meshes come faceted, every triangle with a normal of its own and a shade by the way it faces. Here the facets
+// that were cut from one curve share their light again: at each point a corner takes the mean of the triangles round it
+// that turn less than the crease from its own, so an orb is round and a blade keeps its ridge. Changes v in place.
+export function soften(v,crease=.62){
+  const u=new Uint32Array(v.buffer,v.byteOffset,v.length),count=v.length/8;
+  const N=new Float32Array(count),at=new Map(),face=new Float32Array(count);   // N: twice the triangle's area
+  for(let t=0;t<count;t+=3){
+    const a=t*8,b=a+8,c=a+16;
+    const x1=v[b]-v[a],y1=v[b+1]-v[a+1],z1=v[b+2]-v[a+2],x2=v[c]-v[a],y2=v[c+1]-v[a+1],z2=v[c+2]-v[a+2];
+    const area=Math.hypot(y1*z2-z1*y2,z1*x2-x1*z2,x1*y2-y1*x2);
+    for(let i=t;i<t+3;i++){
+      N[i]=area;face[i]=.94+.06*v[a+5]+.06*v[a+4];
+      const j=i*8,key=v[j+3]+','+Math.round(v[j]*4096)+','+Math.round(v[j+1]*4096)+','+Math.round(v[j+2]*4096);
+      const list=at.get(key);if(list)list.push(i);else at.set(key,[i]);
+    }
+  }
+  const out=new Float32Array(count*3);
+  for(const list of at.values())for(const i of list){
+    const a=i*8+4;let x=0,y=0,z=0;
+    for(const k of list){
+      const b=k*8+4;
+      if(v[a]*v[b]+v[a+1]*v[b+1]+v[a+2]*v[b+2]<crease)continue;
+      x+=v[b]*N[k];y+=v[b+1]*N[k];z+=v[b+2]*N[k];
+    }
+    const l=Math.hypot(x,y,z);
+    if(l>1e-9){out[i*3]=x/l;out[i*3+1]=y/l;out[i*3+2]=z/l;}
+    else {out[i*3]=v[a];out[i*3+1]=v[a+1];out[i*3+2]=v[a+2];}
+  }
+  for(let i=0;i<count;i++){
+    const a=i*8,c=u[a+7],k=face[i],byte=s=>Math.min(255,Math.round((c>>>s&255)/k));
+    v[a+4]=out[i*3];v[a+5]=out[i*3+1];v[a+6]=out[i*3+2];
+    u[a+7]=(byte(0)|byte(8)<<8|byte(16)<<16|(c>>>24)<<24)>>>0;
+  }
+  return v;
+}
+
 import { astrals } from './boss-astrals.js';
 
 function astral(m,place){

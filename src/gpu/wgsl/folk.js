@@ -578,7 +578,7 @@ fn tailLine(g0 : f32, g1 : f32, s : f32, L : f32) -> vec3f {
 ${fur ? `// which way the surface of a barrel of half sizes h faces at p (xyz), and how near p is to it (w: 1 on it, less outside)
 fn barrelBend(p : vec3f, h : vec3f) -> vec4f {
   let r = p / h; let a = max(length(r.xy), 1e-4); let z = abs(r.z);
-  let g = vec3f(r.xy / a * 2.4 * pow(a, 1.4), 3.0 * r.z * z) / h;
+  let g = vec3f(r.xy / a * 2.4 * pow(a, 1.4), 3.0 * r.z * z * smoothstep(0.2, 0.95, z)) / h;
   return vec4f(normalize(g + vec3f(0.0, 1e-4, 0.0)), exp(-4.5 * max(pow(pow(a, 2.4) + z * z * z, 0.38) - 1.0, -0.2)));
 }
 ` : ''}fn bump(u : f32, c : f32, w : f32) -> f32 { let d = (u - c) / w; let k = max(1.0 - d * d, 0.0); return k * k; }
