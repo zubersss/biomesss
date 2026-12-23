@@ -124,6 +124,8 @@ export const sprigs = shoots && (q.get('sprigs') ?? (previousCast ? '0' : '1')) 
 // The second set of leaf sprays (tools/aaa/shoots2.mjs): many small leaves on forked twigs, needles on the tall pine.
 // ?leaves=0: the first set, a few big blades to a spray.
 export const leafy = shoots && dawn && release40('leaves');
+// fur drawn on the animals, their markings feathered and the joins between their parts smoothed (&fur=0: plain coats)
+export const fur = wildlife && dawn && release40('fur');
 const current = !q.has('v') || Number(q.get('v')) >= 1220;
 const preview = name => (q.get(name) ?? (current ? '1' : '0')) !== '0';
 export const steadyTrees = preview('steadytrees');

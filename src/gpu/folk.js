@@ -4,7 +4,7 @@
 // animals, birds and rabbits, houses, thrown things), each drawn once for all its members, posed in the vertex shader
 // (wgsl/folk.js), plus soft shadows under them and marks over heads. Units are metres in the window's coordinates,
 // y up; a yaw of 0 faces -z, and forward is (sin yaw, 0, -cos yaw).
-import { wildlife, wildHerd, village, homes, sameHomes, fieldTexture, crispGround } from '../core/mobile.js';
+import { wildlife, wildHerd, village, homes, sameHomes, fieldTexture, crispGround, fur } from '../core/mobile.js';
 import { loadVillage, HomeRows, localOutfit } from './homes.js';
 import { dressPeople, outfitIndex, outfits } from './village-models.js';
 import { L, layout, bindGroup, renderPipeline, uniformBuffer } from './util.js';
@@ -486,7 +486,8 @@ function buildBeasts(fine = true) {
   barrel(0, S(wildlife ? 10 : 14, 6), S([-0.5, -0.475, -0.40, -0.27, -0.10, 0.08, 0.24, 0.37, 0.45, 0.49, 0.5], [-0.5, -0.43, -0.15, 0.22, 0.44, 0.5]));
   barrel(1, S(wildlife ? 8 : 12, 5), S([-0.5, -0.45, -0.28, 0.0, 0.25, 0.42, 0.5], [-0.5, -0.35, 0.2, 0.5]));
   // 2 hump
-  tube(m, 2, [{ p: [0, -0.3, 0], r: 1.0 }, { p: [0, 0.4, 0], r: 0.78 }, { p: [0, 1.0, 0], r: 0 }], S(wildlife ? 7 : 10, 5));
+  tube(m, 2, fine && fur ? [{ p: [0, -0.3, 0], r: 1.0 }, { p: [0, 0.2, 0], r: 0.90 }, { p: [0, 0.55, 0], r: 0.66 }, { p: [0, 0.82, 0], r: 0.38 }, { p: [0, 0.96, 0], r: 0.14 }, { p: [0, 1.0, 0], r: 0 }]
+    : [{ p: [0, -0.3, 0], r: 1.0 }, { p: [0, 0.4, 0], r: 0.78 }, { p: [0, 1.0, 0], r: 0 }], S(fur ? 9 : wildlife ? 7 : 10, 5));
   // 3 neck (rings round the unit circle, from its base at 0 to its tip at 1)
   tube(m, 3, S(wildlife ? [0, 0.25, 0.5, 0.75, 1.0] : [0, 0.2, 0.4, 0.6, 0.8, 1.0], [0, 0.5, 1.0]).map(y => ({ p: [0, y, 0], r: 1 })), S(wildlife ? 7 : 10, 4), { ref: [1, 0, 0], phase: Math.PI / (wildlife ? 7 : 10) });
   // 12 mane: a thin crest along the neck
@@ -536,7 +537,7 @@ function buildBeasts(fine = true) {
   // 20..23 legs: left fore, right fore, left hind, right hind. Each is a jointed column the shader bends to put its
   // foot where the gait wants it: y runs from 0 at the hip down to -3 at the ground, a unit down each bone (the
   // upper leg, the cannon, the pastern and hoof, or the paw); the rings are unit circles the shader sizes.
-  const legS = S([0, 0.35, 0.72, 1.0, 1.3, 1.7, 2.0, 2.3, 2.6, 2.84, 2.96, 3.0], [0, 1.0, 2.0, 2.8, 3.0]);
+  const legS = S(fur ? [0, 0.12, 0.34, 0.72, 1.0, 1.3, 1.7, 2.0, 2.3, 2.6, 2.84, 2.96, 3.0] : [0, 0.35, 0.72, 1.0, 1.3, 1.7, 2.0, 2.3, 2.6, 2.84, 2.96, 3.0], [0, 1.0, 2.0, 2.8, 3.0]);
   for (let li = 0; li < 4; li++) {
     tube(m, 20 + li, legS.map((s, i) => ({ p: [0, -s, 0], r: i === legS.length - 1 ? 0 : 1, w: s })), S(wildlife ? 6 : 8, 3), { ref: [1, 0, 0], phase: Math.PI / S(wildlife ? 6 : 8, 3) });
   }

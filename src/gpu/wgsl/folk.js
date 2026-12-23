@@ -6,7 +6,7 @@ import { wildlife, village, homes, sameHomes, villageDetail, houseTone, wallCore
 import { tailoring, architecture, paving, villageMap, housePalette, houseFinish } from './settlement.js';
 import { FRAME, SKY, FIELD_READ } from './common.js';
 import { LAND_WGSL } from './painted.js';
-import { fieldTexture, crispGround } from '../../core/mobile.js';
+import { fieldTexture, crispGround, fur } from '../../core/mobile.js';
 
 const personPaint = homes ? /* wgsl */`let du=dpdx(l.xy); let dv=dpdy(l.xy);
   if (part == 27) { base *= localPaint(l.xy,du,dv,0); }` : '';
@@ -95,8 +95,8 @@ struct CVOut {
   @location(0) world : vec3f,
   @location(1) nrm : vec3f,
   @location(2) loc : vec3f,                       // where on its part, at rest (for small marks: eyes)
-  @location(3) @interpolate(flat) colA : vec3f,   // the part's colour ...
-  @location(4) @interpolate(flat) colB : vec3f,   // ... and its second colour, where split > 0
+  @location(3)${fur ? '' : ' @interpolate(flat)'} colA : vec3f,   // the part's colour ...
+  @location(4)${fur ? '' : ' @interpolate(flat)'} colB : vec3f,   // ... and its second colour, where split > 0
   @location(5) split : f32,
   @location(6) @interpolate(flat) fx : vec4f,     // on fire, soot, ice, wet
   @location(7) @interpolate(flat) fx2 : vec4f,    // struck flash, gloss, its own number, part
@@ -129,6 +129,44 @@ fn creatureShadeN(v : CVOut, base : vec3f, nIn : vec3f, furSheen : f32) -> vec4f
   return vec4f(shadeLit(a, nIn, v.world, v.lu.x, gloss, glow), 1.0);
 }
 fn creatureShade(v : CVOut, base : vec3f) -> vec4f { return creatureShadeN(v, base, normalize(v.nrm), 0.0); }
+${fur ? /* wgsl */`
+fn tuft(p : vec3f) -> f32 {
+  let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
+  let a = vec4f(hash3(i), hash3(i + vec3f(1.0, 0.0, 0.0)), hash3(i + vec3f(0.0, 1.0, 0.0)), hash3(i + vec3f(1.0, 1.0, 0.0)));
+  let b = vec4f(hash3(i + vec3f(0.0, 0.0, 1.0)), hash3(i + vec3f(1.0, 0.0, 1.0)), hash3(i + vec3f(0.0, 1.0, 1.0)), hash3(i + vec3f(1.0, 1.0, 1.0)));
+  let c = mix(a, b, u.z); let d = mix(c.xy, c.zw, u.y);
+  return mix(d.x, d.y, u.x);
+}
+// An animal's coat: hair laid along the part it grows on (toward the tail along the body, down the neck and the legs),
+// each lock darker at its root, in curls on a sheep; the markings feather into each other along the hairs. The coat
+// kind comes 64 to a step over the animal's own number (0 short hair, 1 shaggy, 2 wool). Horns and hooves go bare.
+// near: 1 close by, 0 where a hair is finer than a pixel and only its mean colour is left.
+struct Coat { col : vec3f, sheen : f32 }
+fn furCoat(v : CVOut, near : f32) -> Coat {
+  let part = i32(v.fx2.w + 0.5); let kind = i32(v.fx2.z / 64.0);
+  if (part >= 7 && part <= 10) {
+    let ring = 0.86 + 0.14 * sin(v.loc.y * 70.0);
+    return Coat(select(v.colA, v.colB, v.split > 0.0) * mix(1.0, ring, near), 0.0);
+  }
+  var lay = vec3f(46.0, 40.0, 7.0);
+  if (part == 3 || part == 12) { lay = vec3f(6.0, 9.0, 6.0); }
+  else if (part == 4 || part == 5) { lay = vec3f(22.0, 22.0, 8.0); }
+  else if (part == 6 || part == 11) { lay = vec3f(18.0, 5.0, 18.0); }
+  else if (part == 13) { lay = vec3f(5.0, 5.0, 5.0); }
+  else if (part >= 20) { lay = vec3f(5.0, 4.0, 5.0); }
+  else if (part == 2) { lay = vec3f(9.0, 5.0, 9.0); }
+  if (kind == 1) { lay *= vec3f(0.55, 0.55, 0.7); }
+  if (kind == 2 && part < 3) { lay = vec3f(30.0, 30.0, 17.0); }
+  let P = v.loc * lay + vec3f(v.fx2.z * 7.0, 0.0, f32(part) * 3.1);
+  let big = tuft(P * vec3f(0.31, 0.31, 0.43) + 5.3);
+  let hair = tuft(P + vec3f(big * 1.7, big * 1.1, 0.0));
+  let lock = mix(0.5, hair * 0.65 + big * 0.35, near);
+  let soft = select(0.05, 0.10, part >= 20);
+  var c = mix(v.colA, v.colB, smoothstep(-soft, soft, v.split + (lock - 0.5) * soft * 4.0));
+  let deep = select(select(0.34, 0.52, kind == 1), 0.62, kind == 2);
+  c *= 1.0 + deep * (lock - 0.5) * 2.0 * mix(0.6, 1.0, near) + (big - 0.5) * 0.16;
+  return Coat(c, 0.30);
+}` : ''}
 `;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -537,7 +575,13 @@ fn tailLine(g0 : f32, g1 : f32, s : f32, L : f32) -> vec3f {
   let g = g0 + k * s;
   return vec3f(0.0, (cos(g) - cos(g0)) / k, (sin(g) - sin(g0)) / k) * L;
 }
-fn bump(u : f32, c : f32, w : f32) -> f32 { let d = (u - c) / w; let k = max(1.0 - d * d, 0.0); return k * k; }
+${fur ? `// which way the surface of a barrel of half sizes h faces at p (xyz), and how near p is to it (w: 1 on it, less outside)
+fn barrelBend(p : vec3f, h : vec3f) -> vec4f {
+  let r = p / h; let a = max(length(r.xy), 1e-4); let z = abs(r.z);
+  let g = vec3f(r.xy / a * 2.4 * pow(a, 1.4), 3.0 * r.z * z) / h;
+  return vec4f(normalize(g + vec3f(0.0, 1e-4, 0.0)), exp(-4.5 * max(pow(pow(a, 2.4) + z * z * z, 0.38) - 1.0, -0.2)));
+}
+` : ''}fn bump(u : f32, c : f32, w : f32) -> f32 { let d = (u - c) / w; let k = max(1.0 - d * d, 0.0); return k * k; }
 // a two-boned limb from H reaching for T (z, y: seen from the side), its joint pushed out behind (bulge 1, a hock)
 // or ahead (-1, a knee); out of reach, it stretches straight toward T
 fn joint2(H : vec2f, T : vec2f, l1 : f32, l2 : f32, bulge : f32) -> vec2f {
@@ -829,10 +873,19 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
       rr = T * mix(0.92, fr, smoothstep(0.5, 0.9, f));
     }
     if (q.y < -2.999) { rr = 0.0; }
-    let X = vec3f(1.0, 0.0, 0.0); let W = cross(tt, X);
+    ${fur ? `// (the leg's root is rounded over, and broad from front to back where the haunch lies on the body)
+    let root = 1.0 - smoothstep(0.0, 0.34, s);
+    rr *= mix(1.0, 0.42, root * root);
+    let broad = 1.0 + 0.30 * (1.0 - smoothstep(0.1, 0.75, s));` : ''}
+    let X = vec3f(1.0, 0.0, 0.0); let W = cross(tt, X)${fur ? ' * broad' : ''};
     let rq = vec2f(q.x, q.z) / max(length(vec2f(q.x, q.z)), 1e-4) * step(1e-3, length(vec2f(q.x, q.z)));
     lp = mix(A, Bq, f) + (X * rq.x + W * rq.y) * rr;
     ln = select(normalize(X * rq.x + W * rq.y), tt, length(rq) < 0.5);
+    ${fur ? `// (it sinks into the flank as it rises, and takes on the flank's bend of light there)
+    let sunk = 1.0 - smoothstep(0.0, 0.62, s);
+    lp -= dir * thigh * 0.5 * root; lp.x -= side * thigh * 0.45 * sunk;
+    let nb = barrelBend(lp - bodyPose(vec3f(0.0, B.w, 0.0), B.w, half, bend, bodyPitch, vec3f(0.0, bodyY, bodyZ)), vec3f(B.z, B.y, B.x * 0.5));
+    ln = normalize(ln + nb.xyz * min(nb.w, 1.0) * 2.2 * (1.0 - smoothstep(0.15, 0.8, s)));` : ''}
     posed = true;
   } else {
     // the head and what grows on it, in the head's own frame (built 1 long, 0.5 round; the snout tapers)
@@ -856,6 +909,19 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
     }
     lp = tip + rotY(rotX(hq - hpiv, -headPitch), hyaw); ln = rotY(rotX(nn, -headPitch), hyaw);
   }
+  ${fur ? `// where parts run into each other they share one bend of light, worked out from the place alone, so no edge shows
+  // between them: the barrel, the forequarters and the hump each count by how near their surface is
+  if (part <= 3) {
+    let nb = barrelBend(lp - vec3f(0.0, B.w, 0.0), vec3f(B.z, B.y, B.x * 0.5));
+    let nc = barrelBend(lp - vec3f(0.0, B.w + C.y, C.x), vec3f(B.z * C.z, B.y * C.z, C.w * 0.5));
+    var sum = nb.xyz * nb.w + nc.xyz * nc.w;
+    if (C2.w > 0.0) {
+      let hh = vec3f(B.z * 0.42, C2.w, B.x * 0.27); let rh = (lp - vec3f(0.0, B.w + B.y * 0.32, -0.04 * B.x)) / hh;
+      sum += normalize(rh / hh + vec3f(0.0, 1e-4, 0.0)) * exp(-4.5 * max(length(rh) - 1.0, -0.2)) * smoothstep(-0.1, 0.35, rh.y);
+    }
+    if (part == 3) { sum = ln + sum * 0.8; }
+    ln = normalize(sum + ln * 1e-3);
+  }` : ''}
   if (!posed) {
     let z0 = lp.z;
     lp = bodyPose(lp, B.w, half, bend, bodyPitch, vec3f(0.0, bodyY, bodyZ)); ln = bodyTurn(ln, z0, half, bend, bodyPitch);
@@ -956,12 +1022,14 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
   // (a big cat's rosettes are drawn in the fragment: told by its gloss put 10 lower, near enough to make them out)
   let spots = mark == 9 && dist < 160.0 && part != 5 && part != 6;
-  o.fx2 = vec4f(clamp(c4.z, -1.0, 1.0), gloss - select(0.0, 10.0, spots), seed, f32(part));
+  o.fx2 = vec4f(clamp(c4.z, -1.0, 1.0), gloss - select(0.0, 10.0, spots), seed${fur ? ' + 64.0 * select(select(0.0, 1.0, kind == 12 || (kind == 14 && part < 6)), 2.0, kind == 19)' : ''}, f32(part));
   o.lu = vec2f(landLit(wpos), upper);
   return o;
 }
 ${wildlife ? `@fragment fn fs(v : CVOut) -> @location(0) vec4f {
-  var base = select(v.colA, v.colB, v.split > 0.0);
+  ${fur ? `let pw = distance(F.cam.xyz, v.world) * F.misc.w;
+  let coat = furCoat(v, 1.0 - smoothstep(0.004, 0.022, pw));
+  var base = coat.col;` : 'var base = select(v.colA, v.colB, v.split > 0.0);'}
   if (v.fx2.w > 3.5 && v.fx2.w < 4.5) {          // eyes
     let e = vec2f(abs(v.loc.x) - 0.40, v.loc.y - 0.17);
     if (dot(e, e) < 0.006 && v.loc.z > -0.12 && v.loc.z < 0.1) { base = vec3f(0.03, 0.025, 0.02); }
@@ -987,7 +1055,9 @@ ${wildlife ? `@fragment fn fs(v : CVOut) -> @location(0) vec4f {
     if (pale) { dark *= 1.0 - smoothstep(0.1, 0.2, best); }
     base = mix(base, base * 0.12, dark);
   }
-  return creatureShade(w, base);
+  ${fur ? `let n = normalize(v.nrm);
+  base *= mix(0.72, 1.04, smoothstep(-0.75, 0.35, n.y));     // (its own belly and inner legs lie in its shade)
+  return creatureShadeN(w, base, n, coat.sheen);` : 'return creatureShade(w, base);'}
 }` : `@fragment fn fs(v : CVOut) -> @location(0) vec4f {
   var base = select(v.colA, v.colB, v.split > 0.0);
   var w = v;

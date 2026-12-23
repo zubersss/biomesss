@@ -2132,7 +2132,7 @@ fn procFolCard(uv : vec2f, layer : i32) -> FolSample {
   return FolSample(baseTint, alpha, nx, nz, ao, sss, twig);
 }`}
 
-fn shadePlant(v : VOut) -> vec4f {
+${LEAF_GAP}fn shadePlant(v : VOut) -> vec4f {
   let dX = dpdx(v.leaf.xyz); let dY = dpdy(v.leaf.xyz);
   let isCard = v.leaf.w >= 50.0;
   if (!isCard) {
@@ -2141,7 +2141,7 @@ fn shadePlant(v : VOut) -> vec4f {
   let cardUV = vec2f(v.leaf.y, 1.0 - v.leaf.x);
   let rawLayer = clamp(i32(v.leaf.z + 0.5), 0, 11);
   let distW = v.airA.w;
-  let cut = mix(0.46, 0.32, smoothstep(55.0, 200.0, distW));
+  ${leafy ? 'var' : 'let'} cut = mix(0.46, 0.32, smoothstep(55.0, 200.0, distW));
   let dim = textureDimensions(tFolAlb).x;
   var layer = rawLayer;
   ${folMode === 2 ? '' : `if (textureNumLayers(tFolAlb) < 12u) {
@@ -2319,9 +2319,24 @@ ${cover ? plantsCover(folMode, pine) : ''}`}
 // opaque part that writes depth.
 // How much of a leaf card one pixel spans. A card seen at a slant is squeezed one way only: taken by its longer side, as
 // until build 1240, it drew from pictures several steps too coarse and its leaves ran together into one plate.
-const LEAF_PX = leafy ? 'let pxUV = 0.84 * sqrt(max(length(dX.xy) * length(dY.xy), 1e-12));' : 'let pxUV = max(length(dX.xy), length(dY.xy));';
+// (made small, a spray's leaves run together into one slab with a toothed edge, and a pine's needles into something like
+// a maple leaf: so the gaps between them are kept by cutting deeper here and there, at the size of a few pixels)
+const LEAF_PX = leafy ? `let pxUV = 0.84 * sqrt(max(length(dX.xy) * length(dY.xy), 1e-12));
+    cut += leafGap(cardUV, pxUV * f32(dim), rawLayer);` : 'let pxUV = max(length(dX.xy), length(dY.xy));';
 // (the banana's picture is a far purer green than any other leaf's: a stand of them glowed out of a dark forest)
 const LEAF_TONE = leafy ? 'let pMatch = mix(aLin, vec3f(aLum) * vec3f(0.82, 1.10, 0.42), select(0.0, 0.42, rawLayer == 5))' : 'let pMatch = aLin';
+const LEAF_GAP = leafy ? /* wgsl */`
+fn gapHash(p : vec2f) -> f32 { var q = fract(p * vec2f(0.1031, 0.1130)); q += dot(q, q.yx + 33.33); return fract((q.x + q.y) * q.x); }
+fn leafGap(uv : vec2f, texels : f32, layer : i32) -> f32 {
+  let k = smoothstep(1.1, 3.2, texels) * (1.0 - smoothstep(12.0, 26.0, texels));
+  if (k <= 0.0 || layer == 2 || layer == 3 || layer == 5 || layer == 10) { return 0.0; }
+  let needles = layer == 1 || layer == 7 || layer == 8;
+  let p = uv * select(vec2f(300.0, 300.0), vec2f(330.0, 120.0), needles) * exp2(-ceil(log2(texels) - 0.5));
+  let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
+  let n = mix(mix(gapHash(i), gapHash(i + vec2f(1.0, 0.0)), u.x), mix(gapHash(i + vec2f(0.0, 1.0)), gapHash(i + vec2f(1.0, 1.0)), u.x), u.y);
+  return k * (n - 0.42) * select(0.95, 1.25, needles);
+}
+` : '';
 function foliageLod(pine) {
   if (pine?.canopy) return 'select(8.0, 4.0, rawLayer == 2 || rawLayer == 4)';
   return pine ? 'select(8.0, 4.0, rawLayer == 2)' : '8.0';
@@ -2337,7 +2352,7 @@ function plantsCover(folMode, pine) {
     let cardUV = vec2f(v.leaf.y, 1.0 - v.leaf.x);
     let rawLayer = clamp(i32(v.leaf.z + 0.5), 0, 11);
     let distW = v.airA.w;
-    let cut = mix(0.46, 0.32, smoothstep(55.0, 200.0, distW));
+    ${leafy ? 'var' : 'let'} cut = mix(0.46, 0.32, smoothstep(55.0, 200.0, distW));
     let dim = textureDimensions(tFolAlb).x;
     var layer = rawLayer;
     ${folMode === 2 ? '' : `if (textureNumLayers(tFolAlb) < 12u) {

@@ -39,9 +39,9 @@ export function fieldBlades(m,level,wild=false) {
   // tall grass as pale yellow plates.
   // It grows from the blade's own tip, so no gust can part them.
   const ear=(point,tip,x,z)=>{
-    const end=point(x,z,1.29,.16,0,1);
-    m.tri(tip,point(x,z,1.09,-.27,-1,1),end);
-    m.tri(tip,point(x,z,1.11,.29,1,1),end);
+    const end=point(x,z,1.29,.10,0,1);
+    m.tri(tip,point(x,z,1.09,-.15,-1,1),end);
+    m.tri(tip,point(x,z,1.11,.16,1,1),end);
   };
   const count=(wild ? [15,10,6] : [18,10,4])[level], curved=(wild ? (ribbons?[7,3,0]:[8,3,0]) : [10,4,0])[level];
   for(let i=0;i<count;i++) {
