@@ -5742,3 +5742,24 @@ Build 1229 stores the direction of each grass blade in two unused vertex fields 
 All 17 paired 960 × 450 views matched in draw and triangle counts. These cover walking, backlight, the courtyard, flight to 300 m, dusk, night and the warm orb. In the foreground patch at the starting hill, average saturation fell from 70% to 61%. Single SwiftShader picture samples in raw timer units went from 6391 to 6256 at ground level, 5731 to 6048 facing the sun, 5047 to 4819 at 150 m and 4421 to 4137 at 300 m. Terrain vertex reads stayed at 32/52/28.
 
 The prairie and dune stress runs reproduced all four banks' live, moving, bound and material counts from 1228 through both throws and catches, release and moving Whirl. Compute p95 in ms per step from four-step batches including queue waits was 174/184/184 on prairie and 177/201/183 on dunes for hold / first throw / Whirl. These software samples don't establish phone cadence. Use &bench=flow&throws=1 to check on the phone.
+
+## 2026-12-23 · Solid things, softer skies, better models
+
+Builds 1239 to 1247, on 1238 (atlas-station). On by default from 1240; a link with &v= below that keeps the old pictures. Each part has a switch.
+
+**Physics.**
+- Rubble (game/keep.js, game/quarry.js) is rigid bodies with corners: it turns about its own centre, tips off a ledge, slides on a steep face and settles. Before, 123 of 155 bricks of a felled tower came to rest tilted more than 15°; now 20 do, on the slope of the heap. A brick whose support is taken away falls (it hung 0.88 m up for good). A loose stone no longer passes through a standing wall. A 50° face lets a stone go, a 25° one holds it. Tower heaps come to rest in 4.5 to 5.2 s; a chip rolling down 14° takes up to 10.9 s, so two deadlines in quarry.test.mjs went from 200 and 220 steps to 330. No assertion changed.
+- Trunks and house walls are solid to the player, the eye stops at buildings, and a jump pressed a moment early or just past an edge counts (game/solids.js, game/camera.js, game/player.js).
+- Thrown people and animals bounce off walls and slide off roofs; arrows and spears stick in houses, stones drop (game/folk.js).
+- Somebody new to a scene no longer reads a ground height asked for before they came. Some stood up to 24 m in the air.
+
+**Picture.** &softcloud=0 (grey, billowing clouds in place of navy patches), &crisp=0 (textured village ground, dressed tower stone, ears on the grass, sharper slanting ground), &leaves=0 (the leaf sprays below and the gaps kept in far crowns), &fur=0, &carved=0. The traveller's speckles are gone: a triangle's own facing now settles which way its light falls. Snow firs near by grow on their own trunks, and less snow shows on a bough from beneath. The distant banana was baked emerald, three times as bright as the plant, on a tan trunk; it and the tree fern now take the near plants' colours.
+
+**Models.**
+- Leaves: tools/aaa/shoots2.mjs draws site/assets/aaa/shoots_v2.bin (6 sprays of 512², 1.06 MB in place of shoots_v1's 0.60) in about 13 s. Nothing licensed goes in. Side twigs and needle boughs raise the triangles of a near / middle tree: birch 465/146 to 765/196, oak 503/140 to 703/190, ponderosa 431/88 to 547/136, broadleaf 523/134 to 683/184, kapok 678/172 to 846/232, thorn 423/192 to 551/272.
+- Animals keep the shapes, proportions and coats restored in build 1154. New on them: hair, wool or horn worked out in the fragment, markings that feather, one bend of light across the joins of body, chest, hump and haunch, and a rounded hump.
+- Guardians: soften() in gpu/boss-shapes.js shares normals across facets that turn less than 52°, so orbs are round and blades keep their ridge. Stone, shell and hide get grain, pits and cracks, warm bright inks reflect as metal. No texture is read.
+
+**Testing here.** Chromium with --disable-dawn-features=tiered_adapter_limits lets SwiftShader give 48 textures to a shader, which opens the phone's own texture path (24). Without it a software picture shows the fallback. Clouds need about 16 frames to settle before a picture; earlier there are dot grids beside them. The five GPU suites find Chromium through tools/tests/gpu-browser.mjs.
+
+**Not measured.** All of this was seen in software rendering. The phone's frame rate with the fuller trees, fur and guardians is unknown: run Costs in the jungle first (most leaves). If it falls short, try &leaves=0 first (a guess from the triangle counts).

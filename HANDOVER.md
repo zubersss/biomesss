@@ -2,6 +2,10 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
+## LATEST (2026-12-23): builds 1239 to 1247 on branch claude/quirky-gauss-qj6qi5, on top of atlas-station 1238
+Solid rubble, trunks and walls, softer clouds, new leaves, fur on the animals, surfaces on the guardians. See the last
+section of NOTES.md for the switches and figures. Not published and not timed on the phone yet: Costs in the jungle first.
+
 ## THE PLAN NOW (2026-12-06 ~21:30 UTC): build 904, the clouds as bodies, flowers from the air, denser grass
 - THE BUTTON IS WITHDRAWN (the owner: "Nvm for the sub abilities button just keep it how it was before hand with the
   master control being the one that does all the abilities"). Build 902 (6b4443a): every ability from the one pad by

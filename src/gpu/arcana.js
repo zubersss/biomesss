@@ -98,7 +98,7 @@ fn roofCorner(i:u32,root:vec4f,top:vec4f,base:vec4f)->vec3f{
   var grain=fract(52.982*fract(dot(o.uv,vec2f(3.04,8.702))));
   let iron=o.ink.x<0.;
   var stone=select(vec3f(.44,.35,.26)*o.ink.x,vec3f(.145,.125,.104),iron);
-  var normal=o.normal;var wear=-1.;
+  var normal=o.normal;var wear=-1.;var ember=-1.;
   if(o.ink.x<2.){
     // Dressed stone, from the tile the rock chips already read. Worn
     // arrises, a dark joint, tooling and weather, all in metres. The fine
@@ -113,6 +113,8 @@ fn roofCorner(i:u32,root:vec4f,top:vec4f,base:vec4f)->vec3f{
     let toEdge=o.half-abs(q);
     let e=min(toEdge.x,toEdge.y)-.016*broad.b-.021*fine.a*near;
     let arris=1.-smoothstep(0.,select(.062,.032,iron),e);
+    // (heat bites in from the broken edges, further along the grain, and dies away: no frame round the face)
+    ember=exp(-max(e,0.)/(.026+.075*broad.g*broad.g))*(.30+1.1*grit);
     let outward=select(vec2f(0.,sign(q.y)),vec2f(sign(q.x),0.),toEdge.x<toEdge.y);
     let up=cross(o.normal,o.across);
     let bump=(fine.gb-.5)*select(.62,.30,iron)+(broad.ba-.5)*.26+outward*arris*.86;
@@ -196,7 +198,9 @@ fn roofCorner(i:u32,root:vec4f,top:vec4f,base:vec4f)->vec3f{
     col=mix(col,col*vec3f(.59,.89,1.1)+frost,-o.ink.y);
   }else{
     // The bands' seam smoulders by day and glows after dark.
-    col+=vec3f(1.,.42,.068)*((.10+.48*F.sunDir.w)*seam+o.ink.y*(.13+2.1*fracture));
+    col+=vec3f(1.,.42,.068)*(.10+.48*F.sunDir.w)*seam;
+    if(ember<0.){col+=vec3f(1.,.42,.068)*o.ink.y*(.13+2.1*fracture);}
+    else{col+=mix(vec3f(.95,.17,.022),vec3f(1.,.50,.11),ember)*o.ink.y*(.05+.17*(1.-grain)*ember+1.9*ember*ember);}
   }
   let toEye=F.cam.xyz-o.world; let dist=max(length(toEye),.001);
   skyShadeDone=true;
