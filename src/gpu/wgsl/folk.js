@@ -1707,15 +1707,18 @@ struct BOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   let c = cos(s0.w); let s = sin(s0.w);
   let rel = vec2f(c * lx - s * lz, s * lx + c * lz);
   var xz = s0.xy + rel;
-  var dark = s1.z; var t = 0.0;
+  var dark = s1.z; var t = 0.0; var lift = 0.06;
   if (thrown) {
     // the shadow it casts: the footprint drawn out away from the sun, by as much as it stands tall (at most three times
     // that, the sun low); none with the sun near the horizon, nor where the caster already stands in the land's or a
     // cloud's shadow (that would be dark twice over)
     let sd = F.sunDir.xyz; let h = s0.z;
     let foot = vec3f(s0.x, fieldBilinear(tH, s0.xy).x + 0.3, s0.y);
-    let strength = smoothstep(0.05, 0.3, sd.y) * landLit(foot) * cloudShadow(foot);
-    dark = min(s1.z * 1.5, 0.55) * strength;
+    ${crispGround ? `// (what the shadow takes away is the sun's part of the light there, against the sky's that stays: under a thin
+    // cloud or a low sun it pales, and does not vanish while the traveller's own still shows)
+    let sunny = smoothstep(0.04, 0.22, sd.y) * landLit(foot) * cloudShadow(foot);
+    dark = min(s1.z * 1.75, 0.62) * sunny * 1.6 / (0.6 + sunny);` : `let strength = smoothstep(0.05, 0.3, sd.y) * landLit(foot) * cloudShadow(foot);
+    dark = min(s1.z * 1.5, 0.55) * strength;`}
     if (dark < 0.01 || h < 0.05) { o.pos = hidden(); return o; }
     var sv = -sd.xz / max(sd.y, 0.25) * h;
     let L = length(sv); if (L > 3.0 * h) { sv *= 3.0 * h / L; }
@@ -1724,9 +1727,10 @@ struct BOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     let reach = s1.y * abs(c * away.x + s * away.y) + s1.x * abs(-s * away.x + c * away.y);
     t = clamp(0.5 + 0.5 * dot(rel, away) / max(reach, 1e-3), 0.0, 1.0);
     xz += sv * t;
+    ${crispGround ? '// (a long one is a few flat pieces: over a rounded hill they would dip under the land)\n    lift += min(0.013 * length(sv), 0.5);' : ''}
   }
   let gy = fieldBilinear(tH, xz).x;
-  let sw = vec3f(xz.x, gy + select(0.04, 0.06, thrown), xz.y);
+  let sw = vec3f(xz.x, gy + select(0.04, lift, thrown), xz.y);
   dark *= 1.0 - cloudsBetween(sw, distance(F.cam.xyz, sw)).a;
   o.pos = toClip(sw);
   o.pos.z *= 1.004;            // (a little toward the eye, so the land's own triangles do not cut it)
@@ -1739,7 +1743,7 @@ struct BOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   var k = 1.0 - smoothstep(select(0.15, 0.55, v.k.y > 0.5), 1.0, r);
   k *= k;
   // (a cast shadow: a firmer edge, paler toward its far end)
-  if (v.k.z > 0.5) { k = (1.0 - smoothstep(select(0.5, 0.75, v.k.y > 0.5), 1.0, r)) * (1.0 - 0.4 * v.t); }
+  if (v.k.z > 0.5) { k = (1.0 - smoothstep(select(0.5, 0.75, v.k.y > 0.5), 1.0, r)) * (1.0 - ${crispGround ? '0.25' : '0.4'} * v.t); }
   let a = v.k.x * k;
   return vec4f(0.0, 0.0, 0.0, a);
 }

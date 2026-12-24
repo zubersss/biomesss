@@ -5745,7 +5745,7 @@ The prairie and dune stress runs reproduced all four banks' live, moving, bound 
 
 ## 2026-12-23 · Solid things, softer skies, better models
 
-Builds 1239 to 1247, on 1238 (atlas-station). On by default from 1240; a link with &v= below that keeps the old pictures. Each part has a switch.
+Builds 1239 to 1248, on 1238 (atlas-station). On by default from 1240; a link with &v= below that keeps the old pictures. Each part has a switch.
 
 **Physics.**
 - Rubble (game/keep.js, game/quarry.js) is rigid bodies with corners: it turns about its own centre, tips off a ledge, slides on a steep face and settles. Before, 123 of 155 bricks of a felled tower came to rest tilted more than 15°; now 20 do, on the slope of the heap. A brick whose support is taken away falls (it hung 0.88 m up for good). A loose stone no longer passes through a standing wall. A 50° face lets a stone go, a 25° one holds it. Tower heaps come to rest in 4.5 to 5.2 s; a chip rolling down 14° takes up to 10.9 s, so two deadlines in quarry.test.mjs went from 200 and 220 steps to 330. No assertion changed.
@@ -5754,6 +5754,8 @@ Builds 1239 to 1247, on 1238 (atlas-station). On by default from 1240; a link wi
 - Somebody new to a scene no longer reads a ground height asked for before they came. Some stood up to 24 m in the air.
 
 **Picture.** &softcloud=0 (grey, billowing clouds in place of navy patches), &crisp=0 (textured village ground, dressed tower stone, ears on the grass, sharper slanting ground), &leaves=0 (the leaf sprays below and the gaps kept in far crowns), &fur=0, &carved=0. The traveller's speckles are gone: a triangle's own facing now settles which way its light falls. Snow firs near by grow on their own trunks, and less snow shows on a bough from beneath. The distant banana was baked emerald, three times as bright as the plant, on a tan trunk; it and the tree fern now take the near plants' colours.
+
+Shadows cast on the ground by houses, animals, guardians and towers (SHADOWS in gpu/wgsl/folk.js) pale with thin cloud instead of nearly vanishing beside the traveller's own, and a long one is lifted a little so it does not dip under a rounded hill. Hot stone (gpu/arcana.js) glows inward from its broken edges; it used to wear an orange frame.
 
 **Models.**
 - Leaves: tools/aaa/shoots2.mjs draws site/assets/aaa/shoots_v2.bin (6 sprays of 512², 1.06 MB in place of shoots_v1's 0.60) in about 13 s. Nothing licensed goes in. Side twigs and needle boughs raise the triangles of a near / middle tree: birch 465/146 to 765/196, oak 503/140 to 703/190, ponderosa 431/88 to 547/136, broadleaf 523/134 to 683/184, kapok 678/172 to 846/232, thorn 423/192 to 551/272.

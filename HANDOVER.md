@@ -2,7 +2,7 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## LATEST (2026-12-23): builds 1239 to 1247 on branch claude/quirky-gauss-qj6qi5, on top of atlas-station 1238
+## LATEST (2026-12-23): builds 1239 to 1248 on branch claude/quirky-gauss-qj6qi5, on top of atlas-station 1238
 Solid rubble, trunks and walls, softer clouds, new leaves, fur on the animals, surfaces on the guardians. See the last
 section of NOTES.md for the switches and figures. Not published and not timed on the phone yet: Costs in the jungle first.
 
