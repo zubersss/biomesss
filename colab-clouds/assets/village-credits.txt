@@ -1,0 +1,20 @@
+Village models and textures in village-v1.bin and the model gallery
+
+Original artwork by Wildfire Games (http://www.wildfiregames.com/).
+Source https://github.com/0ad/0ad/tree/61a3b9507d974084e6badb88a0826bd89a6d5b8b/binaries/data/mods/public/art
+License for the artwork and these adaptations
+Creative Commons Attribution-ShareAlike 3.0 Unported
+http://creativecommons.org/licenses/by-sa/3.0/
+
+The adaptations combine head, body, building and prop meshes, adjust bind poses and sizes,
+map animation weights to the game, pack UVs, convert textures, and bake mipmaps.
+See notes/collection.md and tools/pack-village.mjs in the source repository.
+Retain this notice and license with redistributed copies and adaptations.
+
+Build 1222 adds Sculta and Blender timber frames on the courtyard house.
+The panels and wood use the building's original texture atlas. The adapted
+house retains the artwork license above.
+
+Build 1227 adds Sculta and Blender timberwork, brackets and raised roof
+courses to the same courtyard. These additions use the same atlas and
+the adapted house retains the license above.
